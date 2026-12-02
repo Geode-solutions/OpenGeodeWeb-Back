@@ -1,6 +1,8 @@
-from opengeodeweb_microservice.schema_types import DataId
+from opengeodeweb_microservice.schema_types import DataId, GeodeId
+from opengeodeweb_back.schema_types import ViewerId
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
+from typing import List, Optional
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
@@ -61,6 +63,21 @@ class LinkedCRS(DataClassJsonMixin):
 
 
 @dataclass
+class LinkedMeshComponent(DataClassJsonMixin):
+    def __post_init__(self) -> None:
+        print_dataclass(self)
+
+    boundaries: List[GeodeId]
+    geode_id: GeodeId
+    internals: List[GeodeId]
+    is_active: bool
+    name: str
+    type: str
+    viewer_id: ViewerId
+    binary_light_viewable: Optional[str] = None
+
+
+@dataclass
 class Linked(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
@@ -68,6 +85,22 @@ class Linked(DataClassJsonMixin):
     id: DataId
     binary_light_viewable: Optional[str] = None
     crs: Optional[LinkedCRS] = None
+    mesh_components: Optional[List[LinkedMeshComponent]] = None
+
+
+@dataclass
+class AlignResponseMeshComponent(DataClassJsonMixin):
+    def __post_init__(self) -> None:
+        print_dataclass(self)
+
+    boundaries: List[GeodeId]
+    geode_id: GeodeId
+    internals: List[GeodeId]
+    is_active: bool
+    name: str
+    type: str
+    viewer_id: ViewerId
+    binary_light_viewable: Optional[str] = None
 
 
 @dataclass
@@ -78,6 +111,7 @@ class AlignResponse(DataClassJsonMixin):
     binary_light_viewable: Optional[str] = None
     crs: Optional[AlignResponseCRS] = None
     linked: Optional[List[Linked]] = None
+    mesh_components: Optional[List[AlignResponseMeshComponent]] = None
 
 
 align_route = Route(

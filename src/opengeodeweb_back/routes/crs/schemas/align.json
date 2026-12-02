@@ -89,6 +89,12 @@
       "binary_light_viewable": {
         "type": "string"
       },
+      "mesh_components": {
+        "type": "array",
+        "items": {
+          "title": "MeshComponent"
+        }
+      },
       "crs": {
         "title": "CRS"
       },
@@ -102,6 +108,12 @@
             },
             "binary_light_viewable": {
               "type": "string"
+            },
+            "mesh_components": {
+              "type": "array",
+              "items": {
+                "title": "MeshComponent"
+              }
             },
             "crs": {
               "title": "CRS"
