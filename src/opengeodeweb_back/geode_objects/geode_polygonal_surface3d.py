@@ -88,3 +88,9 @@ class GeodePolygonalSurface3D(GeodeSurfaceMesh3D):
         return viewables.save_light_viewable_polygonal_surface3D(
             self.polygonal_surface, filename_without_extension
         )
+
+    @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_polygonal_surface3D(
+            self.polygonal_surface, filename_without_extension
+        )

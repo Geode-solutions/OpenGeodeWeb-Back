@@ -105,6 +105,12 @@ class GeodeRasterImage3D(GeodeImage):
         )
 
     @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_raster_image3D(
+            self.raster_image, filename_without_extension
+        )
+
+    @override
     def inspect(self) -> None:
         return None
 
