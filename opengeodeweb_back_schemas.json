@@ -474,9 +474,6 @@
                   },
                   "is_active": {
                     "type": "boolean"
-                  },
-                  "binary_light_viewable": {
-                    "type": "string"
                   }
                 },
                 "required": [
@@ -728,9 +725,6 @@
                   },
                   "is_active": {
                     "type": "boolean"
-                  },
-                  "binary_light_viewable": {
-                    "type": "string"
                   }
                 },
                 "required": [
@@ -973,9 +967,6 @@
                   },
                   "is_active": {
                     "type": "boolean"
-                  },
-                  "binary_light_viewable": {
-                    "type": "string"
                   }
                 },
                 "required": [
@@ -1240,9 +1231,6 @@
                   },
                   "is_active": {
                     "type": "boolean"
-                  },
-                  "binary_light_viewable": {
-                    "type": "string"
                   }
                 },
                 "required": [
@@ -1475,65 +1463,6 @@
             "binary_light_viewable": {
               "type": "string"
             },
-            "mesh_components": {
-              "type": "array",
-              "items": {
-                "title": "MeshComponent",
-                "type": "object",
-                "properties": {
-                  "viewer_id": {
-                    "title": "ViewerId",
-                    "type": "integer"
-                  },
-                  "geode_id": {
-                    "title": "GeodeId",
-                    "type": "string",
-                    "minLength": 36,
-                    "maxLength": 36
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "type": {
-                    "type": "string"
-                  },
-                  "boundaries": {
-                    "type": "array",
-                    "items": {
-                      "title": "GeodeId",
-                      "type": "string",
-                      "minLength": 36,
-                      "maxLength": 36
-                    }
-                  },
-                  "internals": {
-                    "type": "array",
-                    "items": {
-                      "title": "GeodeId",
-                      "type": "string",
-                      "minLength": 36,
-                      "maxLength": 36
-                    }
-                  },
-                  "is_active": {
-                    "type": "boolean"
-                  },
-                  "binary_light_viewable": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "viewer_id",
-                  "geode_id",
-                  "name",
-                  "type",
-                  "boundaries",
-                  "internals",
-                  "is_active"
-                ],
-                "additionalProperties": false
-              }
-            },
             "crs": {
               "title": "CRS",
               "type": "object",
@@ -1595,65 +1524,6 @@
                   },
                   "binary_light_viewable": {
                     "type": "string"
-                  },
-                  "mesh_components": {
-                    "type": "array",
-                    "items": {
-                      "title": "MeshComponent",
-                      "type": "object",
-                      "properties": {
-                        "viewer_id": {
-                          "title": "ViewerId",
-                          "type": "integer"
-                        },
-                        "geode_id": {
-                          "title": "GeodeId",
-                          "type": "string",
-                          "minLength": 36,
-                          "maxLength": 36
-                        },
-                        "name": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string"
-                        },
-                        "boundaries": {
-                          "type": "array",
-                          "items": {
-                            "title": "GeodeId",
-                            "type": "string",
-                            "minLength": 36,
-                            "maxLength": 36
-                          }
-                        },
-                        "internals": {
-                          "type": "array",
-                          "items": {
-                            "title": "GeodeId",
-                            "type": "string",
-                            "minLength": 36,
-                            "maxLength": 36
-                          }
-                        },
-                        "is_active": {
-                          "type": "boolean"
-                        },
-                        "binary_light_viewable": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "viewer_id",
-                        "geode_id",
-                        "name",
-                        "type",
-                        "boundaries",
-                        "internals",
-                        "is_active"
-                      ],
-                      "additionalProperties": false
-                    }
                   }
                 },
                 "required": [
@@ -1898,65 +1768,6 @@
             "binary_light_viewable": {
               "type": "string"
             },
-            "mesh_components": {
-              "type": "array",
-              "items": {
-                "title": "MeshComponent",
-                "type": "object",
-                "properties": {
-                  "viewer_id": {
-                    "title": "ViewerId",
-                    "type": "integer"
-                  },
-                  "geode_id": {
-                    "title": "GeodeId",
-                    "type": "string",
-                    "minLength": 36,
-                    "maxLength": 36
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "type": {
-                    "type": "string"
-                  },
-                  "boundaries": {
-                    "type": "array",
-                    "items": {
-                      "title": "GeodeId",
-                      "type": "string",
-                      "minLength": 36,
-                      "maxLength": 36
-                    }
-                  },
-                  "internals": {
-                    "type": "array",
-                    "items": {
-                      "title": "GeodeId",
-                      "type": "string",
-                      "minLength": 36,
-                      "maxLength": 36
-                    }
-                  },
-                  "is_active": {
-                    "type": "boolean"
-                  },
-                  "binary_light_viewable": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "viewer_id",
-                  "geode_id",
-                  "name",
-                  "type",
-                  "boundaries",
-                  "internals",
-                  "is_active"
-                ],
-                "additionalProperties": false
-              }
-            },
             "crs": {
               "title": "CRS",
               "type": "object",
@@ -1994,65 +1805,6 @@
                   },
                   "binary_light_viewable": {
                     "type": "string"
-                  },
-                  "mesh_components": {
-                    "type": "array",
-                    "items": {
-                      "title": "MeshComponent",
-                      "type": "object",
-                      "properties": {
-                        "viewer_id": {
-                          "title": "ViewerId",
-                          "type": "integer"
-                        },
-                        "geode_id": {
-                          "title": "GeodeId",
-                          "type": "string",
-                          "minLength": 36,
-                          "maxLength": 36
-                        },
-                        "name": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string"
-                        },
-                        "boundaries": {
-                          "type": "array",
-                          "items": {
-                            "title": "GeodeId",
-                            "type": "string",
-                            "minLength": 36,
-                            "maxLength": 36
-                          }
-                        },
-                        "internals": {
-                          "type": "array",
-                          "items": {
-                            "title": "GeodeId",
-                            "type": "string",
-                            "minLength": 36,
-                            "maxLength": 36
-                          }
-                        },
-                        "is_active": {
-                          "type": "boolean"
-                        },
-                        "binary_light_viewable": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "viewer_id",
-                        "geode_id",
-                        "name",
-                        "type",
-                        "boundaries",
-                        "internals",
-                        "is_active"
-                      ],
-                      "additionalProperties": false
-                    }
                   },
                   "crs": {
                     "title": "CRS",
@@ -2614,9 +2366,6 @@
                       },
                       "is_active": {
                         "type": "boolean"
-                      },
-                      "binary_light_viewable": {
-                        "type": "string"
                       }
                     },
                     "required": [

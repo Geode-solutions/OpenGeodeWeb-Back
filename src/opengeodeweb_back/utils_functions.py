@@ -40,6 +40,8 @@ logger = logging.getLogger(__name__)
 
 # Native files are saved in background: the viewer only needs the viewables
 native_saves = BackgroundSaves("native")
+# Simplifying is slow: the light viewable is saved in background, a bounding box answers first
+light_saves = BackgroundSaves("light viewable")
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -269,11 +271,7 @@ def _uuid_to_light_viewable(data_id: str, light_viewable_file: str | None) -> di
     return uuid_to_light_viewable
 
 
-def _mesh_components(
-    model: GeodeModel,
-    uuid_to_flat_index: dict[str, int],
-    uuid_to_light_viewable: dict[str, str],
-) -> list[dict[str, Any]]:
+def _mesh_components(model: GeodeModel, uuid_to_flat_index: dict[str, int]) -> list[dict[str, Any]]:
     model_mesh_components = model.mesh_components()
     mesh_components = []
     for mesh_component, ids in model_mesh_components.items():
@@ -298,8 +296,6 @@ def _mesh_components(
                 "internals": internals_uuid,
                 "is_active": component.is_active(),
             }
-            if geode_id in uuid_to_light_viewable:
-                mesh_component_object["binary_light_viewable"] = uuid_to_light_viewable[geode_id]
             mesh_components.append(mesh_component_object)
     return mesh_components
 
@@ -328,16 +324,10 @@ def _collection_components(model: GeodeModel) -> list[dict[str, Any]]:
     return collection_components
 
 
-def model_components(
-    data_id: str,
-    model: GeodeModel,
-    viewable_file: str | None,
-    light_viewable_file: str | None,
-) -> dict[str, Any]:
+def model_components(data_id: str, model: GeodeModel, viewable_file: str | None) -> dict[str, Any]:
     uuid_to_flat_index = _uuid_to_flat_index(data_id, viewable_file)
-    uuid_to_light_viewable = _uuid_to_light_viewable(data_id, light_viewable_file)
     return {
-        "mesh_components": _mesh_components(model, uuid_to_flat_index, uuid_to_light_viewable),
+        "mesh_components": _mesh_components(model, uuid_to_flat_index),
         "collection_components": _collection_components(model),
     }
 
@@ -351,11 +341,30 @@ def discard_native_save(data_id: str) -> None:
     native_saves.discard(data_id)
 
 
+def light_viewable_filename(geode_object: GeodeObject) -> str:
+    """The light viewable of a model is an index of its mesh components files."""
+    extension = "vtm" if isinstance(geode_object, GeodeModel) else "vtp"
+    return f"light_viewable.{extension}"
+
+
+def _save_light_viewable_in_background(
+    geode_object: GeodeObject, data_id: str, data_path: str
+) -> None:
+    light_path = str(Path(data_path) / "light_viewable")
+    light_saves.submit(data_id, lambda: geode_object.save_light_viewable(light_path))
+
+
+def wait_light_viewable_saved(data_id: str) -> None:
+    """Wait for the background light viewable save of data_id, if any, retrying a failure once."""
+    light_saves.wait(data_id)
+
+
 def remove_data_folder(
     data_id: str, folder: str | Path | None = None, *, ignore_errors: bool = False
 ) -> None:
-    """Remove the folder of data_id once its native save is done (by default its data folder)."""
+    """Remove the folder of data_id once its background saves are done (default: data folder)."""
     discard_native_save(data_id)
+    light_saves.discard(data_id)
     if folder is None:
         folder = geode_functions.data_file_path(data_id)
     shutil.rmtree(folder, ignore_errors=ignore_errors)
@@ -376,6 +385,7 @@ def save_all_viewables_and_return_info(
     data: Data,
     data_path: str,
 ) -> dict[str, Any]:
+    # The bounding box answers at once, the simplified light viewable follows in background
     with ThreadPoolExecutor() as executor:
         tasks: list[tuple[Callable[[str], Any], str]] = []
         if geode_object.is_viewable():
@@ -383,8 +393,8 @@ def save_all_viewables_and_return_info(
                 [
                     (geode_object.save_viewable, str(Path(data_path) / "viewable")),
                     (
-                        geode_object.save_light_viewable,
-                        str(Path(data_path) / "light_viewable"),
+                        geode_object.save_bounding_box_viewable,
+                        str(Path(data_path) / "bounding_box_viewable"),
                     ),
                 ]
             )
@@ -392,11 +402,10 @@ def save_all_viewables_and_return_info(
         results = list(executor.map(lambda args: args[0](args[1]), tasks))
         if geode_object.is_viewable():
             viewable_path = results[0]
-            light_path = results[1]
-            binary_light_viewable = Path(light_path).read_bytes()
-            binary_light_viewable_str = base64.b64encode(binary_light_viewable).decode("ascii")
+            bounding_box = Path(results[1]).read_bytes()
+            binary_light_viewable_str = base64.b64encode(bounding_box).decode("ascii")
             data.viewable_file = Path(viewable_path).name
-            data.light_viewable_file = Path(light_path).name
+            data.light_viewable_file = light_viewable_filename(geode_object)
         else:
             binary_light_viewable_str = None
             data.viewable_file = None
@@ -423,13 +432,13 @@ def save_all_viewables_and_return_info(
         if isinstance(geode_object, GeodeVertexSet):
             response["nb_vertices"] = geode_object.vertex_set.nb_vertices()
         if isinstance(geode_object, GeodeModel):
-            response |= model_components(
-                data.id, geode_object, data.viewable_file, data.light_viewable_file
-            )
+            response |= model_components(data.id, geode_object, data.viewable_file)
         crs = active_crs(geode_object)
         if crs is not None:
             response["crs"] = crs
         _save_native_in_background(geode_object, data.id, str(Path(data_path) / data.native_file))
+        if geode_object.is_viewable():
+            _save_light_viewable_in_background(geode_object, data.id, data_path)
         return response
 
 

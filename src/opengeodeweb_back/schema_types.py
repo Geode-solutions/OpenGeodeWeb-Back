@@ -3,7 +3,6 @@
 # ruff: noqa: TC002
 
 from dataclasses import dataclass
-from typing import Optional
 
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schema_types import GeodeId
@@ -57,7 +56,6 @@ class MeshComponent(DataClassJsonMixin):
     name: str
     type: str
     viewer_id: ViewerId
-    binary_light_viewable: Optional[str] = None
 
 
 @dataclass

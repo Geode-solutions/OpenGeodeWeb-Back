@@ -26,14 +26,13 @@ export interface CRS {
 }
 
 export interface MeshComponent {
-    binary_light_viewable?: string;
-    boundaries:             GeodeId[];
-    geode_id:               GeodeId;
-    internals:              GeodeId[];
-    is_active:              boolean;
-    name:                   string;
-    type:                   string;
-    viewer_id:              ViewerId;
+    boundaries: GeodeId[];
+    geode_id:   GeodeId;
+    internals:  GeodeId[];
+    is_active:  boolean;
+    name:       string;
+    type:       string;
+    viewer_id:  ViewerId;
 }
 
 export interface CollectionComponent {

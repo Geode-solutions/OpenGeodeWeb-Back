@@ -45,8 +45,7 @@ def _bad_request() -> Generator[None]:
 
 def _crs_response(saved: dict[str, Any]) -> dict[str, Any]:
     # Only the fields the front refreshes after a CRS change
-    refreshed = ("crs", "binary_light_viewable", "mesh_components")
-    return {key: saved[key] for key in refreshed if key in saved}
+    return {key: saved[key] for key in ("crs", "binary_light_viewable") if key in saved}
 
 
 def _saved_response(data_id: str, data: Data, geode_object: CrsGeodeObject) -> dict[str, Any]:

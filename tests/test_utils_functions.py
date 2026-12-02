@@ -196,28 +196,43 @@ def test_save_all_viewables_and_return_info(client: FlaskClient) -> None:
         assert expected_data_path.exists()
 
 
-def test_save_all_viewables_returns_component_light_viewables(client: FlaskClient) -> None:
-    with client.application.app_context():
+def test_save_all_viewables_returns_bounding_box(client: FlaskClient) -> None:
+    app = client.application
+    with app.app_context():
         geode_object = GeodeBRep.load_one(str(data_dir / "cube.og_brep"))
         geode_object.builder().set_name("cube")
 
         result = utils_functions.generate_files_from_object(geode_object)
 
-        light_vtm = base64.b64decode(result["binary_light_viewable"], validate=True)
-        assert b'type="vtkMultiBlockDataSet"' in light_vtm
+        bounding_box = base64.b64decode(result["binary_light_viewable"], validate=True)
+        assert b'type="PolyData"' in bounding_box
         for component in result["mesh_components"]:
-            if component["type"] == "Block":
-                assert "binary_light_viewable" not in component
-            else:
-                light_vtp = base64.b64decode(component["binary_light_viewable"], validate=True)
-                assert b'type="PolyData"' in light_vtp
-        light_components = [
-            component
-            for component in result["mesh_components"]
-            if "binary_light_viewable" in component
-        ]
-        # 8 corners, 12 lines and 6 surfaces
-        assert len(light_components) == 26
+            assert "binary_light_viewable" not in component
+        utils_functions.wait_light_viewable_saved(result["id"])
+        data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
+        assert (data_path / "light_viewable.vtm").is_file()
+        assert (data_path / "light_viewable").is_dir()
+        data = Data.get(result["id"])
+        assert data is not None
+        assert data.light_viewable_file == "light_viewable.vtm"
+
+
+def test_save_all_viewables_saves_mesh_light_viewable(client: FlaskClient) -> None:
+    app = client.application
+    with app.app_context():
+        geode_object = GeodePolygonalSurface3D.load_one(str(data_dir / "test.og_psf3d"))
+        geode_object.builder().set_name("surface")
+
+        result = utils_functions.generate_files_from_object(geode_object)
+
+        bounding_box = base64.b64decode(result["binary_light_viewable"], validate=True)
+        assert b'type="PolyData"' in bounding_box
+        utils_functions.wait_light_viewable_saved(result["id"])
+        data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
+        assert (data_path / "light_viewable.vtp").is_file()
+        data = Data.get(result["id"])
+        assert data is not None
+        assert data.light_viewable_file == "light_viewable.vtp"
 
 
 def test_save_all_viewables_commits_to_db(client: FlaskClient) -> None:
@@ -262,7 +277,7 @@ def test_generate_files_from_object(
         assert isinstance(result["binary_light_viewable"], str)
         light_viewable_bytes = base64.b64decode(result["binary_light_viewable"], validate=True)
         assert light_viewable_bytes.startswith(b'<?xml version="1.0"?>')
-        assert b'type="vtkMultiBlockDataSet"' in light_viewable_bytes
+        assert b'type="PolyData"' in light_viewable_bytes
 
         data = Data.get(result["id"])
         assert data is not None
@@ -274,8 +289,8 @@ def test_generate_files_from_object(
         utils_functions.wait_native_saved(result["id"])
         assert (data_path / result["native_file"]).exists()
         assert (data_path / result["viewable_file"]).exists()
+        utils_functions.wait_light_viewable_saved(result["id"])
         assert (data_path / data.light_viewable_file).exists()
-        assert (data_path / data.light_viewable_file).read_bytes() == light_viewable_bytes
 
 
 def test_generate_files_from_file(

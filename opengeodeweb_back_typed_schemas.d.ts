@@ -170,14 +170,12 @@ export interface CRSConvertGeographicResponse {
     binary_light_viewable?: string;
     crs?:                   CRS;
     linked?:                CRSConvertGeographicResponseLinked[];
-    mesh_components?:       MeshComponent[];
 }
 
 export interface CRSConvertGeographicResponseLinked {
     binary_light_viewable?: string;
     crs?:                   CRS;
     id:                     DataId;
-    mesh_components?:       MeshComponent[];
 }
 
 export interface CRSAssignGeographicParams {
@@ -228,14 +226,12 @@ export interface CRSAlignResponse {
     binary_light_viewable?: string;
     crs?:                   CRS;
     linked?:                CRSAlignResponseLinked[];
-    mesh_components?:       MeshComponent[];
 }
 
 export interface CRSAlignResponseLinked {
     binary_light_viewable?: string;
     crs?:                   CRS;
     id:                     DataId;
-    mesh_components?:       MeshComponent[];
 }
 
 export interface CRSActiveParams {

@@ -118,13 +118,6 @@ def check_save_viewable_file(
             "viewer_object_type is not image, mesh or model",
         )
         _check(type(item["binary_light_viewable"]) is str, "binary_light_viewable is not a string")
-        for component in item.get("mesh_components", []):
-            if component["type"] == "Block":
-                continue
-            _check(
-                type(component.get("binary_light_viewable")) is str,
-                f"Mesh component {component['geode_id']} has no light viewable",
-            )
 
     # Test all params
     test_route_wrong_params(client, route, get_full_data)
