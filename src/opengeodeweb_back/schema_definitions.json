@@ -32,6 +32,9 @@
     "type": "string",
     "minLength": 1
   },
+  "BlockId": {
+    "type": "integer"
+  },
   "CRS": {
     "type": "object",
     "properties": {
@@ -216,8 +219,8 @@
   "MeshComponent": {
     "type": "object",
     "properties": {
-      "viewer_id": {
-        "title": "ViewerId",
+      "block_id": {
+        "title": "BlockId",
         "type": "integer"
       },
       "geode_id": {
@@ -255,7 +258,7 @@
       }
     },
     "required": [
-      "viewer_id",
+      "block_id",
       "geode_id",
       "name",
       "type",
@@ -294,9 +297,6 @@
       "polyhedra",
       "default"
     ]
-  },
-  "ViewerId": {
-    "type": "integer"
   },
   "ViewerObjectType": {
     "type": "string",

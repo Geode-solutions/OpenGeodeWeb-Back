@@ -569,7 +569,7 @@ def test_model_components(client: FlaskClient) -> None:
     for mesh_component in mesh_components:
         assert isinstance(mesh_component, dict)
         assert isinstance(mesh_component["geode_id"], str)
-        assert isinstance(mesh_component["viewer_id"], int)
+        assert isinstance(mesh_component["block_id"], int)
         assert isinstance(mesh_component["name"], str)
         assert isinstance(mesh_component["type"], str)
         assert isinstance(mesh_component["boundaries"], list)
