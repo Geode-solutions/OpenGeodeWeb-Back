@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # Standard library imports
+import contextlib
 import os
 import shutil
 import time
@@ -12,10 +13,14 @@ import pytest
 # Third party imports
 from opengeodeweb_microservice.database import connection
 from opengeodeweb_microservice.database.connection import init_database
+from werkzeug.exceptions import HTTPException
+
+from opengeodeweb_back import utils_functions
 
 # Local application imports
 from opengeodeweb_back.app import create_app, register_ogw_back_blueprints
 from opengeodeweb_back.basemap import basemap_tiles
+from tests.helpers.light_save import LightSave, block_light_saves
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -90,3 +95,17 @@ def test_id() -> str:
 def fresh_circuit_breaker(monkeypatch: pytest.MonkeyPatch) -> None:
     # A source paused by one test must not leave the next one without tiles
     monkeypatch.setattr(basemap_tiles, "BREAKER", basemap_tiles.CircuitBreaker())
+
+
+@pytest.fixture
+def light_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generator[LightSave]:
+    state = LightSave()
+    block_light_saves(monkeypatch, state)
+    try:
+        yield state
+    finally:
+        state.release.set()
+        # No pending nor failed light viewable save may leak into the next test
+        with client.application.app_context(), contextlib.suppress(HTTPException):
+            utils_functions.light_saves.wait_all()
+        utils_functions.light_saves._saves.clear()  # noqa: SLF001

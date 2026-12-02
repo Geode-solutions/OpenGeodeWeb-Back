@@ -341,16 +341,20 @@ def discard_native_save(data_id: str) -> None:
     native_saves.discard(data_id)
 
 
+# Not "light_viewable": older projects stored a bounding box under that name
+LIGHT_VIEWABLE_STEM = "simplified_viewable"
+
+
 def light_viewable_filename(geode_object: GeodeObject) -> str:
     """The light viewable of a model is an index of its mesh components files."""
     extension = "vtm" if isinstance(geode_object, GeodeModel) else "vtp"
-    return f"light_viewable.{extension}"
+    return f"{LIGHT_VIEWABLE_STEM}.{extension}"
 
 
 def _save_light_viewable_in_background(
     geode_object: GeodeObject, data_id: str, data_path: str
 ) -> None:
-    light_path = str(Path(data_path) / "light_viewable")
+    light_path = str(Path(data_path) / LIGHT_VIEWABLE_STEM)
     light_saves.submit(data_id, lambda: geode_object.save_light_viewable(light_path))
 
 
@@ -366,14 +370,16 @@ def light_viewable_response(data: Data) -> dict[str, Any]:
     """
     wait_light_viewable_saved(data.id)
     is_model = data.viewer_object_type == "model"
-    # Named from the data kind, not the stored name: older projects stored a .vtp for models
-    light_viewable_file = f"light_viewable.{'vtm' if is_model else 'vtp'}"
+    light_viewable_file = f"{LIGHT_VIEWABLE_STEM}.{'vtm' if is_model else 'vtp'}"
     light_path = Path(geode_functions.data_file_path(data.id, light_viewable_file))
     if not light_path.is_file():
         geode_object = geode_functions.load_geode_object(data.id)
         if not geode_object.is_viewable():
             flask.abort(400, f"Data {data.id} has no light viewable")
-        geode_object.save_light_viewable(str(light_path.with_suffix("")))
+        # Registered like a background save: never written twice at once
+        light_stem = str(light_path.with_suffix(""))
+        light_saves.submit(data.id, lambda: geode_object.save_light_viewable(light_stem))
+        wait_light_viewable_saved(data.id)
     if is_model:
         return {
             "mesh_components": [

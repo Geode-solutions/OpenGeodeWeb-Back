@@ -957,6 +957,7 @@ def export_project() -> flask.Response:
     export_vease_path = Path(project_folder) / filename
 
     utils_functions.wait_all_native_saved()
+    utils_functions.light_saves.wait_all()
     with get_session() as session:
         rows = session.query(Data.id, Data.native_file).all()
     # Basemaps are rebuilt from the project style: neither their rows nor their tiles are exported

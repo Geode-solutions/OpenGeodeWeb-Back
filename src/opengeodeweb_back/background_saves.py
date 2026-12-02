@@ -82,6 +82,8 @@ class BackgroundSaves:
             entry = self._saves.get(data_id)
         if entry is None:
             return
+        # A save still queued is dropped without waiting for it
+        entry.future.cancel()
         try:
             entry.future.result()
         except Exception:

@@ -297,11 +297,28 @@ def test_light_viewable_missing_file(client: FlaskClient) -> None:
     with client.application.app_context():
         utils_functions.wait_light_viewable_saved(item["id"])
         data_path = Path(geode_functions.data_file_path(item["id"]))
-    (data_path / "light_viewable.vtm").unlink()
-    shutil.rmtree(data_path / "light_viewable")
+    (data_path / "simplified_viewable.vtm").unlink()
+    shutil.rmtree(data_path / "simplified_viewable")
     response = client.post("/opengeodeweb_back/light_viewable", json={"id": item["id"]})
     assert response.status_code == 200
     assert len(response.get_json()["mesh_components"]) == 26
+
+
+def test_light_viewable_ignores_older_bounding_box(client: FlaskClient) -> None:
+    [item] = test_utils.check_save_viewable_file(client, "PolygonalSurface3D", "test.og_psf3d")
+    with client.application.app_context():
+        utils_functions.wait_light_viewable_saved(item["id"])
+        data_path = Path(geode_functions.data_file_path(item["id"]))
+    # Projects saved before the simplification kept a bounding box as their light viewable
+    for light_file in data_path.glob("*viewable.vtp"):
+        if light_file.name != "viewable.vtp":
+            light_file.unlink()
+    older_bounding_box = base64.b64decode(item["binary_light_viewable"])
+    (data_path / "light_viewable.vtp").write_bytes(older_bounding_box)
+    response = client.post("/opengeodeweb_back/light_viewable", json={"id": item["id"]})
+    assert response.status_code == 200
+    light_viewable = base64.b64decode(response.get_json()["binary_light_viewable"])
+    assert light_viewable != older_bounding_box
 
 
 def test_save_viewable_file(client: FlaskClient) -> None:

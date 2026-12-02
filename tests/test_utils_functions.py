@@ -210,11 +210,11 @@ def test_save_all_viewables_returns_bounding_box(client: FlaskClient) -> None:
             assert "binary_light_viewable" not in component
         utils_functions.wait_light_viewable_saved(result["id"])
         data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
-        assert (data_path / "light_viewable.vtm").is_file()
-        assert (data_path / "light_viewable").is_dir()
+        assert (data_path / "simplified_viewable.vtm").is_file()
+        assert (data_path / "simplified_viewable").is_dir()
         data = Data.get(result["id"])
         assert data is not None
-        assert data.light_viewable_file == "light_viewable.vtm"
+        assert data.light_viewable_file == "simplified_viewable.vtm"
 
 
 def test_save_all_viewables_saves_mesh_light_viewable(client: FlaskClient) -> None:
@@ -229,10 +229,10 @@ def test_save_all_viewables_saves_mesh_light_viewable(client: FlaskClient) -> No
         assert b'type="PolyData"' in bounding_box
         utils_functions.wait_light_viewable_saved(result["id"])
         data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
-        assert (data_path / "light_viewable.vtp").is_file()
+        assert (data_path / "simplified_viewable.vtp").is_file()
         data = Data.get(result["id"])
         assert data is not None
-        assert data.light_viewable_file == "light_viewable.vtp"
+        assert data.light_viewable_file == "simplified_viewable.vtp"
 
 
 def test_save_all_viewables_commits_to_db(client: FlaskClient) -> None:
