@@ -359,6 +359,33 @@ def wait_light_viewable_saved(data_id: str) -> None:
     light_saves.wait(data_id)
 
 
+def light_viewable_response(data: Data) -> dict[str, Any]:
+    """Simplified light viewable of data: one file for a mesh, one per mesh component for a model.
+
+    Waits for its background save; a missing file (e.g. a project saved before) is saved now.
+    """
+    wait_light_viewable_saved(data.id)
+    is_model = data.viewer_object_type == "model"
+    # Named from the data kind, not the stored name: older projects stored a .vtp for models
+    light_viewable_file = f"light_viewable.{'vtm' if is_model else 'vtp'}"
+    light_path = Path(geode_functions.data_file_path(data.id, light_viewable_file))
+    if not light_path.is_file():
+        geode_object = geode_functions.load_geode_object(data.id)
+        if not geode_object.is_viewable():
+            flask.abort(400, f"Data {data.id} has no light viewable")
+        geode_object.save_light_viewable(str(light_path.with_suffix("")))
+    if is_model:
+        return {
+            "mesh_components": [
+                {"geode_id": geode_id, "binary_light_viewable": light_viewable}
+                for geode_id, light_viewable in _uuid_to_light_viewable(
+                    data.id, light_viewable_file
+                ).items()
+            ]
+        }
+    return {"binary_light_viewable": base64.b64encode(light_path.read_bytes()).decode("ascii")}
+
+
 def remove_data_folder(
     data_id: str, folder: str | Path | None = None, *, ignore_errors: bool = False
 ) -> None:

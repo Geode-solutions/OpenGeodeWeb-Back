@@ -274,6 +274,12 @@ def geode_objects_and_output_extensions(
     )
 
 
+@typed_route(routes, schemas.light_viewable_route)
+def light_viewable(params: schemas.LightViewable) -> schemas.LightViewableResponse:
+    data = geode_functions.get_data_info(params.id)
+    return schemas.LightViewableResponse.from_dict(utils_functions.light_viewable_response(data))
+
+
 @typed_route(routes, schemas.save_viewable_file_route)
 def save_viewable_file(
     params: schemas.SaveViewableFile,
