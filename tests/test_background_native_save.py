@@ -132,7 +132,7 @@ def native_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generat
         # No pending nor failed native save may leak into the next test
         with client.application.app_context(), contextlib.suppress(HTTPException):
             utils_functions.wait_all_native_saved()
-        utils_functions._native_saves.clear()  # noqa: SLF001
+        utils_functions.native_saves._saves.clear()  # noqa: SLF001
 
 
 def _in_thread[T](state: NativeSave, function: Callable[[], T]) -> Background[T]:
@@ -293,8 +293,8 @@ def _test_surface() -> GeodeTriangulatedSurface3D:
 
 def _wait_registered_save(data_id: str) -> None:
     """Wait for the background save of data_id to end, without settling it."""
-    with utils_functions._native_saves_lock:  # noqa: SLF001
-        entry = utils_functions._native_saves.get(data_id)  # noqa: SLF001
+    with utils_functions.native_saves._lock:  # noqa: SLF001
+        entry = utils_functions.native_saves._saves.get(data_id)  # noqa: SLF001
     if entry is not None:
         entry.future.exception(TIMEOUT)
 
@@ -410,5 +410,5 @@ def test_basemap_delete_waits_for_native_save(
     response = delete.result()
     assert response.status_code == 200, response.get_json()
     assert not folder.exists()
-    with utils_functions._native_saves_lock:  # noqa: SLF001
-        assert data_id not in utils_functions._native_saves  # noqa: SLF001
+    with utils_functions.native_saves._lock:  # noqa: SLF001
+        assert data_id not in utils_functions.native_saves._saves  # noqa: SLF001
