@@ -1,6 +1,7 @@
 # Standard library imports
 from __future__ import annotations
 
+import shutil
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -43,6 +44,7 @@ def check_save_and_output_extensions(geode_object: GeodeObject, file_absolute_pa
     if geode_object.is_viewable():
         light_viewable_file_path = geode_object.save_light_viewable(str(output_folder / data_name))
         Path(light_viewable_file_path).unlink()
+        shutil.rmtree(Path(light_viewable_file_path).with_suffix(""), ignore_errors=True)
     geode_objects_output_extensions = geode_functions.geode_object_output_extensions(geode_object)
     assert type(geode_objects_output_extensions) is dict
     for (

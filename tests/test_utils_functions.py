@@ -238,12 +238,12 @@ def test_generate_files_from_object(
         assert isinstance(result["binary_light_viewable"], str)
         light_viewable_bytes = base64.b64decode(result["binary_light_viewable"], validate=True)
         assert light_viewable_bytes.startswith(b'<?xml version="1.0"?>')
-        assert b'<AppendedData encoding="raw">' in light_viewable_bytes
+        assert b'type="vtkMultiBlockDataSet"' in light_viewable_bytes
 
         data = Data.get(result["id"])
         assert data is not None
         assert data.light_viewable_file is not None
-        assert data.light_viewable_file.endswith(".vtp")
+        assert data.light_viewable_file.endswith(".vtm")
 
         data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
         # The native file is saved in background
