@@ -254,7 +254,28 @@ def _uuid_to_flat_index(data_id: str, viewable_file: str | None) -> dict[str, in
     return uuid_to_flat_index
 
 
-def _mesh_components(model: GeodeModel, uuid_to_flat_index: dict[str, int]) -> list[dict[str, Any]]:
+def _uuid_to_light_viewable(data_id: str, light_viewable_file: str | None) -> dict[str, str]:
+    """Base64 light viewable of each mesh component, by component uuid."""
+    uuid_to_light_viewable: dict[str, str] = {}
+    if light_viewable_file:
+        vtm_file_path = Path(geode_functions.data_file_path(data_id, light_viewable_file))
+        root = parse(vtm_file_path).find("vtkMultiBlockDataSet")
+        if root is None:
+            flask.abort(500, "Failed to read light viewable file")
+        for elem in root.iter("DataSet"):
+            if "uuid" in elem.attrib and "file" in elem.attrib:
+                light_viewable = (vtm_file_path.parent / elem.attrib["file"]).read_bytes()
+                uuid_to_light_viewable[elem.attrib["uuid"]] = base64.b64encode(
+                    light_viewable
+                ).decode("ascii")
+    return uuid_to_light_viewable
+
+
+def _mesh_components(
+    model: GeodeModel,
+    uuid_to_flat_index: dict[str, int],
+    uuid_to_light_viewable: dict[str, str],
+) -> list[dict[str, Any]]:
     model_mesh_components = model.mesh_components()
     mesh_components = []
     for mesh_component, ids in model_mesh_components.items():
@@ -279,6 +300,8 @@ def _mesh_components(model: GeodeModel, uuid_to_flat_index: dict[str, int]) -> l
                 "internals": internals_uuid,
                 "is_active": component.is_active(),
             }
+            if geode_id in uuid_to_light_viewable:
+                mesh_component_object["binary_light_viewable"] = uuid_to_light_viewable[geode_id]
             mesh_components.append(mesh_component_object)
     return mesh_components
 
@@ -307,10 +330,16 @@ def _collection_components(model: GeodeModel) -> list[dict[str, Any]]:
     return collection_components
 
 
-def model_components(data_id: str, model: GeodeModel, viewable_file: str | None) -> dict[str, Any]:
+def model_components(
+    data_id: str,
+    model: GeodeModel,
+    viewable_file: str | None,
+    light_viewable_file: str | None,
+) -> dict[str, Any]:
     uuid_to_flat_index = _uuid_to_flat_index(data_id, viewable_file)
+    uuid_to_light_viewable = _uuid_to_light_viewable(data_id, light_viewable_file)
     return {
-        "mesh_components": _mesh_components(model, uuid_to_flat_index),
+        "mesh_components": _mesh_components(model, uuid_to_flat_index, uuid_to_light_viewable),
         "collection_components": _collection_components(model),
     }
 
@@ -504,7 +533,9 @@ def save_all_viewables_and_return_info(
         if isinstance(geode_object, GeodeVertexSet):
             response["nb_vertices"] = geode_object.vertex_set.nb_vertices()
         if isinstance(geode_object, GeodeModel):
-            response |= model_components(data.id, geode_object, data.viewable_file)
+            response |= model_components(
+                data.id, geode_object, data.viewable_file, data.light_viewable_file
+            )
         crs = active_crs(geode_object)
         if crs is not None:
             response["crs"] = crs

@@ -1,5 +1,5 @@
 from opengeodeweb_microservice.schema_types import DataId, GeodeId
-from opengeodeweb_back.schema_types import CRS, CollectionComponent, MeshComponent, Point3D, ViewerId
+from opengeodeweb_back.schema_types import CRS, CollectionComponent, Point3D, ViewerId
 from opengeodeweb_microservice.database.data_types import GeodeObjectType, ViewerObjectType
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
@@ -18,6 +18,21 @@ class PolygonalSurface(DataClassJsonMixin):
     name: str
     points: List[Point3D]
     polygons: List[List[int]]
+
+
+@dataclass
+class MeshComponent(DataClassJsonMixin):
+    def __post_init__(self) -> None:
+        print_dataclass(self)
+
+    boundaries: List[GeodeId]
+    geode_id: GeodeId
+    internals: List[GeodeId]
+    is_active: bool
+    name: str
+    type: str
+    viewer_id: ViewerId
+    binary_light_viewable: Optional[str] = None
 
 
 @dataclass

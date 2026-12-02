@@ -196,6 +196,30 @@ def test_save_all_viewables_and_return_info(client: FlaskClient) -> None:
         assert expected_data_path.exists()
 
 
+def test_save_all_viewables_returns_component_light_viewables(client: FlaskClient) -> None:
+    with client.application.app_context():
+        geode_object = GeodeBRep.load_one(str(data_dir / "cube.og_brep"))
+        geode_object.builder().set_name("cube")
+
+        result = utils_functions.generate_files_from_object(geode_object)
+
+        light_vtm = base64.b64decode(result["binary_light_viewable"], validate=True)
+        assert b'type="vtkMultiBlockDataSet"' in light_vtm
+        for component in result["mesh_components"]:
+            if component["type"] == "Block":
+                assert "binary_light_viewable" not in component
+            else:
+                light_vtp = base64.b64decode(component["binary_light_viewable"], validate=True)
+                assert b'type="PolyData"' in light_vtp
+        light_components = [
+            component
+            for component in result["mesh_components"]
+            if "binary_light_viewable" in component
+        ]
+        # 8 corners, 12 lines and 6 surfaces
+        assert len(light_components) == 26
+
+
 def test_save_all_viewables_commits_to_db(client: FlaskClient) -> None:
     app = client.application
     with app.app_context():

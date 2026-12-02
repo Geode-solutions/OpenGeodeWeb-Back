@@ -473,6 +473,9 @@
                   },
                   "is_active": {
                     "type": "boolean"
+                  },
+                  "binary_light_viewable": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -724,6 +727,9 @@
                   },
                   "is_active": {
                     "type": "boolean"
+                  },
+                  "binary_light_viewable": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -966,6 +972,9 @@
                   },
                   "is_active": {
                     "type": "boolean"
+                  },
+                  "binary_light_viewable": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -1230,6 +1239,9 @@
                   },
                   "is_active": {
                     "type": "boolean"
+                  },
+                  "binary_light_viewable": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -2365,6 +2377,9 @@
                       },
                       "is_active": {
                         "type": "boolean"
+                      },
+                      "binary_light_viewable": {
+                        "type": "string"
                       }
                     },
                     "required": [

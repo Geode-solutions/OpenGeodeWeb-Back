@@ -56,6 +56,7 @@ class MeshComponent(DataClassJsonMixin):
     name: str
     type: str
     viewer_id: ViewerId
+    binary_light_viewable: str | None = None
 
 
 @dataclass
