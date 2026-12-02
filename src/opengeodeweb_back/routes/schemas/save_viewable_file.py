@@ -1,4 +1,4 @@
-from opengeodeweb_back.schema_types import CRS, CollectionComponent, Filename, ViewerId
+from opengeodeweb_back.schema_types import CRS, CollectionComponent, Filename, MeshComponent, ViewerId
 from opengeodeweb_microservice.schema_types import DataId, GeodeId
 from opengeodeweb_microservice.database.data_types import GeodeObjectType, ViewerObjectType
 from pathlib import Path
@@ -16,21 +16,6 @@ class SaveViewableFile(DataClassJsonMixin):
 
     filename: Filename
     geode_object_type: GeodeObjectType
-
-
-@dataclass
-class MeshComponent(DataClassJsonMixin):
-    def __post_init__(self) -> None:
-        print_dataclass(self)
-
-    boundaries: List[GeodeId]
-    geode_id: GeodeId
-    internals: List[GeodeId]
-    is_active: bool
-    name: str
-    type: str
-    viewer_id: ViewerId
-    binary_light_viewable: Optional[str] = None
 
 
 @dataclass
