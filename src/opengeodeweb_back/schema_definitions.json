@@ -92,6 +92,25 @@
     ],
     "additionalProperties": false
   },
+  "ComponentLightViewable": {
+    "type": "object",
+    "properties": {
+      "geode_id": {
+        "title": "GeodeId",
+        "type": "string",
+        "minLength": 36,
+        "maxLength": 36
+      },
+      "binary_light_viewable": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "geode_id",
+      "binary_light_viewable"
+    ],
+    "additionalProperties": false
+  },
   "DataId": {
     "type": "string",
     "minLength": 32,

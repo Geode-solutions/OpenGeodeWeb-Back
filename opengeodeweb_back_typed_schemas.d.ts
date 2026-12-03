@@ -2,7 +2,7 @@
 import type json from "./opengeodeweb_back_schemas.json";
 
 import type { DataId, GeodeId } from "@geode/opengeodeweb-microservice/schema_types";
-import type { AttributeInfo, AttributeName, CRS, CollectionComponent, Filename, MeshComponent, Point3D, ViewerId } from "@geode/opengeodeweb-back/schema_types";
+import type { AttributeInfo, AttributeName, CRS, CollectionComponent, ComponentLightViewable, Filename, MeshComponent, Point3D, ViewerId } from "@geode/opengeodeweb-back/schema_types";
 import type { GeodeObjectType, ViewerObjectType } from "@geode/opengeodeweb-microservice/data_types";
 
 export interface BasemapDeleteParams {
@@ -488,6 +488,15 @@ export interface ModelComponentEdgeAttributeNamesResponse {
     attributes: AttributeInfo[];
 }
 
+export interface LightViewableParams {
+    id: DataId;
+}
+
+export interface LightViewableResponse {
+    binary_light_viewable?: string;
+    mesh_components?:       ComponentLightViewable[];
+}
+
 export interface KillParams {
 }
 
@@ -678,6 +687,7 @@ export interface Schemas {
     readonly model_component_polygon_attribute_names: (typeof json)["opengeodeweb_back"]["model_component_polygon_attribute_names"] & TypedSchema<ModelComponentPolygonAttributeNamesParams, ModelComponentPolygonAttributeNamesResponse>;
     readonly model_component_edge_attribute_range: (typeof json)["opengeodeweb_back"]["model_component_edge_attribute_range"] & TypedSchema<ModelComponentEdgeAttributeRangeParams, ModelComponentEdgeAttributeRangeResponse>;
     readonly model_component_edge_attribute_names: (typeof json)["opengeodeweb_back"]["model_component_edge_attribute_names"] & TypedSchema<ModelComponentEdgeAttributeNamesParams, ModelComponentEdgeAttributeNamesResponse>;
+    readonly light_viewable: (typeof json)["opengeodeweb_back"]["light_viewable"] & TypedSchema<LightViewableParams, LightViewableResponse>;
     readonly kill: (typeof json)["opengeodeweb_back"]["kill"] & TypedSchema<KillParams, KillResponse>;
     readonly import_project: (typeof json)["opengeodeweb_back"]["import_project"] & TypedSchema<ImportProjectParams, ImportProjectResponse>;
     readonly horizon_stack_info: (typeof json)["opengeodeweb_back"]["horizon_stack_info"] & TypedSchema<HorizonStackInfoParams, HorizonStackInfoResponse>;

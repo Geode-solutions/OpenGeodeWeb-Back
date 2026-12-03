@@ -70,11 +70,21 @@ class CollectionComponent(DataClassJsonMixin):
     type: str
 
 
+@dataclass
+class ComponentLightViewable(DataClassJsonMixin):
+    def __post_init__(self) -> None:
+        print_dataclass(self)
+
+    binary_light_viewable: str
+    geode_id: GeodeId
+
+
 __all__ = [
     "CRS",
     "AttributeInfo",
     "AttributeName",
     "CollectionComponent",
+    "ComponentLightViewable",
     "Filename",
     "MeshComponent",
     "Point3D",

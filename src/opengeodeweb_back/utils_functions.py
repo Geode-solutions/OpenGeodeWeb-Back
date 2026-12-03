@@ -10,8 +10,7 @@ import threading
 import time
 import uuid
 import zipfile
-from concurrent.futures import Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor
 from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -31,6 +30,7 @@ from opengeodeweb_microservice.schemas import ErrorResponse, SchemaDict
 
 # Local application imports
 from . import geode_functions
+from .background_saves import BackgroundSaves
 from .crs.crs_functions import active_crs
 from .geode_objects import geode_objects
 from .geode_objects.geode_model import GeodeModel
@@ -38,10 +38,10 @@ from .geode_objects.geode_vertex_set import GeodeVertexSet
 
 logger = logging.getLogger(__name__)
 
-# Native files are saved in background: the viewer only needs the viewables.
-# Several files can be imported at once, hence the default pool size.
-_native_executor = ThreadPoolExecutor(thread_name_prefix="native_save")
-_native_saves_lock = threading.Lock()
+# Native files are saved in background: the viewer only needs the viewables
+native_saves = BackgroundSaves("native")
+# Simplifying is slow: the light viewable is saved in background, a bounding box answers first
+light_saves = BackgroundSaves("light viewable")
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -254,6 +254,23 @@ def _uuid_to_flat_index(data_id: str, viewable_file: str | None) -> dict[str, in
     return uuid_to_flat_index
 
 
+def _uuid_to_light_viewable(data_id: str, light_viewable_file: str | None) -> dict[str, str]:
+    """Base64 light viewable of each mesh component, by component uuid."""
+    uuid_to_light_viewable: dict[str, str] = {}
+    if light_viewable_file:
+        vtm_file_path = Path(geode_functions.data_file_path(data_id, light_viewable_file))
+        root = parse(vtm_file_path).find("vtkMultiBlockDataSet")
+        if root is None:
+            flask.abort(500, "Failed to read light viewable file")
+        for elem in root.iter("DataSet"):
+            if "uuid" in elem.attrib and "file" in elem.attrib:
+                light_viewable = (vtm_file_path.parent / elem.attrib["file"]).read_bytes()
+                uuid_to_light_viewable[elem.attrib["uuid"]] = base64.b64encode(
+                    light_viewable
+                ).decode("ascii")
+    return uuid_to_light_viewable
+
+
 def _mesh_components(model: GeodeModel, uuid_to_flat_index: dict[str, int]) -> list[dict[str, Any]]:
     model_mesh_components = model.mesh_components()
     mesh_components = []
@@ -315,141 +332,85 @@ def model_components(data_id: str, model: GeodeModel, viewable_file: str | None)
     }
 
 
-@dataclass
-class _NativeSave:
-    """A background native save. The object is kept until it is saved, to retry a failure."""
-
-    future: Future[list[str]]
-    geode_object: GeodeObject
-    native_path: str
-    # Held by a synchronous retry: a later save of the same data waits for it
-    retry_lock: threading.Lock = field(default_factory=threading.Lock)
-    retried: bool = False
-
-
-_native_saves: dict[str, _NativeSave] = {}
-
-
 def _save_native_in_background(geode_object: GeodeObject, data_id: str, native_path: str) -> None:
-    """Save the native file without blocking the request.
-
-    The task only uses the captured geode object: no app context nor DB session.
-    The Werkzeug debug reloader may kill a save mid-write (dev only).
-    """
-
-    def save_native(previous: _NativeSave | None) -> list[str]:
-        if previous is not None:
-            # A re-save of the same data supersedes the previous one, whatever its outcome,
-            # but never writes the same file at the same time. No deadlock: FIFO order puts
-            # the previous save ahead in the queue or running.
-            wait([previous.future])
-            with previous.retry_lock:
-                pass
-        return geode_object.save(native_path)
-
-    # One critical section: two re-saves of the same data cannot chain on the same previous
-    with _native_saves_lock:
-        previous = _native_saves.get(data_id)
-        future = _native_executor.submit(save_native, previous)
-        _native_saves[data_id] = _NativeSave(future, geode_object, native_path)
-    # Outside the lock: the callback takes it, and runs here if the save is already done
-    future.add_done_callback(lambda done: _forget_native_save(data_id, done))
-
-
-def _forget_native_save(data_id: str, future: Future[list[str]]) -> None:
-    """Drop a successful save from the registry; failed ones stay to be retried."""
-    if future.cancelled() or future.exception() is not None:
-        return
-    with _native_saves_lock:
-        entry = _native_saves.get(data_id)
-        if entry is not None and entry.future is future:
-            del _native_saves[data_id]
-
-
-def _drop_native_save(data_id: str, entry: _NativeSave) -> None:
-    with _native_saves_lock:
-        if _native_saves.get(data_id) is entry:
-            del _native_saves[data_id]
+    native_saves.submit(data_id, lambda: geode_object.save(native_path))
 
 
 def discard_native_save(data_id: str) -> None:
     """Wait for the native save of data_id, if any, and forget it whatever its outcome."""
-    with _native_saves_lock:
-        entry = _native_saves.get(data_id)
-    if entry is None:
-        return
-    try:
-        entry.future.result()
-    except Exception:
-        logger.warning("Discarded failed native save of %s", data_id, exc_info=True)
-    # A retry running on another thread must not write in a folder being removed,
-    # and none may start once the entry is dropped
-    with entry.retry_lock:
-        _drop_native_save(data_id, entry)
+    native_saves.discard(data_id)
+
+
+# Not "light_viewable": older projects stored a bounding box under that name
+LIGHT_VIEWABLE_STEM = "simplified_viewable"
+
+
+def light_viewable_filename(geode_object: GeodeObject) -> str:
+    """The light viewable of a model is an index of its mesh components files."""
+    extension = "vtm" if isinstance(geode_object, GeodeModel) else "vtp"
+    return f"{LIGHT_VIEWABLE_STEM}.{extension}"
+
+
+def _save_light_viewable_in_background(
+    geode_object: GeodeObject, data_id: str, data_path: str
+) -> None:
+    light_path = str(Path(data_path) / LIGHT_VIEWABLE_STEM)
+    light_saves.submit(data_id, lambda: geode_object.save_light_viewable(light_path))
+
+
+def wait_light_viewable_saved(data_id: str) -> None:
+    """Wait for the background light viewable save of data_id, if any, retrying a failure once."""
+    light_saves.wait(data_id)
+
+
+def light_viewable_response(data: Data) -> dict[str, Any]:
+    """Simplified light viewable of data: one file for a mesh, one per mesh component for a model.
+
+    Waits for its background save; a missing file (e.g. a project saved before) is saved now.
+    """
+    wait_light_viewable_saved(data.id)
+    is_model = data.viewer_object_type == "model"
+    light_viewable_file = f"{LIGHT_VIEWABLE_STEM}.{'vtm' if is_model else 'vtp'}"
+    light_path = Path(geode_functions.data_file_path(data.id, light_viewable_file))
+    if not light_path.is_file():
+        geode_object = geode_functions.load_geode_object(data.id)
+        if not geode_object.is_viewable():
+            flask.abort(400, f"Data {data.id} has no light viewable")
+        # Registered like a background save: never written twice at once
+        light_stem = str(light_path.with_suffix(""))
+        light_saves.submit(data.id, lambda: geode_object.save_light_viewable(light_stem))
+        wait_light_viewable_saved(data.id)
+    if is_model:
+        return {
+            "mesh_components": [
+                {"geode_id": geode_id, "binary_light_viewable": light_viewable}
+                for geode_id, light_viewable in _uuid_to_light_viewable(
+                    data.id, light_viewable_file
+                ).items()
+            ]
+        }
+    return {"binary_light_viewable": base64.b64encode(light_path.read_bytes()).decode("ascii")}
 
 
 def remove_data_folder(
     data_id: str, folder: str | Path | None = None, *, ignore_errors: bool = False
 ) -> None:
-    """Remove the folder of data_id once its native save is done (by default its data folder)."""
+    """Remove the folder of data_id once its background saves are done (default: data folder)."""
     discard_native_save(data_id)
+    light_saves.discard(data_id)
     if folder is None:
         folder = geode_functions.data_file_path(data_id)
     shutil.rmtree(folder, ignore_errors=ignore_errors)
 
 
-def _settle_native_save(data_id: str, entry: _NativeSave) -> Exception | None:
-    """Wait for entry; on failure, retry its save once on this thread. None once saved."""
-    try:
-        entry.future.result()
-    except Exception as error:
-        with entry.retry_lock:
-            with _native_saves_lock:
-                superseded = _native_saves.get(data_id) is not entry
-            if not entry.retried and not superseded:
-                logger.warning("Native save of %s failed, retrying", data_id, exc_info=error)
-                try:
-                    entry.geode_object.save(entry.native_path)
-                except Exception as retry_error:
-                    logger.exception("Native file of %s could not be saved", data_id)
-                    return retry_error
-                entry.retried = True
-    _drop_native_save(data_id, entry)
-    return None
-
-
-def _ensure_native_saved(data_id: str) -> Exception | None:
-    """Wait until data_id has no pending save. The error of a save that failed twice, if any."""
-    while True:
-        with _native_saves_lock:
-            entry = _native_saves.get(data_id)
-        if entry is None:
-            return None
-        # A superseded entry is not dropped: the loop then waits for the newer save
-        error = _settle_native_save(data_id, entry)
-        if error is not None:
-            return error
-
-
 def wait_native_saved(data_id: str) -> None:
     """Wait for the background native save of data_id, if any, retrying a failure once."""
-    error = _ensure_native_saved(data_id)
-    if error is not None:
-        # The failed save stays registered: a later call retries it again
-        flask.abort(500, f"Native file of {data_id} could not be saved: {error}")
+    native_saves.wait(data_id)
 
 
 def wait_all_native_saved() -> None:
-    """Wait for every pending background native save, retrying each failure once.
-
-    Aborts once, naming every data whose native file could not be saved.
-    """
-    with _native_saves_lock:
-        pending = list(_native_saves)
-    errors = {data_id: _ensure_native_saved(data_id) for data_id in pending}
-    failed = [f"{data_id} ({error})" for data_id, error in errors.items() if error]
-    if failed:
-        flask.abort(500, f"Native files could not be saved: {', '.join(failed)}")
+    """Wait for every pending background native save, retrying each failure once."""
+    native_saves.wait_all()
 
 
 def save_all_viewables_and_return_info(
@@ -457,6 +418,7 @@ def save_all_viewables_and_return_info(
     data: Data,
     data_path: str,
 ) -> dict[str, Any]:
+    # The bounding box answers at once, the simplified light viewable follows in background
     with ThreadPoolExecutor() as executor:
         tasks: list[tuple[Callable[[str], Any], str]] = []
         if geode_object.is_viewable():
@@ -464,8 +426,8 @@ def save_all_viewables_and_return_info(
                 [
                     (geode_object.save_viewable, str(Path(data_path) / "viewable")),
                     (
-                        geode_object.save_light_viewable,
-                        str(Path(data_path) / "light_viewable"),
+                        geode_object.save_bounding_box_viewable,
+                        str(Path(data_path) / "bounding_box_viewable"),
                     ),
                 ]
             )
@@ -473,11 +435,10 @@ def save_all_viewables_and_return_info(
         results = list(executor.map(lambda args: args[0](args[1]), tasks))
         if geode_object.is_viewable():
             viewable_path = results[0]
-            light_path = results[1]
-            binary_light_viewable = Path(light_path).read_bytes()
-            binary_light_viewable_str = base64.b64encode(binary_light_viewable).decode("ascii")
+            bounding_box = Path(results[1]).read_bytes()
+            binary_light_viewable_str = base64.b64encode(bounding_box).decode("ascii")
             data.viewable_file = Path(viewable_path).name
-            data.light_viewable_file = Path(light_path).name
+            data.light_viewable_file = light_viewable_filename(geode_object)
         else:
             binary_light_viewable_str = None
             data.viewable_file = None
@@ -509,6 +470,8 @@ def save_all_viewables_and_return_info(
         if crs is not None:
             response["crs"] = crs
         _save_native_in_background(geode_object, data.id, str(Path(data_path) / data.native_file))
+        if geode_object.is_viewable():
+            _save_light_viewable_in_background(geode_object, data.id, data_path)
         return response
 
 

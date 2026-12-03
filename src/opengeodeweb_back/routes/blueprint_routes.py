@@ -274,6 +274,12 @@ def geode_objects_and_output_extensions(
     )
 
 
+@typed_route(routes, schemas.light_viewable_route)
+def light_viewable(params: schemas.LightViewable) -> schemas.LightViewableResponse:
+    data = geode_functions.get_data_info(params.id)
+    return schemas.LightViewableResponse.from_dict(utils_functions.light_viewable_response(data))
+
+
 @typed_route(routes, schemas.save_viewable_file_route)
 def save_viewable_file(
     params: schemas.SaveViewableFile,
@@ -951,6 +957,7 @@ def export_project() -> flask.Response:
     export_vease_path = Path(project_folder) / filename
 
     utils_functions.wait_all_native_saved()
+    utils_functions.light_saves.wait_all()
     with get_session() as session:
         rows = session.query(Data.id, Data.native_file).all()
     # Basemaps are rebuilt from the project style: neither their rows nor their tiles are exported

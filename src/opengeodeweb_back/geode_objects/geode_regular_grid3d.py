@@ -89,6 +89,12 @@ class GeodeRegularGrid3D(GeodeSolidMesh3D, GeodeGrid3D):
         )
 
     @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_regular_grid3D(
+            self.regular_grid, filename_without_extension
+        )
+
+    @override
     def cell_attribute_manager(self) -> og.AttributeManager:
         return self.regular_grid.cell_attribute_manager()
 

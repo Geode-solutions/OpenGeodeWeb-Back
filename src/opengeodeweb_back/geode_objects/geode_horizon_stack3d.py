@@ -96,6 +96,10 @@ class GeodeHorizonStack3D(GeodeModel):
         return ""
 
     @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return ""
+
+    @override
     def mesh_components(self) -> ComponentRegistry:
         return {}
 

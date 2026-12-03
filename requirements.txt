@@ -20,11 +20,11 @@ flask[async]==3.*
     #   flask-cors
 flask-cors==6.0.2
     # via -r requirements.in
-geode-common==33.32.0
+geode-common==33.35.1
     # via
     #   -r requirements.in
     #   geode-viewables
-geode-viewables==3.8.0
+geode-viewables==3.9.0
     # via -r requirements.in
 itsdangerous==2.*
     # via flask
@@ -45,7 +45,7 @@ numpy==2.*
     #   opengeode-inspector
     #   opengeode-inspector-geosciences
     #   opengeode-io
-opengeode-core==20.1.0
+opengeode-core==20.4.2
     # via
     #   -r requirements.in
     #   geode-common
@@ -55,7 +55,7 @@ opengeode-core==20.1.0
     #   opengeode-inspector
     #   opengeode-inspector-geosciences
     #   opengeode-io
-opengeode-geosciences==10.1.0
+opengeode-geosciences==10.2.2
     # via
     #   -r requirements.in
     #   geode-viewables
@@ -69,7 +69,7 @@ opengeode-inspector==6.20.0
     #   opengeode-inspector-geosciences
 opengeode-inspector-geosciences==1.5.0
     # via -r requirements.in
-opengeode-io==8.2.0
+opengeode-io==8.3.0
     # via
     #   -r requirements.in
     #   geode-viewables
@@ -84,4 +84,3 @@ werkzeug==3.1.8
     #   flask
     #   flask-cors
 
-opengeodeweb-microservice==1.*,>=1.5.1

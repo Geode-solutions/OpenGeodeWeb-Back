@@ -101,6 +101,12 @@ class GeodeEdgedCurve3D(GeodeGraph):
         )
 
     @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_edged_curve3D(
+            self.edged_curve, filename_without_extension
+        )
+
+    @override
     def inspect(self) -> og_inspector.EdgedCurveInspectionResult:
         return og_inspector.inspect_edged_curve3D(self.edged_curve)
 

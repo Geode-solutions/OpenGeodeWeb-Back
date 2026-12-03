@@ -20,6 +20,7 @@ from .model_component_polygon_attribute_range import *
 from .model_component_polygon_attribute_names import *
 from .model_component_edge_attribute_range import *
 from .model_component_edge_attribute_names import *
+from .light_viewable import *
 from .kill import *
 from .import_project import *
 from .horizon_stack_info import *
