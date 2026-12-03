@@ -265,13 +265,13 @@ def _mesh_components(model: GeodeModel, uuid_to_flat_index: dict[str, int]) -> l
             component_name = component.name()
             if not component_name:
                 component_name = geode_id
-            viewer_id = uuid_to_flat_index[geode_id]
+            block_id = uuid_to_flat_index[geode_id]
             boundaries = model.boundaries(component_id)
             boundaries_uuid = [boundary.id.string() for boundary in boundaries]
             internals = model.internals(component_id)
             internals_uuid = [internal.id.string() for internal in internals]
             mesh_component_object = {
-                "viewer_id": viewer_id,
+                "block_id": block_id,
                 "geode_id": geode_id,
                 "name": component_name,
                 "type": component_type,

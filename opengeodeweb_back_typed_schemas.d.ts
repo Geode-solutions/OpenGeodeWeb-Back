@@ -2,7 +2,7 @@
 import type json from "./opengeodeweb_back_schemas.json";
 
 import type { DataId, GeodeId } from "@geode/opengeodeweb-microservice/schema_types";
-import type { AttributeInfo, AttributeName, CRS, CollectionComponent, Filename, MeshComponent, Point3D, ViewerId } from "@geode/opengeodeweb-back/schema_types";
+import type { AttributeInfo, AttributeName, BlockId, CRS, CollectionComponent, Filename, MeshComponent, Point3D } from "@geode/opengeodeweb-back/schema_types";
 import type { GeodeObjectType, ViewerObjectType } from "@geode/opengeodeweb-microservice/data_types";
 
 export interface BasemapDeleteParams {
