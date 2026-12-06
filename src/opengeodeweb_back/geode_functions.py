@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # Standard library imports
 import logging
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,18 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+# The native file is saved in background, possibly by another microservice process
+# sharing the data folder: wait for it, bounded, before loading
+NATIVE_FILE_WAIT_TIMEOUT = 120.0
+NATIVE_FILE_POLL_INTERVAL = 0.1
+
+
+def _wait_native_file(file_absolute_path: str) -> None:
+    path = Path(file_absolute_path)
+    deadline = time.monotonic() + NATIVE_FILE_WAIT_TIMEOUT
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(NATIVE_FILE_POLL_INTERVAL)
 
 
 def data_file_path(data_id: str, filename: str | None = None) -> str:
@@ -47,6 +60,7 @@ def load_geode_object(data_id: str) -> GeodeObject:
 
     wait_native_saved(data_id)
     file_absolute_path = data_file_path(data_id, data.native_file)
+    _wait_native_file(file_absolute_path)
     logger.debug(
         "Loading file: %s (exists: %s)",
         file_absolute_path,

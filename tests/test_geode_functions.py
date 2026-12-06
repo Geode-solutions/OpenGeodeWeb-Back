@@ -1,19 +1,26 @@
 # Standard library imports
 from __future__ import annotations
 
+import shutil
+import threading
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Third party imports
+import pytest
+from opengeodeweb_microservice.database.connection import get_session
+from opengeodeweb_microservice.database.data import Data
 from opengeodeweb_microservice.database.data_types import GeodeObjectType_values
 
 # Local application imports
-from opengeodeweb_back import geode_functions
+from opengeodeweb_back import geode_functions, test_utils
 from opengeodeweb_back.geode_objects import geode_objects
 from opengeodeweb_back.routes.schemas.allowed_objects import AllowedObject
 
 if TYPE_CHECKING:
+    from flask.testing import FlaskClient
+
     from opengeodeweb_back.geode_objects.geode_object import GeodeObject
 
 data_folder = Path(__file__).parent / "data"
@@ -200,3 +207,45 @@ def test_objects_to_load_ignores_unloadable_family() -> None:
         ("TetrahedralSolid3D", "SolidMesh", 0.0, 2),
     )
     assert geode_functions.objects_to_load(allowed) == ["TriangulatedSurface3D"]
+
+
+def test_load_waits_for_native_file_saved_by_another_process(client: FlaskClient) -> None:
+    # The native save runs in the process that created the data, not in this one
+    test_utils.check_upload_file(client, "test.og_tsf3d")
+    with client.application.app_context():
+        data = Data.create(
+            geode_id="other_process",
+            geode_object_type="TriangulatedSurface3D",
+            viewer_object_type="mesh",
+            viewer_elements_type="polygons",
+        )
+        data.native_file = "native.og_tsf3d"
+        get_session().commit()
+        folder = Path(geode_functions.data_file_path(data.id))
+        folder.mkdir(parents=True, exist_ok=True)
+        source = data_folder / "test.og_tsf3d"
+        native_path = folder / data.native_file
+        timer = threading.Timer(0.5, lambda: shutil.copyfile(source, native_path))
+        timer.start()
+        try:
+            loaded = geode_functions.load_geode_object(data.id)
+        finally:
+            timer.join()
+        assert loaded.geode_object_type() == "TriangulatedSurface3D"
+
+
+def test_load_still_fails_when_native_file_never_appears(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(geode_functions, "NATIVE_FILE_WAIT_TIMEOUT", 0.3)
+    with client.application.app_context():
+        data = Data.create(
+            geode_id="never_saved",
+            geode_object_type="TriangulatedSurface3D",
+            viewer_object_type="mesh",
+            viewer_elements_type="polygons",
+        )
+        data.native_file = "native.og_tsf3d"
+        get_session().commit()
+        with pytest.raises(Exception, match="does not exist"):
+            geode_functions.load_geode_object(data.id)
