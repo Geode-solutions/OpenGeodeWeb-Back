@@ -21,9 +21,11 @@ import opengeode_geosciencesio as og_geosciencesio  # noqa: F401 (registers IO p
 import opengeode_io as og_io  # noqa: F401 (registers IO plugins)
 import werkzeug
 from opengeodeweb_microservice.database import connection
+from opengeodeweb_microservice.database.background_task import BackgroundTask
 from opengeodeweb_microservice.database.connection import get_session
 from opengeodeweb_microservice.database.data import Data
 from opengeodeweb_microservice.database.data_types import geode_object_type
+from sqlalchemy import delete
 from sqlalchemy.exc import OperationalError
 
 # Local application imports
@@ -921,21 +923,60 @@ def ping(_params: schemas.Ping) -> schemas.PingResponse:
 def kill(_params: schemas.Kill) -> schemas.KillResponse:
     logger.info("Manual server kill, shutting down...")
     utils_functions.teardown_request(flask.current_app)
-    Timer(0.5, os._exit, [0]).start()
+    Timer(0.5, _exit_once_native_saves_recorded).start()
     return schemas.KillResponse(message="Flask server is dead")
 
 
-def _copy_database_without(source: Path, destination: Path, data_ids: set[str]) -> None:
-    """Consistent copy of the project database, even while it is in use, without some rows."""
+def _exit_once_native_saves_recorded() -> None:
+    # Unrecorded outcomes would leave other processes waiting for tasks that never end
+    utils_functions.drain_native_save_records()
+    os._exit(0)
+
+
+def _copy_database(source: Path, destination: Path) -> tuple[list[str], dict[str, str]]:
+    """Consistent copy of the project database, even while it is in use.
+
+    Returns its data ids and its native save tasks (task id: data id).
+    """
     with (
         contextlib.closing(sqlite3.connect(source)) as source_connection,
         contextlib.closing(sqlite3.connect(destination)) as destination_connection,
     ):
         source_connection.backup(destination_connection)
-        destination_connection.executemany(
+        data_ids = [
+            data_id for (data_id,) in destination_connection.execute("SELECT id FROM datas")
+        ]
+        tasks: dict[str, str] = {}
+        if _has_tasks_table(destination_connection):
+            tasks = dict(
+                destination_connection.execute(
+                    f"SELECT id, data_id FROM {BackgroundTask.__tablename__} "  # noqa: S608
+                    "WHERE kind = 'save_native'"
+                ).fetchall()
+            )
+    return data_ids, tasks
+
+
+def _has_tasks_table(database: sqlite3.Connection) -> bool:
+    # Absent from the database of an older project
+    return (
+        database.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (BackgroundTask.__tablename__,),
+        ).fetchone()
+        is not None
+    )
+
+
+def _remove_from_database_copy(database: Path, data_ids: set[str]) -> None:
+    """Delete the rows of data_ids, and every background task: runtime state of this session."""
+    with contextlib.closing(sqlite3.connect(database)) as database_connection:
+        database_connection.executemany(
             "DELETE FROM datas WHERE id = ?", [(data_id,) for data_id in data_ids]
         )
-        destination_connection.commit()
+        if _has_tasks_table(database_connection):
+            database_connection.execute(f"DELETE FROM {BackgroundTask.__tablename__}")  # noqa: S608
+        database_connection.commit()
 
 
 @raw_route(routes, schemas.export_project_route)
@@ -950,31 +991,41 @@ def export_project() -> flask.Response:
         flask.abort(400, "Requested filename must end with .vease")
     export_vease_path = Path(project_folder) / filename
 
-    utils_functions.wait_all_native_saved()
-    with get_session() as session:
-        rows = session.query(Data.id, Data.native_file).all()
-    # Basemaps are rebuilt from the project style: neither their rows nor their tiles are exported
-    basemap_ids = {data_id for data_id, _ in rows if basemap_tiles.is_basemap(data_id)}
-
-    with zipfile.ZipFile(export_vease_path, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
-        database_root_path = Path(project_folder) / "project.db"
+    database_root_path = Path(project_folder) / "project.db"
+    with tempfile.TemporaryDirectory() as folder:
+        exported_database = Path(folder) / "project.db"
+        data_ids: list[str] = []
+        tasks: dict[str, str] = {}
         if database_root_path.is_file():
-            with tempfile.TemporaryDirectory() as folder:
-                exported_database = Path(folder) / "project.db"
-                _copy_database_without(database_root_path, exported_database, basemap_ids)
+            # One snapshot: data committed after the copy is not exported, and the native saves
+            # waited for are the ones of the copy
+            data_ids, tasks = _copy_database(database_root_path, exported_database)
+        # Basemaps are rebuilt from the project style: neither their rows nor their tiles
+        # are exported
+        basemap_ids = {data_id for data_id in data_ids if basemap_tiles.is_basemap(data_id)}
+        exported_ids = [data_id for data_id in data_ids if data_id not in basemap_ids]
+        utils_functions.wait_native_saves_of(
+            exported_ids,
+            {task_id: data_id for task_id, data_id in tasks.items() if data_id in exported_ids},
+        )
+
+        with zipfile.ZipFile(export_vease_path, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
+            if exported_database.is_file():
+                _remove_from_database_copy(exported_database, basemap_ids)
                 zip_file.write(exported_database, "project.db")
 
-        for data_id, _native_file in rows:
-            if data_id in basemap_ids:
-                continue
-            base_dir = Path(project_folder) / data_id
-            if base_dir.is_dir():
-                for file_path in base_dir.rglob("*"):
-                    if file_path.is_file():
-                        relative_path = file_path.relative_to(base_dir)
-                        zip_file.write(file_path, Path(data_id) / relative_path)
+            for data_id in exported_ids:
+                base_dir = Path(project_folder) / data_id
+                if base_dir.is_dir():
+                    for file_path in base_dir.rglob("*"):
+                        # A native file being written, or left by a save that crashed
+                        if file_path.name.startswith(utils_functions.NATIVE_TEMP_FILE_PREFIX):
+                            continue
+                        if file_path.is_file():
+                            relative_path = file_path.relative_to(base_dir)
+                            zip_file.write(file_path, Path(data_id) / relative_path)
 
-        zip_file.writestr("snapshot.json", flask.json.dumps(params.snapshot))
+            zip_file.writestr("snapshot.json", flask.json.dumps(params.snapshot))
 
     return utils_functions.send_file(project_folder, [str(export_vease_path)], filename)
 
@@ -1022,6 +1073,9 @@ def _open_project_database(project_folder: Path) -> list[Data]:
         flask.abort(400, "Missing project.db at project root")
 
     connection.init_database(database_root_path, create_tables=False)
+    # Tasks of the exporting session: none of them runs here
+    with connection.new_session() as session, session.begin():
+        session.execute(delete(BackgroundTask))
 
     try:
         with get_session() as session:
@@ -1072,15 +1126,18 @@ def _read_snapshot(zip_archive: zipfile.ZipFile) -> dict[str, object]:
 def import_project() -> flask.Response:
     zip_file = _uploaded_vease_file()
     data_folder_path = Path(flask.current_app.config["DATA_FOLDER_PATH"])
-    _reset_data_folder(data_folder_path)
+    # Recorded meanwhile, the outcome of a save could reopen the database being replaced:
+    # it is recorded after, in the imported one
+    with utils_functions.native_save_records_paused():
+        _reset_data_folder(data_folder_path)
 
-    zip_file.stream.seek(0)
-    with zipfile.ZipFile(zip_file.stream) as zip_archive:
-        project_folder = data_folder_path.resolve()
-        _extract_vease(zip_archive, project_folder)
-        rows = _open_project_database(project_folder)
-        _regenerate_missing_viewables(rows)
-        snapshot = _read_snapshot(zip_archive)
+        zip_file.stream.seek(0)
+        with zipfile.ZipFile(zip_file.stream) as zip_archive:
+            project_folder = data_folder_path.resolve()
+            _extract_vease(zip_archive, project_folder)
+            rows = _open_project_database(project_folder)
+            _regenerate_missing_viewables(rows)
+            snapshot = _read_snapshot(zip_archive)
     return flask.make_response(schemas.ImportProjectResponse(snapshot=snapshot).to_dict(), 200)
 
 

@@ -70,11 +70,11 @@ def imported(client: FlaskClient) -> Generator[ImportedData]:
         utils_functions.wait_native_saved(data_id)
         native_path = Path(geode_functions.data_file_path(data_id, NATIVE_FILE))
     yield ImportedData(data_id, native_path)
-    join_and_forget_native_saves(client, [])
+    join_and_forget_native_saves([])
 
 
 @pytest.fixture
-def mid_write(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generator[MidWriteSave]:
+def mid_write(monkeypatch: pytest.MonkeyPatch) -> Generator[MidWriteSave]:
     state = MidWriteSave()
     original_save = GeodeTriangulatedSurface3D.save
 
@@ -94,7 +94,7 @@ def mid_write(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generator
         yield state
     finally:
         state.release.set()
-        join_and_forget_native_saves(client, state.threads)
+        join_and_forget_native_saves(state.threads)
 
 
 def _renamed_surface(name: str) -> GeodeTriangulatedSurface3D:
@@ -138,8 +138,8 @@ def test_failed_resave_keeps_previous_file(
         utils_functions.wait_native_saved(imported.id)
     assert error.value.code == 500
     assert "disk exploded" in str(error.value.description)
-    # The background save and its retry both failed
-    assert len(mid_write.filenames) == 2
+    # The background save, its retry and the retry of the wait all failed
+    assert len(mid_write.filenames) == 3
     assert imported.native_path.read_bytes() == imported.content
     assert imported.temporary_files() == []
 
