@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 # Several files can be imported at once, hence the default pool size.
 _native_executor = ThreadPoolExecutor(thread_name_prefix="native_save")
 _native_saves_lock = threading.Lock()
+# Windows refuses to replace a file a reader has open: the replace is retried meanwhile
+NATIVE_REPLACE_RETRY_INTERVAL = 0.05
+NATIVE_REPLACE_TIMEOUT = 10.0
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -315,6 +318,38 @@ def model_components(data_id: str, model: GeodeModel, viewable_file: str | None)
     }
 
 
+def _replace_native(temp_path: Path, native_path: str) -> None:
+    deadline = time.monotonic() + NATIVE_REPLACE_TIMEOUT
+    while True:
+        try:
+            temp_path.replace(native_path)
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(NATIVE_REPLACE_RETRY_INTERVAL)
+        else:
+            return
+
+
+def write_native(geode_object: GeodeObject, native_path: str) -> list[str]:
+    """Save the native file atomically: readers see the previous file or the new one.
+
+    The file is saved next to native_path, under a temporary name keeping the native
+    extension (OpenGeode picks the format from it), then replaces native_path.
+    """
+    path = Path(native_path)
+    temp_path = path.with_name(f".native-{uuid.uuid4().hex}{path.suffix}")
+    try:
+        saved = geode_object.save(str(temp_path))
+        _replace_native(temp_path, native_path)
+    except BaseException:
+        # A file left behind must not hide the error of the save
+        with contextlib.suppress(OSError):
+            temp_path.unlink(missing_ok=True)
+        raise
+    return [native_path if file == str(temp_path) else file for file in saved]
+
+
 @dataclass
 class _NativeSave:
     """A background native save. The object is kept until it is saved, to retry a failure."""
@@ -345,7 +380,7 @@ def _save_native_in_background(geode_object: GeodeObject, data_id: str, native_p
             wait([previous.future])
             with previous.retry_lock:
                 pass
-        return geode_object.save(native_path)
+        return write_native(geode_object, native_path)
 
     # One critical section: two re-saves of the same data cannot chain on the same previous
     with _native_saves_lock:
@@ -409,7 +444,7 @@ def _settle_native_save(data_id: str, entry: _NativeSave) -> Exception | None:
             if not entry.retried and not superseded:
                 logger.warning("Native save of %s failed, retrying", data_id, exc_info=error)
                 try:
-                    entry.geode_object.save(entry.native_path)
+                    write_native(entry.geode_object, entry.native_path)
                 except Exception as retry_error:
                     logger.exception("Native file of %s could not be saved", data_id)
                     return retry_error

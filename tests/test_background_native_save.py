@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 # Standard library imports
-import contextlib
 import logging
 import threading
 import time
@@ -14,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 
 # Third party imports
 import pytest
-from opengeodeweb_microservice.database import connection
 from werkzeug.exceptions import HTTPException
 
 # Local application imports
@@ -22,14 +20,16 @@ from opengeodeweb_back import geode_functions, test_utils, utils_functions
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
+from tests.native_save_helpers import TIMEOUT, in_thread, join_and_forget_native_saves
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Generator
 
     from flask.testing import FlaskClient
     from werkzeug.test import TestResponse
 
     from opengeodeweb_back.geode_objects.geode_object import GeodeObject
+    from tests.native_save_helpers import Background
 
 GEODE_OBJECT_TYPE = "TriangulatedSurface3D"
 FILENAME = "test.og_tsf3d"
@@ -40,9 +40,6 @@ SAVE_ROUTE = "/opengeodeweb_back/save_viewable_file"
 EXPORT_ROUTE = "/opengeodeweb_back/export_project"
 BASEMAP_BUILD_ROUTE = "/opengeodeweb_back/basemap/build"
 BASEMAP_DELETE_ROUTE = "/opengeodeweb_back/basemap/delete"
-ROUTE_TIMEOUT = 10.0
-# Larger than ROUTE_TIMEOUT: a blocked route fails the test before the save gives up
-TIMEOUT = 25.0
 STILL_RUNNING_DELAY = 0.5
 
 
@@ -65,33 +62,6 @@ class NativeSave:
     def wait_entered(self, count: int) -> bool:
         with self.condition:
             return self.condition.wait_for(lambda: self.entered >= count, TIMEOUT)
-
-
-@dataclass
-class Background[T]:
-    """A call running in a thread, whose result is awaited with a timeout."""
-
-    thread: threading.Thread
-    outcome: dict[str, Any] = field(default_factory=dict)
-
-    def is_running_after(self, delay: float) -> bool:
-        self.thread.join(delay)
-        return self.thread.is_alive()
-
-    def result(self, timeout: float = ROUTE_TIMEOUT) -> T:
-        self.thread.join(timeout)
-        if self.thread.is_alive():
-            pytest.fail(f"still running after {timeout}s")
-        if "error" in self.outcome:
-            raise self.outcome["error"]
-        value: T = self.outcome["value"]
-        return value
-
-
-def _close_thread_session() -> None:
-    registry = connection._state.scoped_session_registry  # noqa: SLF001
-    if registry is not None:
-        registry.remove()
 
 
 @pytest.fixture
@@ -127,34 +97,12 @@ def native_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generat
         yield state
     finally:
         state.release.set()
-        for thread in state.threads:
-            thread.join(TIMEOUT)
-        # No pending nor failed native save may leak into the next test
-        with client.application.app_context(), contextlib.suppress(HTTPException):
-            utils_functions.wait_all_native_saved()
-        utils_functions._native_saves.clear()  # noqa: SLF001
-
-
-def _in_thread[T](state: NativeSave, function: Callable[[], T]) -> Background[T]:
-    outcome: dict[str, Any] = {}
-
-    def run() -> None:
-        try:
-            outcome["value"] = function()
-        except BaseException as error:  # noqa: BLE001
-            outcome["error"] = error
-        finally:
-            _close_thread_session()
-
-    thread = threading.Thread(target=run, daemon=True)
-    state.threads.append(thread)
-    thread.start()
-    return Background(thread, outcome)
+        join_and_forget_native_saves(client, state.threads)
 
 
 def _import(client: FlaskClient, state: NativeSave) -> Background[TestResponse]:
-    return _in_thread(
-        state,
+    return in_thread(
+        state.threads,
         lambda: client.post(
             SAVE_ROUTE,
             json={"geode_object_type": GEODE_OBJECT_TYPE, "filename": FILENAME},
@@ -200,7 +148,7 @@ def test_native_file_saved_after_wait(client: FlaskClient, native_save: NativeSa
 def test_load_waits_for_native_save(client: FlaskClient, native_save: NativeSave) -> None:
     """(c) load_geode_object does not return before the native save is done."""
     item = _imported_item(client, native_save)
-    load = _in_thread(native_save, lambda: _load_in_app(client, item["id"]))
+    load = in_thread(native_save.threads, lambda: _load_in_app(client, item["id"]))
     assert load.is_running_after(STILL_RUNNING_DELAY), "load returned before the native save"
     native_save.release.set()
     assert isinstance(load.result(), GeodeTriangulatedSurface3D)
@@ -246,8 +194,8 @@ def test_export_contains_pending_native_file(
     """(f) export_project waits for pending native saves and exports their files."""
     item = _imported_item(client, native_save)
     filename = "background_native_save.vease"
-    export = _in_thread(
-        native_save,
+    export = in_thread(
+        native_save.threads,
         lambda: client.post(EXPORT_ROUTE, json={"snapshot": {}, "filename": filename}),
     )
     assert export.is_running_after(STILL_RUNNING_DELAY), "export did not wait for the save"
@@ -269,8 +217,8 @@ def test_export_contains_pending_native_file(
 def test_crs_assignment_waits_for_native_save(client: FlaskClient, native_save: NativeSave) -> None:
     """(g) A CRS assignment waits for the native save, then its change is in the final file."""
     item = _imported_item(client, native_save)
-    assign = _in_thread(
-        native_save,
+    assign = in_thread(
+        native_save.threads,
         lambda: client.post(ASSIGN_ROUTE, json={"id": item["id"], **LAMBERT}),
     )
     assert assign.is_running_after(STILL_RUNNING_DELAY), (
@@ -363,7 +311,7 @@ def test_resaves_of_one_data_never_overlap(client: FlaskClient, native_save: Nat
             geode_object, item["id"], native_path
         )
 
-    resaves = [_in_thread(native_save, resave) for _ in range(2)]
+    resaves = [in_thread(native_save.threads, resave) for _ in range(2)]
     for call in resaves:
         call.result()
     native_save.hold = 0.2
@@ -402,8 +350,8 @@ def test_basemap_delete_waits_for_native_save(
     data_id = build.get_json()["id"]
     with client.application.app_context():
         folder = Path(geode_functions.data_file_path(data_id))
-    delete = _in_thread(
-        native_save, lambda: client.post(BASEMAP_DELETE_ROUTE, json={"id": data_id})
+    delete = in_thread(
+        native_save.threads, lambda: client.post(BASEMAP_DELETE_ROUTE, json={"id": data_id})
     )
     assert delete.is_running_after(STILL_RUNNING_DELAY), "delete did not wait for the native save"
     native_save.release.set()
