@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 # Third party imports
 import pytest
 from opengeodeweb_microservice.database import connection
+from opengeodeweb_microservice.database.background_task import BackgroundTask
+from sqlalchemy import delete
 from werkzeug.exceptions import HTTPException
 
 # Local application imports
@@ -77,4 +79,8 @@ def join_and_forget_native_saves(client: FlaskClient, threads: list[threading.Th
         thread.join(TIMEOUT)
     with client.application.app_context(), contextlib.suppress(HTTPException):
         utils_functions.wait_all_native_saved()
+    # A save started on this thread and never committed would hold the database write lock
+    _close_thread_session()
+    with connection.new_session() as session, session.begin():
+        session.execute(delete(BackgroundTask))
     utils_functions._native_saves.clear()  # noqa: SLF001
