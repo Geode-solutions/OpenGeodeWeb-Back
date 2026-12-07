@@ -212,9 +212,10 @@ def table_locked_error() -> OperationalError:
         with contextlib.closing(sqlite3.connect(path)) as database:
             database.execute("CREATE TABLE t (x)")
             database.executemany("INSERT INTO t VALUES (?)", [(1,), (2,)])
-            cursor = database.execute("SELECT x FROM t")
-            cursor.fetchone()
-            database.execute("DROP TABLE t")
+            # Closed before the file is removed: Windows keeps a file of an open statement open
+            with contextlib.closing(database.execute("SELECT x FROM t")) as cursor:
+                cursor.fetchone()
+                database.execute("DROP TABLE t")
 
     return _sqlite_error(run)
 
