@@ -29,7 +29,7 @@ from sqlalchemy import delete
 from sqlalchemy.exc import OperationalError
 
 # Local application imports
-from opengeodeweb_back import geode_functions, utils_functions
+from opengeodeweb_back import geode_functions, native_save, utils_functions
 from opengeodeweb_back.basemap import basemap_tiles
 from opengeodeweb_back.geode_objects import geode_objects
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
@@ -298,7 +298,7 @@ def apply_time_series(
     _check_time_series_extension(params.filename)
     if data.geode_object_type != GeodeBRep.geode_object_type():
         flask.abort(400, f"{data.geode_object_type} is not a BRep: time series cannot be applied")
-    utils_functions.wait_native_saved(params.id)
+    native_save.wait_native_saved(params.id)
     geode_object = GeodeBRep.load_one(geode_functions.data_file_path(params.id, data.native_file))
     # Applied in memory first: if OpenGeode fails, nothing is written.
     geode_object.load_time_series(geode_functions.upload_file_path(params.filename))
@@ -929,7 +929,7 @@ def kill(_params: schemas.Kill) -> schemas.KillResponse:
 
 def _exit_once_native_saves_recorded() -> None:
     # Unrecorded outcomes would leave other processes waiting for tasks that never end
-    utils_functions.drain_native_save_records()
+    native_save.drain_native_save_records()
     os._exit(0)
 
 
@@ -1004,7 +1004,7 @@ def export_project() -> flask.Response:
         # are exported
         basemap_ids = {data_id for data_id in data_ids if basemap_tiles.is_basemap(data_id)}
         exported_ids = [data_id for data_id in data_ids if data_id not in basemap_ids]
-        utils_functions.wait_native_saves_of(
+        native_save.wait_native_saves_of(
             exported_ids,
             {task_id: data_id for task_id, data_id in tasks.items() if data_id in exported_ids},
         )
@@ -1019,7 +1019,7 @@ def export_project() -> flask.Response:
                 if base_dir.is_dir():
                     for file_path in base_dir.rglob("*"):
                         # A native file being written, or left by a save that crashed
-                        if file_path.name.startswith(utils_functions.NATIVE_TEMP_FILE_PREFIX):
+                        if file_path.name.startswith(native_save.NATIVE_TEMP_FILE_PREFIX):
                             continue
                         if file_path.is_file():
                             relative_path = file_path.relative_to(base_dir)
@@ -1128,7 +1128,7 @@ def import_project() -> flask.Response:
     data_folder_path = Path(flask.current_app.config["DATA_FOLDER_PATH"])
     # Recorded meanwhile, the outcome of a save could reopen the database being replaced:
     # it is recorded after, in the imported one
-    with utils_functions.native_save_records_paused():
+    with native_save.native_save_records_paused():
         _reset_data_folder(data_folder_path)
 
         zip_file.stream.seek(0)

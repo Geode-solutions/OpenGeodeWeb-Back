@@ -1,19 +1,16 @@
 from __future__ import annotations
 
 # Standard library imports
-import atexit
 import base64
 import contextlib
 import hashlib
 import logging
-import queue
 import shutil
 import threading
 import time
 import uuid
 import zipfile
-from concurrent.futures import Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor
 from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,17 +21,12 @@ import fastjsonschema  # type: ignore[import-untyped]
 import flask
 import opengeode as og
 from defusedxml.ElementTree import parse
-from opengeodeweb_microservice.database.background_task import BackgroundTask
 from opengeodeweb_microservice.database.connection import (
     DatabaseNotInitializedError,
     get_session,
-    new_session,
 )
 from opengeodeweb_microservice.database.data import Data
 from opengeodeweb_microservice.schemas import ErrorResponse, SchemaDict
-from sqlalchemy import ColumnElement, Select, event, select
-from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session, SessionTransaction
 
 # Local application imports
 from . import geode_functions
@@ -42,28 +34,12 @@ from .crs.crs_functions import active_crs
 from .geode_objects import geode_objects
 from .geode_objects.geode_model import GeodeModel
 from .geode_objects.geode_vertex_set import GeodeVertexSet
+from .native_save import forget_native_saves, save_native_in_background
 
 logger = logging.getLogger(__name__)
 
-# Native files are saved in background: the viewer only needs the viewables.
-# Several files can be imported at once, hence the default pool size.
-_native_executor = ThreadPoolExecutor(thread_name_prefix="native_save")
-_native_saves_lock = threading.Lock()
-# Windows refuses to replace a file a reader has open: the replace is retried meanwhile
-NATIVE_REPLACE_RETRY_INTERVAL = 0.05
-NATIVE_REPLACE_TIMEOUT = 10.0
-# Delay before recording a save outcome again while SQLite reports the database locked,
-# and between two reads of the task of a save of another process
-NATIVE_SAVE_POLL_INTERVAL = 0.1
-# Longest wait for a pending task: a process stopped while saving never finishes it
-NATIVE_SAVE_WAIT_TIMEOUT = 600.0
-# Longest wait at exit for the outcomes of finished saves to be recorded
-NATIVE_SAVE_DRAIN_TIMEOUT = 5.0
-# Name prefix of the native files being written
-NATIVE_TEMP_FILE_PREFIX = ".native-"
-
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator, Mapping, Sequence
+    from collections.abc import Callable, Sequence
 
     from opengeodeweb_microservice.database.data_types import GeodeObjectType
     from werkzeug.exceptions import HTTPException
@@ -334,287 +310,6 @@ def model_components(data_id: str, model: GeodeModel, viewable_file: str | None)
     }
 
 
-def _replace_native(temp_path: Path, native_path: str) -> None:
-    deadline = time.monotonic() + NATIVE_REPLACE_TIMEOUT
-    while True:
-        try:
-            temp_path.replace(native_path)
-        except PermissionError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(NATIVE_REPLACE_RETRY_INTERVAL)
-        else:
-            return
-
-
-def write_native(geode_object: GeodeObject, native_path: str) -> list[str]:
-    """Save the native file atomically: readers see the previous file or the new one.
-
-    The file is saved next to native_path, under a temporary name keeping the native
-    extension (OpenGeode picks the format from it), then replaces native_path.
-    """
-    path = Path(native_path)
-    temp_path = path.with_name(f"{NATIVE_TEMP_FILE_PREFIX}{uuid.uuid4().hex}{path.suffix}")
-    try:
-        saved = geode_object.save(str(temp_path))
-        _replace_native(temp_path, native_path)
-    except BaseException:
-        # A file left behind must not hide the error of the save
-        with contextlib.suppress(OSError):
-            temp_path.unlink(missing_ok=True)
-        raise
-    return [native_path if file == str(temp_path) else file for file in saved]
-
-
-@dataclass
-class _NativeSave:
-    """A background native save of this process, recorded in the database as task_id.
-
-    A failed save keeps its object: a wait of this process retries it (see
-    _retry_failed_native_save). healed, error and version change under _native_saves_lock.
-    """
-
-    future: Future[list[str]]
-    task_id: str
-    geode_object: GeodeObject
-    native_path: str
-    # Serializes the retries of a failed save, and the next save of the data after them
-    retry_lock: threading.Lock = field(default_factory=threading.Lock)
-    # Its task is committed: outcomes changed by a retry are recorded
-    committed: bool = False
-    # A retry wrote the file
-    healed: bool = False
-    # Error of the last retry
-    error: BaseException | None = None
-    # Retries done, and changes of the outcome to record
-    attempts: int = 0
-    version: int = 0
-
-    def outcome(self) -> BaseException | None:
-        """Error of the save, None once saved; the future must be done."""
-        if self.healed:
-            return None
-        return self.error or self.future.exception()
-
-
-_native_saves: dict[str, _NativeSave] = {}
-# Saves of this process whose latest outcome is not recorded yet, by task id
-_native_save_tasks: dict[str, _NativeSave] = {}
-# Saves started in the transaction of a session, recorded once it ends
-_SESSION_NATIVE_SAVES = "opengeodeweb_back.native_saves"
-
-
-def _save_native(geode_object: GeodeObject, data_id: str, native_path: str) -> list[str]:
-    """Write the native file, retrying a failure once."""
-    try:
-        return write_native(geode_object, native_path)
-    except Exception:
-        logger.warning("Native save of %s failed, retrying", data_id, exc_info=True)
-    try:
-        return write_native(geode_object, native_path)
-    except Exception:
-        logger.exception("Native file of %s could not be saved", data_id)
-        raise
-
-
-def _save_native_in_background(geode_object: GeodeObject, data_id: str, native_path: str) -> None:
-    """Save the native file without blocking the request.
-
-    A pending task is added in the session of the caller: committed with the request, it tells
-    every process that the file is being written. It is deleted once saved, or marked failed.
-    The save only uses the captured geode object: no app context nor DB session.
-    A process killed mid-save (e.g. by the Werkzeug debug reloader, dev only) leaves a temporary
-    file and a pending task, never a partial native file.
-    """
-    task = BackgroundTask.start(data_id, "save_native")
-
-    def save_native(previous: _NativeSave | None) -> list[str]:
-        if previous is not None:
-            # A re-save of the same data supersedes the previous one, whatever its outcome,
-            # but never writes the same file at the same time. No deadlock: FIFO order puts
-            # the previous save ahead in the queue or running.
-            wait([previous.future])
-            # Nor while a retry of the previous one writes: no retry starts once superseded
-            with previous.retry_lock:
-                pass
-        return _save_native(geode_object, data_id, native_path)
-
-    # One critical section: two re-saves of the same data cannot chain on the same previous
-    with _native_saves_lock:
-        previous = _native_saves.get(data_id)
-        entry = _NativeSave(
-            _native_executor.submit(save_native, previous), task.id, geode_object, native_path
-        )
-        _native_saves[data_id] = entry
-        _native_save_tasks[task.id] = entry
-    get_session().info.setdefault(_SESSION_NATIVE_SAVES, []).append((data_id, entry))
-
-
-@event.listens_for(Session, "after_commit")
-def _record_committed_native_saves(session: Session) -> None:
-    # A savepoint release is no commit of the tasks
-    if session.in_nested_transaction():
-        return
-    for data_id, entry in session.info.pop(_SESSION_NATIVE_SAVES, []):
-        with _native_saves_lock:
-            entry.committed = True
-        # Runs here if the save is already done: the recorder thread writes the outcome
-        entry.future.add_done_callback(
-            lambda _, data_id=data_id, entry=entry: _native_save_recorder.put(data_id, entry)
-        )
-
-
-@event.listens_for(Session, "after_transaction_end")
-def _forget_uncommitted_native_saves(session: Session, transaction: SessionTransaction) -> None:
-    # Saves left here were not committed (rollback or close): their tasks do not exist
-    if transaction.parent is not None:
-        return
-    for data_id, entry in session.info.pop(_SESSION_NATIVE_SAVES, []):
-        entry.future.add_done_callback(
-            lambda _, data_id=data_id, entry=entry: _forget_uncommitted_native_save(data_id, entry)
-        )
-
-
-def _forget_uncommitted_native_save(data_id: str, entry: _NativeSave) -> None:
-    _drop_native_save(data_id, entry)
-    with _native_saves_lock:
-        _native_save_tasks.pop(entry.task_id, None)
-
-
-def _record_native_save_outcome(data_id: str, entry: _NativeSave) -> None:
-    # The latest outcome: a retry may have changed it since this recording was queued
-    with _native_saves_lock:
-        version = entry.version
-        error = entry.outcome()
-    if error is not None:
-        # The entry stays: waits of this process retry it
-        BackgroundTask.fail(entry.task_id, str(error))
-    else:
-        BackgroundTask.finish(entry.task_id)
-        _drop_native_save(data_id, entry)
-    with _native_saves_lock:
-        if entry.version == version:
-            _native_save_tasks.pop(entry.task_id, None)
-
-
-class _NativeSaveRecorder:
-    """Records the outcome of committed saves in the database, in order, on one daemon thread.
-
-    Neither the request nor the save pool waits for the database write lock.
-    """
-
-    def __init__(self) -> None:
-        self._queue: queue.SimpleQueue[tuple[str, _NativeSave]] = queue.SimpleQueue()
-        self._lock = threading.Lock()
-        self._thread: threading.Thread | None = None
-        # Held while an outcome is written: paused() keeps the database untouched
-        self._writing = threading.Lock()
-        # Outcomes queued or being recorded
-        self._idle = threading.Condition()
-        self._unrecorded = 0
-
-    def put(self, data_id: str, entry: _NativeSave) -> None:
-        with self._idle:
-            self._unrecorded += 1
-        with self._lock:
-            if self._thread is None or not self._thread.is_alive():
-                self._thread = threading.Thread(
-                    target=self._run, name="native_save_recorder", daemon=True
-                )
-                self._thread.start()
-        self._queue.put((data_id, entry))
-
-    @contextlib.contextmanager
-    def paused(self) -> Generator[None]:
-        """No outcome is written meanwhile: they are recorded after, in order."""
-        with self._writing:
-            yield
-
-    def drain(self, timeout: float) -> bool:
-        """Wait for every queued outcome to be recorded; whether they all were in time."""
-        with self._idle:
-            return self._idle.wait_for(lambda: self._unrecorded == 0, timeout)
-
-    def _run(self) -> None:
-        while True:
-            data_id, entry = self._queue.get()
-            try:
-                self._record(data_id, entry)
-            except Exception:
-                logger.exception("Native save task of %s could not be recorded", data_id)
-            finally:
-                with self._idle:
-                    self._unrecorded -= 1
-                    self._idle.notify_all()
-
-    def _record(self, data_id: str, entry: _NativeSave) -> None:
-        # Another connection holds the write lock until it commits: never give up on that.
-        # Each refusal comes after the 5 s busy timeout of pysqlite: one attempt every ~5.1 s
-        while True:
-            try:
-                with self._writing:
-                    _record_native_save_outcome(data_id, entry)
-            except OperationalError as error:
-                if not _is_database_locked(error):
-                    raise
-                time.sleep(NATIVE_SAVE_POLL_INTERVAL)
-            else:
-                return
-
-
-_native_save_recorder = _NativeSaveRecorder()
-
-
-def _is_database_locked(error: OperationalError) -> bool:
-    return "database is locked" in str(error)
-
-
-def native_save_records_paused() -> contextlib.AbstractContextManager[None]:
-    """No outcome of a save is recorded meanwhile, e.g. while the database is replaced.
-
-    Recorded after, in order, in the database open then.
-    """
-    return _native_save_recorder.paused()
-
-
-def drain_native_save_records() -> bool:
-    """Wait, at most NATIVE_SAVE_DRAIN_TIMEOUT, for the outcomes of finished saves to be recorded.
-
-    Outcomes left unrecorded at exit leave pending tasks: other processes would wait for them
-    until NATIVE_SAVE_WAIT_TIMEOUT. Whether every outcome was recorded.
-    """
-    drained = _native_save_recorder.drain(NATIVE_SAVE_DRAIN_TIMEOUT)
-    if not drained:
-        logger.warning(
-            "Outcomes of native saves not recorded after %g s", NATIVE_SAVE_DRAIN_TIMEOUT
-        )
-    return drained
-
-
-atexit.register(drain_native_save_records)
-
-
-def _drop_native_save(data_id: str, entry: _NativeSave) -> None:
-    with _native_saves_lock:
-        if _native_saves.get(data_id) is entry:
-            del _native_saves[data_id]
-
-
-def discard_native_save(data_id: str) -> None:
-    """Wait for the native save of data_id, if any, and forget it whatever its outcome."""
-    with _native_saves_lock:
-        entry = _native_saves.get(data_id)
-    if entry is None:
-        return
-    wait([entry.future])
-    # Dropped once no retry writes: none starts after
-    with entry.retry_lock:
-        error = entry.outcome()
-        if error is not None:
-            logger.warning("Discarded failed native save of %s", data_id, exc_info=error)
-        _drop_native_save(data_id, entry)
-
-
 def remove_data_folder(
     data_id: str, folder: str | Path | None = None, *, ignore_errors: bool = False
 ) -> None:
@@ -624,275 +319,10 @@ def remove_data_folder(
     session of the caller. With the database closed (import_project), only the save of this
     process is waited for.
     """
-    discard_native_save(data_id)
-    with contextlib.suppress(DatabaseNotInitializedError):
-        _forget_native_save_tasks(data_id)
+    forget_native_saves(data_id)
     if folder is None:
         folder = geode_functions.data_file_path(data_id)
     shutil.rmtree(folder, ignore_errors=ignore_errors)
-
-
-def _forget_native_save_tasks(data_id: str) -> None:
-    # A save that failed or never ends does not prevent the removal
-    errors, pending = _settled_native_save_tasks(
-        _tasks_query(BackgroundTask.data_id == data_id), [data_id]
-    )
-    if data_id in errors:
-        logger.warning(
-            "Removing %s, whose native file could not be saved: %s", data_id, errors[data_id]
-        )
-    if pending:
-        logger.warning(
-            "Removing %s, whose native save is still pending after %g s",
-            data_id,
-            NATIVE_SAVE_WAIT_TIMEOUT,
-        )
-    BackgroundTask.delete_of_data(data_id)
-
-
-def _waited_native_save(data_id: str) -> _NativeSave | None:
-    """Wait for the latest save of data_id in this process, and for any superseding it meanwhile.
-
-    The last save waited for. The entry is not awaited to be dropped: that happens only once its
-    transaction is committed.
-    """
-    waited: _NativeSave | None = None
-    while True:
-        with _native_saves_lock:
-            entry = _native_saves.get(data_id)
-        if entry is None or entry is waited:
-            return waited
-        wait([entry.future])
-        waited = entry
-
-
-def _native_save_error(data_id: str) -> BaseException | None:
-    """Wait for the latest save of data_id in this process: its error, if it failed."""
-    waited = _waited_native_save(data_id)
-    if waited is None:
-        return None
-    with _native_saves_lock:
-        return waited.outcome()
-
-
-def _record_retried_native_save(data_id: str, entry: _NativeSave) -> None:
-    # Called under _native_saves_lock, once the outcome of entry changed
-    entry.version += 1
-    if entry.committed:
-        _native_save_tasks[entry.task_id] = entry
-        _native_save_recorder.put(data_id, entry)
-    # Otherwise recorded at the commit, with the outcome of then
-
-
-def _retry_failed_native_save(data_id: str, entry: _NativeSave) -> BaseException | None:
-    """Write the native file of a failed save again, on the calling thread: its new error.
-
-    Heals transient failures (e.g. a reader holding the file on Windows). Never two writes of
-    one data at once: retries are serialized, and a save superseding entry waits for them.
-    """
-    attempts = entry.attempts
-    with entry.retry_lock:
-        with _native_saves_lock:
-            # Retried meanwhile by another wait, superseded or discarded: no new attempt
-            if (
-                entry.attempts != attempts
-                or entry.healed
-                or _native_saves.get(data_id) is not entry
-            ):
-                return entry.outcome()
-            entry.attempts += 1
-        try:
-            write_native(entry.geode_object, entry.native_path)
-        except Exception as error:
-            logger.warning("Native save of %s failed again", data_id, exc_info=True)
-            with _native_saves_lock:
-                entry.error = error
-                _record_retried_native_save(data_id, entry)
-            return error
-        logger.info("Native file of %s saved on retry", data_id)
-        with _native_saves_lock:
-            entry.healed = True
-            _record_retried_native_save(data_id, entry)
-        return None
-
-
-def _tasks_query(*criteria: ColumnElement[bool]) -> Select[tuple[BackgroundTask]]:
-    return select(BackgroundTask).where(BackgroundTask.kind == "save_native", *criteria)
-
-
-def _committed_native_save_tasks(query: Select[tuple[BackgroundTask]]) -> list[BackgroundTask]:
-    """Committed save tasks selected by query, of every process.
-
-    Read in a session of its own: the request may hold the write lock, and its session would
-    not see the commits made meanwhile.
-    """
-    with new_session() as session:
-        return list(session.scalars(query))
-
-
-def _native_save_task_outcomes(tasks: list[BackgroundTask]) -> tuple[dict[str, str], list[str]]:
-    """Errors of the failed tasks by data, and the data whose task is pending.
-
-    A task of this process whose latest outcome is not recorded yet is settled by that outcome,
-    once its save is done: recording it may wait for the write lock of this very request.
-    """
-    errors: dict[str, str] = {}
-    pending: list[str] = []
-    for task in tasks:
-        with _native_saves_lock:
-            entry = _native_save_tasks.get(task.id)
-            outcome = None if entry is None or not entry.future.done() else entry.outcome()
-        if entry is not None:
-            if not entry.future.done():
-                pending.append(task.data_id)
-            elif outcome is not None:
-                errors[task.data_id] = str(outcome)
-        elif task.state == "failed":
-            errors[task.data_id] = task.error or ""
-        else:
-            pending.append(task.data_id)
-    return errors, pending
-
-
-def _settled_native_save_tasks(
-    query: Select[tuple[BackgroundTask]], unread: list[str] | None
-) -> tuple[dict[str, str], list[str]]:
-    """Wait until no committed save task selected by query is pending.
-
-    Returns the errors of the failed saves by data, and the data still pending after
-    NATIVE_SAVE_WAIT_TIMEOUT. A read refused because another connection is committing counts
-    as still pending: until a first read, unread are the pending data, or the error is raised
-    at the deadline if unread is None.
-    """
-    deadline = time.monotonic() + NATIVE_SAVE_WAIT_TIMEOUT
-    errors: dict[str, str] = {}
-    pending = unread or []
-    read = False
-    while True:
-        try:
-            tasks = _committed_native_save_tasks(query)
-        except OperationalError as error:
-            if not _is_database_locked(error):
-                raise
-            now = time.monotonic()
-            if not read and unread is None and now >= deadline:
-                raise
-        else:
-            read = True
-            errors, pending = _native_save_task_outcomes(tasks)
-            if not pending:
-                return errors, pending
-            now = time.monotonic()
-        if now >= deadline:
-            return errors, pending
-        time.sleep(NATIVE_SAVE_POLL_INTERVAL)
-
-
-def _local_native_save_error(data_id: str) -> BaseException | None:
-    """Error of the latest save of data_id in this process, while it is the state of the data.
-
-    A failure is retried once per call (see _retry_failed_native_save). Once recorded, it lasts
-    as long as its task: when the data was removed or re-saved by another process meanwhile,
-    the entry is dropped and the database is followed.
-    """
-    entry = _waited_native_save(data_id)
-    if entry is None:
-        return None
-    with _native_saves_lock:
-        if entry.outcome() is None:
-            return None
-        recorded = entry.task_id not in _native_save_tasks
-    if recorded and not _task_is_current(entry):
-        _drop_native_save(data_id, entry)
-        return None
-    return _retry_failed_native_save(data_id, entry)
-
-
-def _task_is_current(entry: _NativeSave) -> bool:
-    """Whether the task of entry is still in the database: unknown counts as current."""
-    try:
-        tasks = _committed_native_save_tasks(_tasks_query(BackgroundTask.id == entry.task_id))
-    except DatabaseNotInitializedError:
-        return True
-    except OperationalError as error:
-        if not _is_database_locked(error):
-            raise
-        return True
-    return bool(tasks)
-
-
-def _abort_unsaved(errors: dict[str, str], pending: list[str]) -> None:
-    """Abort once, naming every data whose native file could not be saved or is still pending."""
-    messages = []
-    if errors:
-        failed = ", ".join(f"{data_id} ({error})" for data_id, error in errors.items())
-        messages.append(f"Native files could not be saved: {failed}")
-    if pending:
-        messages.append(
-            f"Native files still pending after {NATIVE_SAVE_WAIT_TIMEOUT:g} s "
-            f"(the microservices saving them may have stopped): {', '.join(pending)}"
-        )
-    if messages:
-        flask.abort(500, "; ".join(messages))
-
-
-def wait_native_saved(data_id: str) -> None:
-    """Wait for the native save of data_id, by this process or by another one, if any.
-
-    Call it before writing to the database: a request holding SQLite's write lock while it waits
-    for the save of another process blocks the recording of that save until the timeout.
-    """
-    error = _local_native_save_error(data_id)
-    if error is not None:
-        flask.abort(500, f"Native file of {data_id} could not be saved: {error}")
-    errors, pending = _settled_native_save_tasks(
-        _tasks_query(BackgroundTask.data_id == data_id), [data_id]
-    )
-    if data_id in errors:
-        flask.abort(500, f"Native file of {data_id} could not be saved: {errors[data_id]}")
-    if pending:
-        flask.abort(
-            500,
-            f"Native file of {data_id} still pending after {NATIVE_SAVE_WAIT_TIMEOUT:g} s "
-            "(the microservice saving it may have stopped)",
-        )
-
-
-def wait_all_native_saved() -> None:
-    """Wait for every native save, of this process and of the others.
-
-    Aborts once, naming every data whose native file could not be saved or is still pending.
-    Call it before writing to the database (see wait_native_saved).
-    """
-    with _native_saves_lock:
-        local = list(_native_saves)
-    errors = {
-        data_id: str(error)
-        for data_id in local
-        if (error := _local_native_save_error(data_id)) is not None
-    }
-    task_errors, pending = _settled_native_save_tasks(_tasks_query(), None)
-    _abort_unsaved(task_errors | errors, pending)
-
-
-def wait_native_saves_of(data_ids: Collection[str], tasks: Mapping[str, str]) -> None:
-    """Wait for the native saves of data_ids: in this process, and the tasks (id: data id).
-
-    Aborts once, naming every data whose native file could not be saved or is still pending.
-    Call it before writing to the database (see wait_native_saved).
-    """
-    errors = {
-        data_id: str(error)
-        for data_id in data_ids
-        if (error := _local_native_save_error(data_id)) is not None
-    }
-    task_errors: dict[str, str] = {}
-    pending: list[str] = []
-    if tasks:
-        task_errors, pending = _settled_native_save_tasks(
-            _tasks_query(BackgroundTask.id.in_(tasks)), list(tasks.values())
-        )
-    _abort_unsaved(task_errors | errors, pending)
 
 
 def save_all_viewables_and_return_info(
@@ -951,7 +381,7 @@ def save_all_viewables_and_return_info(
         crs = active_crs(geode_object)
         if crs is not None:
             response["crs"] = crs
-        _save_native_in_background(geode_object, data.id, str(Path(data_path) / data.native_file))
+        save_native_in_background(geode_object, data.id, str(Path(data_path) / data.native_file))
         return response
 
 

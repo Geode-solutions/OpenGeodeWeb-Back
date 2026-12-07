@@ -7,13 +7,11 @@ import contextlib
 import logging
 import multiprocessing
 import os
-import queue
 import sqlite3
 import time
 import types
 import uuid
 import zipfile
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -24,70 +22,43 @@ from opengeodeweb_microservice.database.background_task import BackgroundTask
 from sqlalchemy import Select, create_engine, delete
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
-from werkzeug.exceptions import HTTPException
 
 # Local application imports
-from opengeodeweb_back import geode_functions, utils_functions
+from opengeodeweb_back import native_save, utils_functions
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
 from opengeodeweb_back.routes import blueprint_routes
 from tests import native_save_child
 from tests.native_save_helpers import (
+    EXPORT_ROUTE,
+    NATIVE_FILE,
     ROUTE_TIMEOUT,
+    STILL_RUNNING_DELAY,
     TIMEOUT,
+    abort_description,
     commit_task,
+    data_folder,
+    import_with_failed_save,
     in_thread,
     join_and_forget_native_saves,
+    load_in_app,
+    local_entry,
     task_rows,
 )
+from tests.native_save_process_helpers import CHILD_TIMEOUT, Processes, SecondProcess
 
 if TYPE_CHECKING:
     import threading
     from collections.abc import Callable, Generator
-    from multiprocessing.context import SpawnProcess
     from multiprocessing.synchronize import Event
 
     from flask.testing import FlaskClient
 
-    from opengeodeweb_back.geode_objects.geode_object import GeodeObject
 
-EXPORT_ROUTE = "/opengeodeweb_back/export_project"
-NATIVE_FILE = "native.og_tsf3d"
-STILL_RUNNING_DELAY = 0.5
-# Spawning the second process imports OpenGeode before its import route answers
-CHILD_TIMEOUT = 60.0
 OTHER_ERROR = "disk exploded in the other process"
 # Longer than the exit of the second process: its outcome is still queued when it exits
 EXIT_RECORD_DELAY = 2.0
-
-
-@dataclass
-class SecondProcess:
-    """Another microservice importing a file, its native save blocked until release is set."""
-
-    process: SpawnProcess
-    release: Event
-    messages: multiprocessing.Queue[tuple[int, Any]]
-
-    def message(self) -> Any:  # noqa: ANN401
-        try:
-            status, body = self.messages.get(timeout=CHILD_TIMEOUT)
-        except queue.Empty:
-            pytest.fail(f"no answer from the second process (exit code {self.process.exitcode})")
-        assert status == 200, body
-        return body
-
-    def imported_id(self) -> str:
-        data_id: str = self.message()["data"][0]["id"]
-        return data_id
-
-
-@dataclass
-class Processes:
-    start: Callable[..., SecondProcess]
-    resave: Callable[[str], SecondProcess]
-    threads: list[threading.Thread] = field(default_factory=list)
 
 
 @pytest.fixture
@@ -150,27 +121,11 @@ def no_tasks() -> Generator[list[threading.Thread]]:
         join_and_forget_native_saves(threads)
 
 
-def _load_in_app(client: FlaskClient, data_id: str) -> GeodeObject:
-    with client.application.app_context():
-        return geode_functions.load_geode_object(data_id)
-
-
-def _data_folder(client: FlaskClient, data_id: str) -> Path:
-    return Path(client.application.config["DATA_FOLDER_PATH"]) / data_id
-
-
-def _abort_description(function: Callable[[], object]) -> str:
-    with pytest.raises(HTTPException) as error:
-        function()
-    assert error.value.code == 500
-    return str(error.value.description)
-
-
 def test_load_waits_for_save_of_other_process(client: FlaskClient, processes: Processes) -> None:
     """A load waits for the native save of the microservice that imported the data."""
     second = processes.start()
     data_id = second.imported_id()
-    load = in_thread(processes.threads, lambda: _load_in_app(client, data_id))
+    load = in_thread(processes.threads, lambda: load_in_app(client, data_id))
     assert load.is_running_after(STILL_RUNNING_DELAY), (
         f"load returned before the native save: {load.outcome}"
     )
@@ -216,13 +171,13 @@ def test_failed_save_of_other_process_aborts_at_once(
     second = processes.start(failure=OTHER_ERROR, record_delay=EXIT_RECORD_DELAY)
     second.release.set()
     data_id = second.imported_id()
-    load = in_thread(processes.threads, lambda: _load_in_app(client, data_id))
-    description = _abort_description(lambda: load.result(ROUTE_TIMEOUT))
+    load = in_thread(processes.threads, lambda: load_in_app(client, data_id))
+    description = abort_description(lambda: load.result(ROUTE_TIMEOUT))
     assert description == f"Native file of {data_id} could not be saved: {OTHER_ERROR}"
     second.process.join(CHILD_TIMEOUT)
     assert second.process.exitcode == 0
     with client.application.app_context():
-        description = _abort_description(utils_functions.wait_all_native_saved)
+        description = abort_description(native_save.wait_all_native_saved)
     assert f"{data_id} ({OTHER_ERROR})" in description
 
 
@@ -232,7 +187,7 @@ def test_remove_data_folder_waits_for_save_of_other_process(
     """Removing a data waits for the save of the other microservice, then removes it all."""
     second = processes.start()
     data_id = second.imported_id()
-    folder = _data_folder(client, data_id)
+    folder = data_folder(client, data_id)
     assert folder.is_dir()
 
     def remove() -> None:
@@ -256,19 +211,19 @@ def test_failed_task_of_other_process_aborts_load(client: FlaskClient) -> None:
     data_id = uuid.uuid4().hex
     commit_task(data_id, "failed", "boom")
     with client.application.app_context():
-        description = _abort_description(lambda: utils_functions.wait_native_saved(data_id))
+        description = abort_description(lambda: native_save.wait_native_saved(data_id))
     assert description == f"Native file of {data_id} could not be saved: boom"
 
 
 @pytest.mark.usefixtures("no_tasks")
 def test_pending_task_times_out(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """A task left pending by a process that stopped is waited for at most the timeout."""
-    monkeypatch.setattr(utils_functions, "NATIVE_SAVE_WAIT_TIMEOUT", 1.0)
+    monkeypatch.setattr(native_save, "NATIVE_SAVE_WAIT_TIMEOUT", 1.0)
     data_id = uuid.uuid4().hex
     commit_task(data_id, "pending")
     start = time.monotonic()
     with client.application.app_context():
-        description = _abort_description(lambda: utils_functions.wait_native_saved(data_id))
+        description = abort_description(lambda: native_save.wait_native_saved(data_id))
     assert time.monotonic() - start >= 1.0
     assert description == (
         f"Native file of {data_id} still pending after 1 s "
@@ -281,13 +236,13 @@ def test_wait_all_names_tasks_of_other_processes(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """wait_all_native_saved aborts once, naming the failed and the timed out data."""
-    monkeypatch.setattr(utils_functions, "NATIVE_SAVE_WAIT_TIMEOUT", STILL_RUNNING_DELAY)
+    monkeypatch.setattr(native_save, "NATIVE_SAVE_WAIT_TIMEOUT", STILL_RUNNING_DELAY)
     failed_id = uuid.uuid4().hex
     pending_id = uuid.uuid4().hex
     commit_task(failed_id, "failed", "boom")
     commit_task(pending_id, "pending")
     with client.application.app_context():
-        description = _abort_description(utils_functions.wait_all_native_saved)
+        description = abort_description(native_save.wait_all_native_saved)
     assert description == (
         f"Native files could not be saved: {failed_id} (boom); "
         f"Native files still pending after {STILL_RUNNING_DELAY:g} s "
@@ -304,7 +259,7 @@ def test_wait_all_waits_for_pending_task(
 
     def wait_all() -> None:
         with client.application.app_context():
-            utils_functions.wait_all_native_saved()
+            native_save.wait_all_native_saved()
 
     waiting = in_thread(no_tasks, wait_all)
     assert waiting.is_running_after(STILL_RUNNING_DELAY)
@@ -331,9 +286,9 @@ def test_remove_data_folder_removes_unfinished_task(  # noqa: PLR0913
     warning: str,
 ) -> None:
     """A failed or timed out task is no error for a removal: logged, then deleted."""
-    monkeypatch.setattr(utils_functions, "NATIVE_SAVE_WAIT_TIMEOUT", STILL_RUNNING_DELAY)
+    monkeypatch.setattr(native_save, "NATIVE_SAVE_WAIT_TIMEOUT", STILL_RUNNING_DELAY)
     data_id = uuid.uuid4().hex
-    folder = _data_folder(client, data_id)
+    folder = data_folder(client, data_id)
     folder.mkdir(parents=True)
     commit_task(data_id, "failed" if state == "failed" else "pending", error)
     with client.application.app_context(), caplog.at_level(logging.WARNING):
@@ -353,7 +308,7 @@ def test_remove_data_folder_with_database_closed(
     closed_database()
     data_id = uuid.uuid4().hex
     task_id = commit_task(data_id, "pending")
-    folder = _data_folder(client, data_id)
+    folder = data_folder(client, data_id)
     folder.mkdir(parents=True)
     connection.close_database()
     with client.application.app_context():
@@ -406,42 +361,17 @@ def test_copy_of_database_without_task_table(tmp_path: Path) -> None:
         assert database.execute("SELECT id FROM datas").fetchall() == [("kept",)]
 
 
-def _import_with_failed_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> str:
-    """Import whose native save fails, its failure recorded; the data id."""
-
-    def failing_save(_self: GeodeTriangulatedSurface3D, _filename: str) -> list[str]:
-        msg = "disk exploded here"
-        raise RuntimeError(msg)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(GeodeTriangulatedSurface3D, "save", failing_save)
-        response = client.post(
-            native_save_child.SAVE_ROUTE,
-            json={
-                "geode_object_type": native_save_child.GEODE_OBJECT_TYPE,
-                "filename": native_save_child.FILENAME,
-            },
-        )
-        assert response.status_code == 200, response.get_json()
-        data_id: str = response.get_json()["data"][0]["id"]
-        assert utils_functions._native_save_error(data_id) is not None  # noqa: SLF001
-    assert utils_functions.drain_native_save_records()
-    assert [row[1:] for row in task_rows(data_id)] == [("failed", "disk exploded here")]
-    return data_id
-
-
 def test_failed_save_resaved_by_other_process(
     client: FlaskClient, processes: Processes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A recorded failure of this process ends when another microservice saves the data again."""
-    data_id = _import_with_failed_save(client, monkeypatch)
+    data_id = import_with_failed_save(client, monkeypatch)
     processes.resave(data_id).message()
-    load = in_thread(processes.threads, lambda: _load_in_app(client, data_id))
+    load = in_thread(processes.threads, lambda: load_in_app(client, data_id))
     assert isinstance(load.result(), GeodeTriangulatedSurface3D)
     with client.application.app_context():
-        utils_functions.wait_all_native_saved()
-    with utils_functions._native_saves_lock:  # noqa: SLF001
-        assert data_id not in utils_functions._native_saves  # noqa: SLF001
+        native_save.wait_all_native_saved()
+    assert local_entry(data_id) is None
 
 
 @pytest.mark.usefixtures("no_tasks")
@@ -449,14 +379,13 @@ def test_failed_save_removed_by_other_process(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A recorded failure of this process ends when another microservice removes its task."""
-    data_id = _import_with_failed_save(client, monkeypatch)
+    data_id = import_with_failed_save(client, monkeypatch)
     with connection.new_session() as session, session.begin():
         session.execute(delete(BackgroundTask).where(BackgroundTask.data_id == data_id))
     with client.application.app_context():
-        utils_functions.wait_native_saved(data_id)
-        utils_functions.wait_all_native_saved()
-    with utils_functions._native_saves_lock:  # noqa: SLF001
-        assert data_id not in utils_functions._native_saves  # noqa: SLF001
+        native_save.wait_native_saved(data_id)
+        native_save.wait_all_native_saved()
+    assert local_entry(data_id) is None
 
 
 @pytest.mark.usefixtures("no_tasks")
@@ -465,7 +394,7 @@ def test_failure_kept_while_its_task_is_current(
 ) -> None:
     """A recorded failure whose task is still the one of the data is retried, and answers 500
     when the retry fails too."""
-    data_id = _import_with_failed_save(client, monkeypatch)
+    data_id = import_with_failed_save(client, monkeypatch)
 
     def failing_save(_self: GeodeTriangulatedSurface3D, _filename: str) -> list[str]:
         msg = "disk still exploded"
@@ -473,7 +402,7 @@ def test_failure_kept_while_its_task_is_current(
 
     monkeypatch.setattr(GeodeTriangulatedSurface3D, "save", failing_save)
     with client.application.app_context():
-        description = _abort_description(lambda: utils_functions.wait_native_saved(data_id))
+        description = abort_description(lambda: native_save.wait_native_saved(data_id))
     assert description == f"Native file of {data_id} could not be saved: disk still exploded"
 
 
@@ -486,9 +415,9 @@ def test_wait_polls_through_locked_reads(
     task_id = commit_task(data_id, "pending")
     # A short busy timeout: each read is refused at once while the database is locked
     engine = create_engine(f"sqlite:///{database_path}", connect_args={"timeout": 0.05})
-    monkeypatch.setattr(utils_functions, "new_session", lambda: Session(engine))
+    monkeypatch.setattr(native_save, "new_session", lambda: Session(engine))
     refused: list[str] = []
-    read_tasks = utils_functions._committed_native_save_tasks  # noqa: SLF001
+    read_tasks = native_save._committed_native_save_tasks  # noqa: SLF001
 
     def counted_read(query: Select[tuple[BackgroundTask]]) -> list[BackgroundTask]:
         try:
@@ -497,11 +426,11 @@ def test_wait_polls_through_locked_reads(
             refused.append(str(error))
             raise
 
-    monkeypatch.setattr(utils_functions, "_committed_native_save_tasks", counted_read)
+    monkeypatch.setattr(native_save, "_committed_native_save_tasks", counted_read)
 
     def wait() -> None:
         with client.application.app_context():
-            utils_functions.wait_native_saved(data_id)
+            native_save.wait_native_saved(data_id)
 
     try:
         with contextlib.closing(sqlite3.connect(database_path, isolation_level=None)) as lock:
@@ -529,12 +458,12 @@ def test_wait_all_never_passes_on_unread_tasks(
     fake_time = types.SimpleNamespace(
         monotonic=lambda: next(clock, 1e9), sleep=lambda _seconds: None
     )
-    monkeypatch.setattr(utils_functions, "time", fake_time)
+    monkeypatch.setattr(native_save, "time", fake_time)
 
     def locked_read(_query: object) -> list[BackgroundTask]:
         statement = "SELECT"
         raise OperationalError(statement, {}, sqlite3.OperationalError("database is locked"))
 
-    monkeypatch.setattr(utils_functions, "_committed_native_save_tasks", locked_read)
+    monkeypatch.setattr(native_save, "_committed_native_save_tasks", locked_read)
     with client.application.app_context(), pytest.raises(OperationalError):
-        utils_functions.wait_all_native_saved()
+        native_save.wait_all_native_saved()

@@ -20,6 +20,7 @@ from opengeodeweb_back.crs.crs_functions import (
     geographic_info,
     known_info,
 )
+from opengeodeweb_back.native_save import wait_native_saved, write_native
 
 if TYPE_CHECKING:
     import opengeode_geosciences as og_geosciences
@@ -88,12 +89,6 @@ def assign_all(
     for target_id, _, target_object in targets:
         if target_id in assigned:
             _assign(target_object, authority, code)
-    # Local import: utils_functions imports the crs modules
-    from opengeodeweb_back.utils_functions import (  # noqa: PLC0415
-        wait_native_saved,
-        write_native,
-    )
-
     # Assigning only relabels the coordinates: the viewables are unchanged
     for target_id, target_data, target_object in targets:
         if target_id in assigned:
