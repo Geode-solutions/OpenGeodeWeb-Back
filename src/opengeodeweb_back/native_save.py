@@ -19,6 +19,15 @@ owner_id()):
   no row.
 No row: nothing to wait for. forget_native_saves deletes the tasks of a removed data.
 
+Owner lock: before adding its first task, a process creates <DATA_FOLDER_PATH>/.owners/<owner
+id>.lock and holds an exclusive OS lock on it (flock on POSIX, msvcrt.locking on Windows) until
+it exits: the OS releases it however the process ends, in any container sharing the folder. A
+reader polling a pending task of another owner tries the same lock: refused, the owner runs; taken,
+or no file, the owner stopped (the file is removed) and the task answers as failed. Errors other
+than a refused lock (permission, file system without locks) count as running: the wait is then
+bounded by NATIVE_SAVE_WAIT_TIMEOUT only. On NFS, Linux emulates flock with POSIX record locks:
+two processes still exclude each other, two open files of one process do not.
+
 Threads: the request starts the save, adds its task and waits for saves (before writing to
 the database); the save pool (_native_executor) writes the files; the recorder thread
 (_native_save_recorder) records the outcomes of committed saves, in order, so that neither the
@@ -30,9 +39,12 @@ from __future__ import annotations
 # Standard library imports
 import atexit
 import contextlib
+import errno
 import logging
+import os
 import queue
 import sqlite3
+import sys
 import threading
 import time
 import uuid
@@ -71,7 +83,8 @@ NATIVE_REPLACE_TIMEOUT = 10.0
 # Delay before recording a save outcome again while SQLite reports the database locked,
 # and between two reads of the task of a save of another process
 NATIVE_SAVE_POLL_INTERVAL = 0.1
-# Longest wait for a pending task: a process stopped while saving never finishes it
+# Longest wait for a pending task: last resort when the stop of its owner cannot be seen
+# (owner lock unusable, e.g. a file system without locks), or for a save that never ends
 NATIVE_SAVE_WAIT_TIMEOUT = 600.0
 # Longest wait at exit for the outcomes of finished saves to be recorded: about three write
 # attempts, each refused only after the 5 s busy timeout of pysqlite
@@ -152,6 +165,121 @@ def owner_id() -> str:
     return _OWNER_ID
 
 
+# Folder of the owner lock files, in the data folder: neither data nor exported
+OWNERS_FOLDER = ".owners"
+# Error of a pending task whose owner stopped
+NATIVE_SAVE_OWNER_STOPPED = "the microservice saving it stopped"
+# Lock files held by this process until it exits, by owners folder
+_owner_locks: dict[Path, int] = {}
+_owner_locks_lock = threading.Lock()
+# Owners whose lock could not be checked, logged once
+_unchecked_owners: set[str] = set()
+
+if sys.platform == "win32":
+    import msvcrt
+
+    def _try_lock(fd: int) -> bool:
+        """Lock fd exclusively without waiting: False if held by another open file."""
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            # Byte 0, locked even past the end of the empty file
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            if error.errno in (errno.EACCES, errno.EDEADLK):
+                return False
+            raise
+        return True
+
+    def _unlock(fd: int) -> None:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+else:
+    import fcntl
+
+    def _try_lock(fd: int) -> bool:
+        """Lock fd exclusively without waiting: False if held by another open file."""
+        # flock, not fcntl record locks: two open files conflict even in one process
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
+    def _unlock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def _owners_folder() -> Path:
+    return Path(flask.current_app.config["DATA_FOLDER_PATH"]).resolve() / OWNERS_FOLDER
+
+
+def _hold_owner_lock() -> None:
+    """Create and lock the lock file of this process in the data folder, once.
+
+    Called before adding a task: a reader never sees a task whose owner has no lock file.
+    Raises OSError if the file cannot be created; a lock refused for another reason (e.g. no
+    locks on the file system) is logged, the file kept: readers then wait for the timeout.
+    """
+    folder = _owners_folder()
+    with _owner_locks_lock:
+        if folder in _owner_locks:
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+        fd = os.open(folder / f"{owner_id()}.lock", os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            if not _try_lock(fd):
+                logger.warning("Owner lock file of this process held by another in %s", folder)
+        except OSError:
+            logger.warning(
+                "Owner lock file of this process not locked in %s", folder, exc_info=True
+            )
+        _owner_locks[folder] = fd
+
+
+def _log_unchecked_owner(owner: str, error: OSError) -> None:
+    if owner not in _unchecked_owners:
+        _unchecked_owners.add(owner)
+        logger.warning("Owner lock of %s could not be checked", owner, exc_info=error)
+
+
+def _open_owner_lock(path: Path) -> int:
+    # Writable if possible: NFS emulates an exclusive flock with a write lock
+    try:
+        return os.open(path, os.O_RDWR)
+    except PermissionError:
+        # Lock file of another user: enough for local locks
+        return os.open(path, os.O_RDONLY)
+
+
+def _owner_stopped(owner: str) -> bool:
+    """Whether the process owning tasks stopped: its lock file is missing or not held.
+
+    A stale lock file is removed (best effort). An owner that cannot be checked runs.
+    """
+    path = _owners_folder() / f"{owner}.lock"
+    try:
+        fd = _open_owner_lock(path)
+    except FileNotFoundError:
+        return True
+    except OSError as error:
+        _log_unchecked_owner(owner, error)
+        return False
+    try:
+        if not _try_lock(fd):
+            return False
+        _unlock(fd)
+    except OSError as error:
+        _log_unchecked_owner(owner, error)
+        return False
+    finally:
+        os.close(fd)
+    # Closed first: Windows refuses to remove an open file
+    with contextlib.suppress(OSError):
+        path.unlink(missing_ok=True)
+    return True
+
+
 _native_saves: dict[str, _NativeSave] = {}
 # Saves of this process whose latest outcome is not recorded yet, by task id
 _native_save_tasks: dict[str, _NativeSave] = {}
@@ -177,10 +305,13 @@ def save_native_in_background(geode_object: GeodeObject, data_id: str, native_pa
 
     A pending task is added in the session of the caller: committed with the request, it tells
     every process that the file is being written. It is deleted once saved, or marked failed.
+    Called in an app context: the owner lock of this process is in its data folder.
     The save only uses the captured geode object: no app context nor DB session.
     A process killed mid-save (e.g. by the Werkzeug debug reloader, dev only) leaves a temporary
-    file and a pending task, never a partial native file.
+    file and a pending task, never a partial native file; readers see it stopped from its owner
+    lock.
     """
+    _hold_owner_lock()
     task = BackgroundTask.start(data_id, "save_native", owner_id())
 
     def save_native(previous: _NativeSave | None) -> list[str]:
@@ -341,8 +472,8 @@ def native_save_records_paused() -> contextlib.AbstractContextManager[None]:
 def drain_native_save_records() -> bool:
     """Wait, at most NATIVE_SAVE_DRAIN_TIMEOUT, for the outcomes of finished saves to be recorded.
 
-    Outcomes left unrecorded at exit leave pending tasks: other processes would wait for them
-    until NATIVE_SAVE_WAIT_TIMEOUT. Whether every outcome was recorded.
+    Outcomes left unrecorded at exit leave pending tasks: other processes answer them as failed
+    (owner stopped) once this process exits. Whether every outcome was recorded.
     """
     drained = _native_save_recorder.drain(NATIVE_SAVE_DRAIN_TIMEOUT)
     if not drained:
@@ -473,14 +604,23 @@ def _committed_native_save_tasks(
     return [task for task in tasks if task.id in task_ids]
 
 
+def _stopped(owner: str, checked: dict[str, bool]) -> bool:
+    if owner not in checked:
+        checked[owner] = _owner_stopped(owner)
+    return checked[owner]
+
+
 def _native_save_task_outcomes(tasks: list[BackgroundTask]) -> tuple[dict[str, str], list[str]]:
     """Errors of the failed tasks by data, and the data whose task is pending.
 
     A task of this process whose latest outcome is not recorded yet is settled by that outcome,
     once its save is done: recording it may wait for the write lock of this very request.
+    A pending task of another process that stopped fails with NATIVE_SAVE_OWNER_STOPPED.
     """
     errors: dict[str, str] = {}
     pending: list[str] = []
+    # Each owner is checked once per call
+    checked: dict[str, bool] = {}
     for task in tasks:
         with _native_saves_lock:
             entry = _native_save_tasks.get(task.id)
@@ -492,6 +632,8 @@ def _native_save_task_outcomes(tasks: list[BackgroundTask]) -> tuple[dict[str, s
                 errors[task.data_id] = str(outcome)
         elif task.state == "failed":
             errors[task.data_id] = task.error or ""
+        elif task.owner != owner_id() and _stopped(task.owner, checked):
+            errors[task.data_id] = NATIVE_SAVE_OWNER_STOPPED
         else:
             pending.append(task.data_id)
     return errors, pending

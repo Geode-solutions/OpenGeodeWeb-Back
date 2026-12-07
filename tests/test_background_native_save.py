@@ -54,6 +54,7 @@ from tests.native_save_helpers import (
     load_in_app,
     local_entry,
     no_table_error,
+    owner_lock_file,
     registered,
     saved_item,
     start_import,
@@ -395,7 +396,8 @@ def test_resaves_of_one_data_never_overlap(client: FlaskClient, native_save: Nat
 
     def resave() -> None:
         start.wait(TIMEOUT)
-        native_save_module.save_native_in_background(geode_object, item["id"], native_path)
+        with client.application.app_context():
+            native_save_module.save_native_in_background(geode_object, item["id"], native_path)
 
     resaves = [in_thread(native_save.threads, resave) for _ in range(2)]
     for call in resaves:
@@ -665,6 +667,16 @@ def test_export_skips_temporary_native_files(
     assert not [name for name in names if Path(name).name.startswith(".native-")]
 
 
+def test_export_skips_owner_locks(
+    client: FlaskClient, native_save: NativeSave, tmp_path: Path
+) -> None:
+    """The owner lock files are not data: not exported."""
+    saved_item(client, native_save)
+    assert owner_lock_file(client, native_save_module.owner_id()).is_file()
+    with zipfile.ZipFile(export(client, tmp_path)) as zip_file:
+        assert not [name for name in zip_file.namelist() if ".owners" in Path(name).parts]
+
+
 @pytest.fixture
 def project_folder(client: FlaskClient, tmp_path: Path) -> Generator[Path]:
     """Data folder of the projects imported by the test; the test database is reopened after."""
@@ -688,6 +700,35 @@ def test_import_empties_tasks(
     """Imported tasks are emptied; an older project without the table gets an empty one."""
     import_project(client, tmp_path, with_tasks=with_tasks)
     assert imported_tasks(project_folder) == []
+
+
+def test_import_keeps_owner_locks(
+    client: FlaskClient, project_folder: Path, tmp_path: Path
+) -> None:
+    """import_project empties the data folder but the owner locks: the lock of this process
+    stays held."""
+    with client.application.app_context():
+        native_save_module._hold_owner_lock()  # noqa: SLF001
+    owners = project_folder.resolve() / ".owners"
+    lock = owner_lock_file(client, native_save_module.owner_id())
+    other = owners / "other-process.lock"
+    other.touch()
+    old_data = project_folder / uuid.uuid4().hex
+    old_data.mkdir()
+    (old_data / NATIVE_FILE).write_bytes(b"old")
+    try:
+        import_project(client, tmp_path, with_tasks=False)
+        assert not old_data.exists()
+        assert lock.is_file()
+        assert other.is_file()
+        fd = os.open(lock, os.O_RDWR)
+        try:
+            assert not native_save_module._try_lock(fd)  # noqa: SLF001
+        finally:
+            os.close(fd)
+    finally:
+        with native_save_module._owner_locks_lock:  # noqa: SLF001
+            os.close(native_save_module._owner_locks.pop(owners))  # noqa: SLF001
 
 
 def test_import_records_no_outcome_while_database_closed(

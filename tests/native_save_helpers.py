@@ -4,6 +4,7 @@ from __future__ import annotations
 
 # Standard library imports
 import contextlib
+import os
 import sqlite3
 import tempfile
 import threading
@@ -29,7 +30,7 @@ from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from flask.testing import FlaskClient
     from opengeodeweb_microservice.database.background_task import BackgroundTaskState
@@ -138,13 +139,19 @@ def wait_task_rows(data_id: str, expected: Callable[[list[TaskRow]], bool]) -> l
         time.sleep(native_save.NATIVE_SAVE_POLL_INTERVAL)
 
 
-def commit_task(data_id: str, state: BackgroundTaskState, error: str | None = None) -> str:
+def commit_task(
+    data_id: str,
+    state: BackgroundTaskState,
+    error: str | None = None,
+    *,
+    owner: str = OTHER_OWNER,
+) -> str:
     """Commit a save_native task of data_id, like another process does; its id."""
     with connection.new_session() as session, session.begin():
         task = BackgroundTask(
             data_id=data_id,
             kind="save_native",
-            owner=OTHER_OWNER,
+            owner=owner,
             state=state,
             error=error,
             updated_at=time.time(),
@@ -152,6 +159,26 @@ def commit_task(data_id: str, state: BackgroundTaskState, error: str | None = No
         session.add(task)
         session.flush()
         return task.id
+
+
+def owner_lock_file(client: FlaskClient, owner: str) -> Path:
+    """Lock file held by the process owner while it runs."""
+    data_folder_path = Path(client.application.config["DATA_FOLDER_PATH"]).resolve()
+    return data_folder_path / ".owners" / f"{owner}.lock"
+
+
+@contextlib.contextmanager
+def owner_running(client: FlaskClient, owner: str = OTHER_OWNER) -> Generator[Path]:
+    """The lock file of owner held, by another open file of this process, as if owner ran."""
+    path = owner_lock_file(client, owner)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT)
+    try:
+        assert native_save._try_lock(fd)  # noqa: SLF001
+        yield path
+    finally:
+        os.close(fd)
+        path.unlink(missing_ok=True)
 
 
 def _sqlite_error(run: Callable[[Path], object]) -> OperationalError:

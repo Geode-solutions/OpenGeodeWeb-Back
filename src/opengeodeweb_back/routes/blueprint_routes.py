@@ -1047,6 +1047,9 @@ def _reset_data_folder(data_folder_path: Path) -> None:
     try:
         if data_folder_path.exists():
             for item in data_folder_path.iterdir():
+                # Not data: the owner locks of the running microservices
+                if item.name == native_save.OWNERS_FOLDER:
+                    continue
                 if item.is_dir() and not item.is_symlink():
                     utils_functions.remove_data_folder(item.name, item)
                 else:

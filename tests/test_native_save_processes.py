@@ -4,6 +4,7 @@ from __future__ import annotations
 
 # Standard library imports
 import contextlib
+import errno
 import logging
 import multiprocessing
 import os
@@ -46,6 +47,8 @@ from tests.native_save_helpers import (
     join_and_forget_native_saves,
     load_in_app,
     local_entry,
+    owner_lock_file,
+    owner_running,
     task_rows,
 )
 from tests.native_save_process_helpers import CHILD_TIMEOUT, Processes, SecondProcess
@@ -62,6 +65,12 @@ if TYPE_CHECKING:
 OTHER_ERROR = "disk exploded in the other process"
 # Longer than the exit of the second process: its outcome is still queued when it exits
 EXIT_RECORD_DELAY = 2.0
+# Error of a pending task whose owner stopped
+STOPPED = "the microservice saving it stopped"
+# Owner of the tasks committed as if by a process that stopped: it has no lock file
+STOPPED_OWNER = "stopped-process"
+# Wait timeout of the tests of a stopped owner: the stop is seen well before
+STOPPED_WAIT_TIMEOUT = 8.0
 
 
 @pytest.fixture
@@ -104,13 +113,28 @@ def processes(client: FlaskClient) -> Generator[Processes]:
         yield state
     finally:
         for second in started:
-            second.release.set()
+            # Setting the event of a process killed while waiting on it would block forever
+            if second.process.is_alive():
+                second.release.set()
             second.process.join(CHILD_TIMEOUT)
             if second.process.is_alive():
                 second.process.terminate()
                 second.process.join(TIMEOUT)
             second.messages.close()
         join_and_forget_native_saves(state.threads)
+
+
+@pytest.fixture
+def other_owner_running(client: FlaskClient) -> Generator[Path]:
+    """OTHER_OWNER runs: its lock file is held."""
+    with owner_running(client) as path:
+        yield path
+
+
+def task_owner(data_id: str) -> str:
+    with connection.new_session() as session:
+        query = select(BackgroundTask.owner).where(BackgroundTask.data_id == data_id)
+        return session.scalars(query).one()
 
 
 @pytest.fixture
@@ -222,6 +246,87 @@ def test_remove_data_folder_waits_for_save_of_other_process(
     assert task_rows(data_id) == []
 
 
+def test_wait_ends_when_other_process_stops(
+    client: FlaskClient, processes: Processes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The save of another microservice is waited for while it runs. Killed mid-save, its stop
+    is seen from its lock file: 500 at once, not after the timeout, and the file is removed."""
+    monkeypatch.setattr(native_save, "NATIVE_SAVE_WAIT_TIMEOUT", STOPPED_WAIT_TIMEOUT)
+    second = processes.start()
+    data_id = second.imported_id()
+    lock = owner_lock_file(client, task_owner(data_id))
+    locked = lock.is_file()
+    start = time.monotonic()
+    load = in_thread(processes.threads, lambda: load_in_app(client, data_id))
+    assert load.is_running_after(STILL_RUNNING_DELAY), (
+        f"load returned before the native save: {load.outcome}"
+    )
+    second.process.kill()
+    second.process.join(CHILD_TIMEOUT)
+    description = abort_description(lambda: load.result(ROUTE_TIMEOUT))
+    assert description == f"Native file of {data_id} could not be saved: {STOPPED}"
+    assert time.monotonic() - start < STOPPED_WAIT_TIMEOUT
+    assert locked
+    assert not lock.exists()
+    with client.application.app_context():
+        description = abort_description(native_save.wait_all_native_saved)
+    assert f"{data_id} ({STOPPED})" in description
+
+
+@pytest.mark.usefixtures("no_tasks")
+def test_pending_task_of_stopped_process(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A pending task whose owner has no lock file answers 500 at once; wait_all names it
+    among the failures; a removal logs it and goes on."""
+    monkeypatch.setattr(native_save, "NATIVE_SAVE_WAIT_TIMEOUT", STOPPED_WAIT_TIMEOUT)
+    data_id = uuid.uuid4().hex
+    commit_task(data_id, "pending", owner=STOPPED_OWNER)
+    assert not owner_lock_file(client, STOPPED_OWNER).exists()
+    start = time.monotonic()
+    with client.application.app_context():
+        description = abort_description(lambda: native_save.wait_native_saved(data_id))
+        assert description == f"Native file of {data_id} could not be saved: {STOPPED}"
+        description = abort_description(native_save.wait_all_native_saved)
+        assert description == f"Native files could not be saved: {data_id} ({STOPPED})"
+        folder = data_folder(client, data_id)
+        folder.mkdir(parents=True)
+        with caplog.at_level(logging.WARNING):
+            utils_functions.remove_data_folder(data_id)
+            connection.get_session().commit()
+    assert time.monotonic() - start < STOPPED_WAIT_TIMEOUT
+    assert f"Removing {data_id}, whose native file could not be saved: {STOPPED}" in caplog.text
+    assert not folder.exists()
+    assert task_rows(data_id) == []
+
+
+@pytest.mark.usefixtures("no_tasks")
+def test_owner_lock_not_checkable_counts_as_running(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A lock refused for another reason than another holder (e.g. a file system without
+    locks) is no stop: logged once, the task is waited for until the timeout."""
+    monkeypatch.setattr(native_save, "NATIVE_SAVE_WAIT_TIMEOUT", STILL_RUNNING_DELAY)
+    owner = uuid.uuid4().hex
+    lock = owner_lock_file(client, owner)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.touch()
+
+    def no_locks(_fd: int) -> bool:
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    monkeypatch.setattr(native_save, "_try_lock", no_locks)
+    data_id = uuid.uuid4().hex
+    commit_task(data_id, "pending", owner=owner)
+    try:
+        with client.application.app_context(), caplog.at_level(logging.WARNING):
+            description = abort_description(lambda: native_save.wait_native_saved(data_id))
+    finally:
+        lock.unlink()
+    assert description.startswith(f"Native file of {data_id} still pending")
+    assert caplog.text.count(f"Owner lock of {owner} could not be checked") == 1
+
+
 @pytest.mark.usefixtures("no_tasks")
 def test_failed_task_of_other_process_aborts_load(client: FlaskClient) -> None:
     """A failed task, committed by another process, answers 500 with its error."""
@@ -233,8 +338,14 @@ def test_failed_task_of_other_process_aborts_load(client: FlaskClient) -> None:
 
 
 @pytest.mark.usefixtures("no_tasks")
-def test_pending_task_times_out(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A task left pending by a process that stopped is waited for at most the timeout."""
+def test_pending_task_times_out(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, other_owner_running: Path
+) -> None:
+    """A task of a running process is waited for at most the timeout.
+
+    Its owner runs: its lock file is held, here by another open file of this process (flock
+    semantics), and the check leaves the file in place.
+    """
     monkeypatch.setattr(native_save, "NATIVE_SAVE_WAIT_TIMEOUT", 1.0)
     data_id = uuid.uuid4().hex
     commit_task(data_id, "pending")
@@ -246,9 +357,10 @@ def test_pending_task_times_out(client: FlaskClient, monkeypatch: pytest.MonkeyP
         f"Native file of {data_id} still pending after 1 s "
         "(the microservice saving it may have stopped)"
     )
+    assert other_owner_running.is_file()
 
 
-@pytest.mark.usefixtures("no_tasks")
+@pytest.mark.usefixtures("no_tasks", "other_owner_running")
 def test_wait_all_names_tasks_of_other_processes(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -267,6 +379,7 @@ def test_wait_all_names_tasks_of_other_processes(
     )
 
 
+@pytest.mark.usefixtures("other_owner_running")
 def test_wait_all_waits_for_pending_task(
     client: FlaskClient, no_tasks: list[threading.Thread]
 ) -> None:
@@ -292,7 +405,7 @@ def test_wait_all_waits_for_pending_task(
         ("pending", None, f"whose native save is still pending after {STILL_RUNNING_DELAY:g} s"),
     ],
 )
-@pytest.mark.usefixtures("no_tasks")
+@pytest.mark.usefixtures("no_tasks", "other_owner_running")
 def test_remove_data_folder_removes_unfinished_task(  # noqa: PLR0913
     client: FlaskClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -423,6 +536,7 @@ def test_failure_kept_while_its_task_is_current(
     assert description == f"Native file of {data_id} could not be saved: disk still exploded"
 
 
+@pytest.mark.usefixtures("other_owner_running")
 def test_wait_polls_through_locked_reads(
     client: FlaskClient, no_tasks: list[threading.Thread], monkeypatch: pytest.MonkeyPatch
 ) -> None:

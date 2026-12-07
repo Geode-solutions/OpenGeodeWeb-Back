@@ -80,9 +80,10 @@ def test_resave_keeps_previous_file_until_written(
     client: FlaskClient, imported: ImportedData, mid_write: MidWriteSave
 ) -> None:
     """While a re-save is mid-write, the native file is the previous complete one."""
-    native_save.save_native_in_background(
-        surface_of_file("renamed"), imported.id, str(imported.native_path)
-    )
+    with client.application.app_context():
+        native_save.save_native_in_background(
+            surface_of_file("renamed"), imported.id, str(imported.native_path)
+        )
     assert mid_write.entered.wait(TIMEOUT)
     assert imported.native_path.read_bytes() == imported.content
     assert loaded_name(imported.native_path) != "renamed"
@@ -100,9 +101,10 @@ def test_failed_resave_keeps_previous_file(
     """A background save failing mid-write, then its retry, leave the previous file intact."""
     mid_write.error = RuntimeError("disk exploded")
     mid_write.release.set()
-    native_save.save_native_in_background(
-        surface_of_file("renamed"), imported.id, str(imported.native_path)
-    )
+    with client.application.app_context():
+        native_save.save_native_in_background(
+            surface_of_file("renamed"), imported.id, str(imported.native_path)
+        )
     with client.application.app_context(), pytest.raises(HTTPException) as error:
         native_save.wait_native_saved(imported.id)
     assert error.value.code == 500
