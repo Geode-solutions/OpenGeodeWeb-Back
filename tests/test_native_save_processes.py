@@ -7,6 +7,7 @@ import contextlib
 import errno
 import logging
 import multiprocessing
+import multiprocessing.connection
 import os
 import sqlite3
 import time
@@ -244,6 +245,55 @@ def test_remove_data_folder_waits_for_save_of_other_process(
     removal.result()
     assert not folder.exists()
     assert task_rows(data_id) == []
+
+
+def test_owner_lock_removed_at_exit(client: FlaskClient, processes: Processes) -> None:
+    """A microservice exiting normally removes its owner lock file once its saves are recorded."""
+    second = processes.start()
+    data_id = second.imported_id()
+    lock = owner_lock_file(client, task_owner(data_id))
+    assert lock.is_file()
+    second.release.set()
+    second.process.join(CHILD_TIMEOUT)
+    assert second.process.exitcode == 0
+    assert not lock.exists()
+    assert task_rows(data_id) == []
+
+
+def _forked_child(connection: multiprocessing.connection.Connection) -> None:
+    held = dict(native_save._owner_locks)  # noqa: SLF001
+    # At exit: must not release the lock of the parent
+    native_save._release_owner_locks()  # noqa: SLF001
+    connection.send((native_save.owner_id(), held))
+    connection.close()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="fork is POSIX only")
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
+def test_forked_child_has_its_own_owner(client: FlaskClient) -> None:
+    """A forked child gets its own owner id and holds no owner lock: the parent keeps its own."""
+    with client.application.app_context():
+        native_save._hold_owner_lock()  # noqa: SLF001
+    lock = owner_lock_file(client, native_save.owner_id())
+    context = multiprocessing.get_context("fork")
+    receiver, sender = context.Pipe(duplex=False)
+    child = context.Process(target=_forked_child, args=(sender,))
+    child.start()
+    sender.close()
+    try:
+        assert receiver.poll(CHILD_TIMEOUT), f"no answer from the child ({child.exitcode})"
+        child_owner, child_locks = receiver.recv()
+    finally:
+        receiver.close()
+        child.join(CHILD_TIMEOUT)
+    assert child.exitcode == 0
+    assert child_owner != native_save.owner_id()
+    assert child_locks == {}
+    fd = os.open(lock, os.O_RDWR)
+    try:
+        assert not native_save._try_lock(fd)  # noqa: SLF001
+    finally:
+        os.close(fd)
 
 
 def test_wait_ends_when_other_process_stops(

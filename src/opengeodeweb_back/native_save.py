@@ -27,6 +27,12 @@ or no file, the owner stopped (the file is removed) and the task answers as fail
 than a refused lock (permission, file system without locks) count as running: the wait is then
 bounded by NATIVE_SAVE_WAIT_TIMEOUT only. On NFS, Linux emulates flock with POSIX record locks:
 two processes still exclude each other, two open files of one process do not.
+Every microservice of a project must run on one host, or on a file system whose locks span its
+clients (NFS with a working lock manager). Otherwise (NFS local_lock or nolock, many FUSE or blob
+mounts, some SMB setups) a reader can take the lock of a live owner and answer its saves as stopped.
+A process exiting normally removes its lock files once the outcomes of its saves are recorded.
+A forked child inherits the lock fd of its parent (the parent then counts as running until the
+child exits too) and gets its own owner id and lock files.
 
 Threads: the request starts the save, adds its task and waits for saves (before writing to
 the database); the save pool (_native_executor) writes the files; the recorder thread
@@ -220,6 +226,8 @@ def _hold_owner_lock() -> None:
     Called before adding a task: a reader never sees a task whose owner has no lock file.
     Raises OSError if the file cannot be created; a lock refused for another reason (e.g. no
     locks on the file system) is logged, the file kept: readers then wait for the timeout.
+    The file is not created again: if it (or the owners folder) is deleted while this process
+    runs, readers answer the later saves of this process as stopped.
     """
     folder = _owners_folder()
     with _owner_locks_lock:
@@ -235,6 +243,21 @@ def _hold_owner_lock() -> None:
                 "Owner lock file of this process not locked in %s", folder, exc_info=True
             )
         _owner_locks[folder] = fd
+
+
+def _release_owner_locks() -> None:
+    """Unlock and remove the lock files of this process, best effort: at exit, it no longer runs."""
+    with _owner_locks_lock:
+        locks = list(_owner_locks.items())
+        _owner_locks.clear()
+    for folder, fd in locks:
+        with contextlib.suppress(OSError):
+            _unlock(fd)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        # Closed first: Windows refuses to remove an open file
+        with contextlib.suppress(OSError):
+            (folder / f"{owner_id()}.lock").unlink(missing_ok=True)
 
 
 def _log_unchecked_owner(owner: str, error: OSError) -> None:
@@ -483,7 +506,33 @@ def drain_native_save_records() -> bool:
     return drained
 
 
-atexit.register(drain_native_save_records)
+def _exit() -> None:
+    # Lock files removed after the drain: readers keep waiting for the outcomes meanwhile
+    drain_native_save_records()
+    _release_owner_locks()
+
+
+atexit.register(_exit)
+
+
+def _reset_after_fork() -> None:
+    """A forked child is another owner: it neither holds the locks nor runs the saves of its
+    parent (whose lock fds it keeps open, unused)."""
+    global _OWNER_ID, _owner_locks, _owner_locks_lock, _native_saves_lock  # noqa: PLW0603
+    global _native_saves, _native_save_tasks, _native_save_recorder, _native_executor  # noqa: PLW0603
+    _OWNER_ID = uuid.uuid4().hex
+    _owner_locks = {}
+    _owner_locks_lock = threading.Lock()
+    _native_saves_lock = threading.Lock()
+    _native_saves = {}
+    _native_save_tasks = {}
+    _native_save_recorder = _NativeSaveRecorder()
+    # The parent's pool: its queued saves must not run here
+    _native_executor = ThreadPoolExecutor(thread_name_prefix="native_save")
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_after_fork)
 
 
 def _drop_native_save(data_id: str, entry: _NativeSave) -> None:
