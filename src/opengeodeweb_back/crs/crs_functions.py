@@ -25,6 +25,7 @@ from opengeodeweb_back.geode_objects.geode_section import GeodeSection
 from opengeodeweb_back.geode_objects.geode_solid_mesh3d import GeodeSolidMesh3D
 from opengeodeweb_back.geode_objects.geode_surface_mesh2d import GeodeSurfaceMesh2D
 from opengeodeweb_back.geode_objects.geode_surface_mesh3d import GeodeSurfaceMesh3D
+from opengeodeweb_back.native_save import wait_native_saved
 
 if TYPE_CHECKING:
     from opengeodeweb_microservice.database.data import Data
@@ -327,9 +328,6 @@ def coordinate_system(points: list[og.Point2D]) -> og.CoordinateSystem2D:
 
 
 def load_crs_object(data_id: str) -> tuple[Data, CrsGeodeObject]:
-    # Local import: utils_functions imports this module
-    from opengeodeweb_back.utils_functions import wait_native_saved  # noqa: PLC0415
-
     data = geode_functions.get_data_info(data_id)
     wait_native_saved(data_id)
     geode_object = geode_functions.geode_object_from_string(data.geode_object_type).load_one(
