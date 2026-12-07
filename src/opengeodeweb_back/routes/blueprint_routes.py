@@ -25,8 +25,9 @@ from opengeodeweb_microservice.database.background_task import BackgroundTask
 from opengeodeweb_microservice.database.connection import get_session
 from opengeodeweb_microservice.database.data import Data
 from opengeodeweb_microservice.database.data_types import geode_object_type
-from sqlalchemy import delete
+from sqlalchemy import create_engine, delete, inspect, select
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 # Local application imports
 from opengeodeweb_back import geode_functions, native_save, utils_functions
@@ -46,6 +47,8 @@ from opengeodeweb_back.routes import schemas
 from opengeodeweb_back.typed_route import parse_params, raw_route, typed_route
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from opengeodeweb_microservice.database.data_types import GeodeObjectType
     from werkzeug.datastructures import FileStorage
 
@@ -933,50 +936,45 @@ def _exit_once_native_saves_recorded() -> None:
     os._exit(0)
 
 
+@contextlib.contextmanager
+def _database_copy_transaction(database: Path) -> Generator[Session]:
+    """Transaction on a copy of the project database, committed at the end."""
+    engine = create_engine(f"sqlite:///{database}")
+    try:
+        with Session(engine) as session, session.begin():
+            yield session
+    finally:
+        engine.dispose()
+
+
 def _copy_database(source: Path, destination: Path) -> tuple[list[str], dict[str, str]]:
     """Consistent copy of the project database, even while it is in use.
 
-    Returns its data ids and its native save tasks (task id: data id).
+    Returns its data ids and its native save tasks (task id: data id). The tasks are deleted
+    from the copy: runtime state of this session.
     """
     with (
         contextlib.closing(sqlite3.connect(source)) as source_connection,
         contextlib.closing(sqlite3.connect(destination)) as destination_connection,
     ):
         source_connection.backup(destination_connection)
-        data_ids = [
-            data_id for (data_id,) in destination_connection.execute("SELECT id FROM datas")
-        ]
-        tasks: dict[str, str] = {}
-        if _has_tasks_table(destination_connection):
-            tasks = dict(
-                destination_connection.execute(
-                    f"SELECT id, data_id FROM {BackgroundTask.__tablename__} "  # noqa: S608
-                    "WHERE kind = 'save_native'"
-                ).fetchall()
+    tasks: dict[str, str] = {}
+    with _database_copy_transaction(destination) as session:
+        data_ids = list(session.scalars(select(Data.id)))
+        # Absent from the database of an older project
+        if inspect(session.connection()).has_table(BackgroundTask.__tablename__):
+            query = select(BackgroundTask.id, BackgroundTask.data_id).where(
+                BackgroundTask.kind == "save_native"
             )
+            tasks = dict(session.execute(query).tuples().all())
+            session.execute(delete(BackgroundTask))
     return data_ids, tasks
 
 
-def _has_tasks_table(database: sqlite3.Connection) -> bool:
-    # Absent from the database of an older project
-    return (
-        database.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-            (BackgroundTask.__tablename__,),
-        ).fetchone()
-        is not None
-    )
-
-
 def _remove_from_database_copy(database: Path, data_ids: set[str]) -> None:
-    """Delete the rows of data_ids, and every background task: runtime state of this session."""
-    with contextlib.closing(sqlite3.connect(database)) as database_connection:
-        database_connection.executemany(
-            "DELETE FROM datas WHERE id = ?", [(data_id,) for data_id in data_ids]
-        )
-        if _has_tasks_table(database_connection):
-            database_connection.execute(f"DELETE FROM {BackgroundTask.__tablename__}")  # noqa: S608
-        database_connection.commit()
+    """Delete the rows of data_ids from a copy of the project database."""
+    with _database_copy_transaction(database) as session:
+        session.execute(delete(Data).where(Data.id.in_(data_ids)))
 
 
 @raw_route(routes, schemas.export_project_route)
@@ -1073,6 +1071,8 @@ def _open_project_database(project_folder: Path) -> list[Data]:
         flask.abort(400, "Missing project.db at project root")
 
     connection.init_database(database_root_path, create_tables=False)
+    # Absent from the database of an older project
+    BackgroundTask.ensure_table()
     # Tasks of the exporting session: none of them runs here
     with connection.new_session() as session, session.begin():
         session.execute(delete(BackgroundTask))

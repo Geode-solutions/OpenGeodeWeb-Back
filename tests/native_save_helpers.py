@@ -5,6 +5,7 @@ from __future__ import annotations
 # Standard library imports
 import contextlib
 import sqlite3
+import tempfile
 import threading
 import time
 import zipfile
@@ -18,6 +19,7 @@ from opengeodeweb_microservice.database import connection
 from opengeodeweb_microservice.database.background_task import BackgroundTask
 from opengeodeweb_microservice.database.data import Data
 from sqlalchemy import delete, select
+from sqlalchemy.exc import OperationalError
 from werkzeug.exceptions import HTTPException
 
 # Local application imports
@@ -39,6 +41,8 @@ ROUTE_TIMEOUT = 10.0
 # Larger than ROUTE_TIMEOUT: a blocked route fails the test before the save gives up
 TIMEOUT = 25.0
 STILL_RUNNING_DELAY = 0.5
+# Owner of the tasks committed as if by another process
+OTHER_OWNER = "other-process"
 GEODE_OBJECT_TYPE = "TriangulatedSurface3D"
 FILENAME = "test.og_tsf3d"
 NATIVE_FILE = "native.og_tsf3d"
@@ -138,11 +142,64 @@ def commit_task(data_id: str, state: BackgroundTaskState, error: str | None = No
     """Commit a save_native task of data_id, like another process does; its id."""
     with connection.new_session() as session, session.begin():
         task = BackgroundTask(
-            data_id=data_id, kind="save_native", state=state, error=error, updated_at=time.time()
+            data_id=data_id,
+            kind="save_native",
+            owner=OTHER_OWNER,
+            state=state,
+            error=error,
+            updated_at=time.time(),
         )
         session.add(task)
         session.flush()
         return task.id
+
+
+def _sqlite_error(run: Callable[[Path], object]) -> OperationalError:
+    """The OperationalError raised by run on a fresh database file, as SQLAlchemy raises it."""
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            run(Path(folder) / "error.db")
+        except sqlite3.OperationalError as error:
+            return OperationalError("statement", {}, error)
+    pytest.fail("no SQLite error raised")
+
+
+def database_locked_error() -> OperationalError:
+    """A real "database is locked" (SQLITE_BUSY): another connection holds the write lock."""
+
+    def run(path: Path) -> None:
+        with (
+            contextlib.closing(sqlite3.connect(path, isolation_level=None)) as lock,
+            contextlib.closing(sqlite3.connect(path, timeout=0, isolation_level=None)) as other,
+        ):
+            lock.execute("BEGIN IMMEDIATE")
+            other.execute("BEGIN IMMEDIATE")
+
+    return _sqlite_error(run)
+
+
+def table_locked_error() -> OperationalError:
+    """A real "database table is locked" (SQLITE_LOCKED): its table is being read."""
+
+    def run(path: Path) -> None:
+        with contextlib.closing(sqlite3.connect(path)) as database:
+            database.execute("CREATE TABLE t (x)")
+            database.executemany("INSERT INTO t VALUES (?)", [(1,), (2,)])
+            cursor = database.execute("SELECT x FROM t")
+            cursor.fetchone()
+            database.execute("DROP TABLE t")
+
+    return _sqlite_error(run)
+
+
+def no_table_error() -> OperationalError:
+    """A real "no such table": an OperationalError that is no lock."""
+
+    def run(path: Path) -> None:
+        with contextlib.closing(sqlite3.connect(path)) as database:
+            database.execute("SELECT x FROM missing")
+
+    return _sqlite_error(run)
 
 
 def local_entry(data_id: str) -> native_save._NativeSave | None:
@@ -201,7 +258,7 @@ class NativeSave:
 
 @dataclass
 class RecordedTasks:
-    """Calls of BackgroundTask.finish and fail, by task id."""
+    """Calls of BackgroundTask.record_finished and record_failed, by task id."""
 
     condition: threading.Condition = field(default_factory=threading.Condition)
     finished: list[str] = field(default_factory=list)

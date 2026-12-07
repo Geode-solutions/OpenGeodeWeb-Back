@@ -17,9 +17,9 @@ from typing import TYPE_CHECKING, Any
 
 # Third party imports
 import pytest
-from opengeodeweb_microservice.database import connection
+from opengeodeweb_microservice.database import background_task, connection
 from opengeodeweb_microservice.database.background_task import BackgroundTask
-from sqlalchemy import Select, create_engine, delete
+from sqlalchemy import create_engine, delete, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -33,12 +33,14 @@ from tests import native_save_child
 from tests.native_save_helpers import (
     EXPORT_ROUTE,
     NATIVE_FILE,
+    OTHER_OWNER,
     ROUTE_TIMEOUT,
     STILL_RUNNING_DELAY,
     TIMEOUT,
     abort_description,
     commit_task,
     data_folder,
+    database_locked_error,
     import_with_failed_save,
     in_thread,
     join_and_forget_native_saves,
@@ -50,10 +52,11 @@ from tests.native_save_process_helpers import CHILD_TIMEOUT, Processes, SecondPr
 
 if TYPE_CHECKING:
     import threading
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Collection, Generator
     from multiprocessing.synchronize import Event
 
     from flask.testing import FlaskClient
+    from opengeodeweb_microservice.database.background_task import BackgroundTaskKind
 
 
 OTHER_ERROR = "disk exploded in the other process"
@@ -131,6 +134,20 @@ def test_load_waits_for_save_of_other_process(client: FlaskClient, processes: Pr
     )
     second.release.set()
     assert isinstance(load.result(), GeodeTriangulatedSurface3D)
+
+
+def test_task_of_other_process_has_its_owner(client: FlaskClient, processes: Processes) -> None:
+    """The task of a save of another microservice is owned by that process, not this one."""
+    second = processes.start()
+    data_id = second.imported_id()
+    with connection.new_session() as session:
+        query = select(BackgroundTask.owner).where(BackgroundTask.data_id == data_id)
+        owners = list(session.scalars(query))
+    assert len(owners) == 1
+    assert owners[0] not in {native_save.owner_id(), OTHER_OWNER}
+    second.release.set()
+    with client.application.app_context():
+        native_save.wait_native_saved(data_id)
 
 
 def test_export_waits_for_save_of_other_process(
@@ -415,18 +432,20 @@ def test_wait_polls_through_locked_reads(
     task_id = commit_task(data_id, "pending")
     # A short busy timeout: each read is refused at once while the database is locked
     engine = create_engine(f"sqlite:///{database_path}", connect_args={"timeout": 0.05})
-    monkeypatch.setattr(native_save, "new_session", lambda: Session(engine))
+    monkeypatch.setattr(background_task, "new_session", lambda: Session(engine))
     refused: list[str] = []
-    read_tasks = native_save._committed_native_save_tasks  # noqa: SLF001
+    read_tasks = BackgroundTask.read_committed
 
-    def counted_read(query: Select[tuple[BackgroundTask]]) -> list[BackgroundTask]:
+    def counted_read(
+        kind: BackgroundTaskKind, data_ids: Collection[str] | None
+    ) -> list[BackgroundTask]:
         try:
-            return read_tasks(query)
+            return read_tasks(kind, data_ids)
         except OperationalError as error:
             refused.append(str(error))
             raise
 
-    monkeypatch.setattr(native_save, "_committed_native_save_tasks", counted_read)
+    monkeypatch.setattr(BackgroundTask, "read_committed", staticmethod(counted_read))
 
     def wait() -> None:
         with client.application.app_context():
@@ -460,10 +479,11 @@ def test_wait_all_never_passes_on_unread_tasks(
     )
     monkeypatch.setattr(native_save, "time", fake_time)
 
-    def locked_read(_query: object) -> list[BackgroundTask]:
-        statement = "SELECT"
-        raise OperationalError(statement, {}, sqlite3.OperationalError("database is locked"))
+    locked = database_locked_error()
 
-    monkeypatch.setattr(native_save, "_committed_native_save_tasks", locked_read)
+    def locked_read(_kind: object, _data_ids: object) -> list[BackgroundTask]:
+        raise locked
+
+    monkeypatch.setattr(BackgroundTask, "read_committed", staticmethod(locked_read))
     with client.application.app_context(), pytest.raises(OperationalError):
         native_save.wait_all_native_saved()

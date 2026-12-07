@@ -19,6 +19,7 @@ import pytest
 from opengeodeweb_microservice.database import connection
 from opengeodeweb_microservice.database.background_task import BackgroundTask
 from opengeodeweb_microservice.database.data import Data
+from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from werkzeug.exceptions import HTTPException
 
@@ -41,6 +42,7 @@ from tests.native_save_helpers import (
     RecordedTasks,
     TaskRow,
     assert_nothing_left,
+    database_locked_error,
     export,
     failed_item,
     import_failing_after_first_object,
@@ -51,10 +53,12 @@ from tests.native_save_helpers import (
     join_and_forget_native_saves,
     load_in_app,
     local_entry,
+    no_table_error,
     registered,
     saved_item,
     start_import,
     surface_of_file,
+    table_locked_error,
     task_rows,
     wait_entry_dropped,
     wait_task_rows,
@@ -114,8 +118,8 @@ def native_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generat
 @pytest.fixture
 def recorded(monkeypatch: pytest.MonkeyPatch) -> RecordedTasks:
     calls = RecordedTasks()
-    original_finish = BackgroundTask.finish
-    original_fail = BackgroundTask.fail
+    original_finish = BackgroundTask.record_finished
+    original_fail = BackgroundTask.record_failed
 
     def finish(task_id: str) -> None:
         try:
@@ -136,8 +140,8 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> RecordedTasks:
             calls.failed.append(task_id)
             calls.condition.notify_all()
 
-    monkeypatch.setattr(BackgroundTask, "finish", staticmethod(finish))
-    monkeypatch.setattr(BackgroundTask, "fail", staticmethod(fail))
+    monkeypatch.setattr(BackgroundTask, "record_finished", staticmethod(finish))
+    monkeypatch.setattr(BackgroundTask, "record_failed", staticmethod(fail))
     return calls
 
 
@@ -601,11 +605,12 @@ def test_failed_import_keeps_its_error_while_reads_are_locked(
     """Tasks unreadable during the cleanup of a failed import: its own error is answered."""
     monkeypatch.setattr(native_save_module, "NATIVE_SAVE_WAIT_TIMEOUT", STILL_RUNNING_DELAY)
 
-    def locked_read(_query: object) -> list[BackgroundTask]:
-        statement = "SELECT"
-        raise OperationalError(statement, {}, sqlite3.OperationalError("database is locked"))
+    locked = database_locked_error()
 
-    monkeypatch.setattr(native_save_module, "_committed_native_save_tasks", locked_read)
+    def locked_read(_kind: object, _data_ids: object) -> list[BackgroundTask]:
+        raise locked
+
+    monkeypatch.setattr(BackgroundTask, "read_committed", staticmethod(locked_read))
     native_save.release_all()
     with caplog.at_level(logging.WARNING):
         response, created = import_failing_after_first_object(client, monkeypatch)
@@ -789,3 +794,99 @@ def test_kill_records_outcomes_before_exit(
     held_recorder.set()
     assert exited.wait(TIMEOUT)
     assert exits == [(0, [])]
+
+
+def task_owners(data_id: str) -> list[str]:
+    with connection.new_session() as session:
+        query = select(BackgroundTask.owner).where(BackgroundTask.data_id == data_id)
+        return list(session.scalars(query))
+
+
+def test_task_owner_is_this_process(client: FlaskClient, native_save: NativeSave) -> None:
+    """The task of a save is owned by this process: one id for every save of the process."""
+    first = imported_item(client, native_save)
+    second = imported_item(client, native_save)
+    owner = native_save_module.owner_id()
+    assert owner == native_save_module.owner_id()
+    assert task_owners(first["id"]) == [owner]
+    assert task_owners(second["id"]) == [owner]
+
+
+@pytest.mark.usefixtures("client")
+def test_new_session_commit_runs_no_native_save_hook() -> None:
+    """Only project sessions start saves: a commit of new_session() leaves its info alone."""
+    marker: list[object] = []
+    with connection.new_session() as session:
+        session.info[native_save_module._SESSION_NATIVE_SAVES] = marker  # noqa: SLF001
+        with session.begin():
+            pass
+        assert session.info.get(native_save_module._SESSION_NATIVE_SAVES) is marker  # noqa: SLF001
+
+
+def test_table_locked_write_is_retried(
+    client: FlaskClient, native_save: NativeSave, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write refused with SQLITE_LOCKED (another message than "database is locked") is
+    retried."""
+    original_finish = BackgroundTask.record_finished
+    locked = table_locked_error()
+    attempts: list[str] = []
+
+    def finish(task_id: str) -> None:
+        attempts.append(task_id)
+        if len(attempts) == 1:
+            raise locked
+        original_finish(task_id)
+
+    monkeypatch.setattr(BackgroundTask, "record_finished", staticmethod(finish))
+    item = saved_item(client, native_save)
+    wait_task_rows(item["id"], lambda rows: not rows)
+    assert len(attempts) == 2
+    assert attempts[0] == attempts[1]
+
+
+def test_other_operational_error_is_not_retried(
+    client: FlaskClient,
+    native_save: NativeSave,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An OperationalError that is no lock is logged once: the outcome is not written again."""
+    failure = no_table_error()
+    attempts: list[str] = []
+
+    def finish(task_id: str) -> None:
+        attempts.append(task_id)
+        raise failure
+
+    monkeypatch.setattr(BackgroundTask, "record_finished", staticmethod(finish))
+    with caplog.at_level(logging.ERROR):
+        item = saved_item(client, native_save)
+        assert native_save_module.drain_native_save_records()
+    entry = registered(item["id"])
+    assert attempts == [entry.task_id]
+    assert f"Native save task of {item['id']} could not be recorded" in caplog.text
+    assert task_rows(item["id"]) == [(entry.task_id, "pending", None)]
+
+
+# Longer than the busy timeout of pysqlite (5 s): the first write attempt is refused
+DATABASE_LOCK_DURATION = 6.0
+
+
+def test_drain_outlasts_a_refused_write(client: FlaskClient, native_save: NativeSave) -> None:
+    """A write refused after the whole busy timeout leaves the drain time for another one."""
+    item = imported_item(client, native_save)
+    entry = registered(item["id"])
+    with contextlib.closing(
+        sqlite3.connect(os.environ["TEST_DB_PATH"], isolation_level=None, check_same_thread=False)
+    ) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        unlock = threading.Timer(DATABASE_LOCK_DURATION, lambda: lock.execute("ROLLBACK"))
+        unlock.start()
+        try:
+            native_save.release_all()
+            assert entry.future.exception(TIMEOUT) is None
+            assert native_save_module.drain_native_save_records()
+        finally:
+            unlock.join()
+    assert task_rows(item["id"]) == []

@@ -3,16 +3,20 @@
 Local entry of one save (_NativeSave in _native_saves, while it is the latest save of the data):
 - running: its job writes the file, retrying a failure once;
 - done: dropped once its outcome is recorded;
-- failed: kept, each wait of this process retries the write once (healed: done); dropped once
-  its recorded task is no longer in the database (data removed or re-saved by another process);
+- failed: kept, each wait of this process retries the write once (healed: done); once its
+  recorded task is gone from the database (data removed or re-saved by another process), dropped
+  by the next wait of this process for the data, not before;
 - superseded: replaced by a re-save of the data, which waits for it (and its retries) first;
 - discarded: dropped by forget_native_saves (data removed), whatever its outcome.
 A save whose transaction ends without commit records nothing and is dropped once done.
 
-Its task (a background_tasks row of the project database, read by every process):
+Its task (a background_tasks row of the project database, read by every process, owned by
+owner_id()):
 - pending: added in the session of the request starting the save, committed with it;
 - deleted once saved, or failed with the error (a retry records its new outcome);
-- superseded: a new save of the data adds its own task; the waits read every task of the data.
+- superseded: a new save of the data deletes the previous task before adding its own, so the
+  previous row is gone once the new save commits; the outcome of the previous save then updates
+  no row.
 No row: nothing to wait for. forget_native_saves deletes the tasks of a removed data.
 
 Threads: the request starts the save, adds its task and waits for saves (before writing to
@@ -28,6 +32,7 @@ import atexit
 import contextlib
 import logging
 import queue
+import sqlite3
 import threading
 import time
 import uuid
@@ -41,15 +46,16 @@ import flask
 from opengeodeweb_microservice.database.background_task import BackgroundTask
 from opengeodeweb_microservice.database.connection import (
     DatabaseNotInitializedError,
+    ProjectSession,
     get_session,
-    new_session,
 )
-from sqlalchemy import ColumnElement, Select, event, select
+from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session, SessionTransaction
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Generator, Mapping
+
+    from sqlalchemy.orm import SessionTransaction
 
     from .geode_objects.geode_object import GeodeObject
 
@@ -67,8 +73,9 @@ NATIVE_REPLACE_TIMEOUT = 10.0
 NATIVE_SAVE_POLL_INTERVAL = 0.1
 # Longest wait for a pending task: a process stopped while saving never finishes it
 NATIVE_SAVE_WAIT_TIMEOUT = 600.0
-# Longest wait at exit for the outcomes of finished saves to be recorded
-NATIVE_SAVE_DRAIN_TIMEOUT = 5.0
+# Longest wait at exit for the outcomes of finished saves to be recorded: about three write
+# attempts, each refused only after the 5 s busy timeout of pysqlite
+NATIVE_SAVE_DRAIN_TIMEOUT = 15.0
 # Name prefix of the native files being written
 NATIVE_TEMP_FILE_PREFIX = ".native-"
 
@@ -136,6 +143,15 @@ class _NativeSave:
         return self.error or self.future.exception()
 
 
+# Owner of the tasks started by this process
+_OWNER_ID = uuid.uuid4().hex
+
+
+def owner_id() -> str:
+    """Id of this process, recorded as the owner of the tasks it starts."""
+    return _OWNER_ID
+
+
 _native_saves: dict[str, _NativeSave] = {}
 # Saves of this process whose latest outcome is not recorded yet, by task id
 _native_save_tasks: dict[str, _NativeSave] = {}
@@ -165,7 +181,7 @@ def save_native_in_background(geode_object: GeodeObject, data_id: str, native_pa
     A process killed mid-save (e.g. by the Werkzeug debug reloader, dev only) leaves a temporary
     file and a pending task, never a partial native file.
     """
-    task = BackgroundTask.start(data_id, "save_native")
+    task = BackgroundTask.start(data_id, "save_native", owner_id())
 
     def save_native(previous: _NativeSave | None) -> list[str]:
         if previous is not None:
@@ -189,8 +205,9 @@ def save_native_in_background(geode_object: GeodeObject, data_id: str, native_pa
     get_session().info.setdefault(_SESSION_NATIVE_SAVES, []).append((data_id, entry))
 
 
-@event.listens_for(Session, "after_commit")
-def _record_committed_native_saves(session: Session) -> None:
+# Only the sessions of the project registry (get_session) start saves
+@event.listens_for(ProjectSession, "after_commit")
+def _record_committed_native_saves(session: ProjectSession) -> None:
     # A savepoint release is no commit of the tasks
     if session.in_nested_transaction():
         return
@@ -203,8 +220,10 @@ def _record_committed_native_saves(session: Session) -> None:
         )
 
 
-@event.listens_for(Session, "after_transaction_end")
-def _forget_uncommitted_native_saves(session: Session, transaction: SessionTransaction) -> None:
+@event.listens_for(ProjectSession, "after_transaction_end")
+def _forget_uncommitted_native_saves(
+    session: ProjectSession, transaction: SessionTransaction
+) -> None:
     # Saves left here were not committed (rollback or close): their tasks do not exist
     if transaction.parent is not None:
         return
@@ -227,9 +246,9 @@ def _record_native_save_outcome(data_id: str, entry: _NativeSave) -> None:
         error = entry.outcome()
     if error is not None:
         # The entry stays: waits of this process retry it
-        BackgroundTask.fail(entry.task_id, str(error))
+        BackgroundTask.record_failed(entry.task_id, str(error))
     else:
-        BackgroundTask.finish(entry.task_id)
+        BackgroundTask.record_finished(entry.task_id)
         _drop_native_save(data_id, entry)
     with _native_saves_lock:
         if entry.version == version:
@@ -305,7 +324,10 @@ _native_save_recorder = _NativeSaveRecorder()
 
 
 def _is_database_locked(error: OperationalError) -> bool:
-    return "database is locked" in str(error)
+    """Whether SQLite refused the statement on a lock (SQLITE_BUSY or SQLITE_LOCKED)"""
+    code = getattr(error.orig, "sqlite_errorcode", None)
+    # Extended codes (e.g. SQLITE_BUSY_SNAPSHOT) keep the primary code in their low byte
+    return isinstance(code, int) and code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 
 def native_save_records_paused() -> contextlib.AbstractContextManager[None]:
@@ -339,7 +361,7 @@ def _drop_native_save(data_id: str, entry: _NativeSave) -> None:
             del _native_saves[data_id]
 
 
-def discard_native_save(data_id: str) -> None:
+def _discard_native_save(data_id: str) -> None:
     """Wait for the save of data_id in this process, if any, and forget it whatever its outcome."""
     with _native_saves_lock:
         entry = _native_saves.get(data_id)
@@ -361,16 +383,14 @@ def forget_native_saves(data_id: str) -> None:
     of the caller. With the database closed (import_project), only the save of this process is
     waited for.
     """
-    discard_native_save(data_id)
+    _discard_native_save(data_id)
     with contextlib.suppress(DatabaseNotInitializedError):
         _forget_native_save_tasks(data_id)
 
 
 def _forget_native_save_tasks(data_id: str) -> None:
     # A save that failed or never ends does not prevent the removal
-    errors, pending = _settled_native_save_tasks(
-        _tasks_query(BackgroundTask.data_id == data_id), [data_id]
-    )
+    errors, pending = _settled_native_save_tasks([data_id], None)
     if data_id in errors:
         logger.warning(
             "Removing %s, whose native file could not be saved: %s", data_id, errors[data_id]
@@ -438,18 +458,19 @@ def _retry_failed_native_save(data_id: str, entry: _NativeSave) -> BaseException
         return error
 
 
-def _tasks_query(*criteria: ColumnElement[bool]) -> Select[tuple[BackgroundTask]]:
-    return select(BackgroundTask).where(BackgroundTask.kind == "save_native", *criteria)
-
-
-def _committed_native_save_tasks(query: Select[tuple[BackgroundTask]]) -> list[BackgroundTask]:
-    """Committed save tasks selected by query, of every process.
+def _committed_native_save_tasks(
+    data_ids: Collection[str] | None, task_ids: Collection[str] | None
+) -> list[BackgroundTask]:
+    """Committed save tasks of data_ids (every data if None), of every process, among task_ids
+    unless None.
 
     Read in a session of its own: the request may hold the write lock, and its session would
     not see the commits made meanwhile.
     """
-    with new_session() as session:
-        return list(session.scalars(query))
+    tasks = BackgroundTask.read_committed("save_native", data_ids)
+    if task_ids is None:
+        return tasks
+    return [task for task in tasks if task.id in task_ids]
 
 
 def _native_save_task_outcomes(tasks: list[BackgroundTask]) -> tuple[dict[str, str], list[str]]:
@@ -477,27 +498,28 @@ def _native_save_task_outcomes(tasks: list[BackgroundTask]) -> tuple[dict[str, s
 
 
 def _settled_native_save_tasks(
-    query: Select[tuple[BackgroundTask]], unread: list[str] | None
+    data_ids: list[str] | None, task_ids: Collection[str] | None
 ) -> tuple[dict[str, str], list[str]]:
-    """Wait until no committed save task selected by query is pending.
+    """Wait until no committed save task of data_ids (every data if None), among task_ids
+    unless None, is pending.
 
     Returns the errors of the failed saves by data, and the data still pending after
     NATIVE_SAVE_WAIT_TIMEOUT. A read refused because another connection is committing counts
-    as still pending: until a first read, unread are the pending data, or the error is raised
-    at the deadline if unread is None.
+    as still pending: until a first read, data_ids are the pending data, or the error is raised
+    at the deadline if data_ids is None.
     """
     deadline = time.monotonic() + NATIVE_SAVE_WAIT_TIMEOUT
     errors: dict[str, str] = {}
-    pending = unread or []
+    pending = data_ids or []
     read = False
     while True:
         try:
-            tasks = _committed_native_save_tasks(query)
+            tasks = _committed_native_save_tasks(data_ids, task_ids)
         except OperationalError as error:
             if not _is_database_locked(error):
                 raise
             now = time.monotonic()
-            if not read and unread is None and now >= deadline:
+            if not read and data_ids is None and now >= deadline:
                 raise
         else:
             read = True
@@ -524,16 +546,16 @@ def _local_native_save_error(data_id: str) -> BaseException | None:
         if entry.outcome() is None:
             return None
         recorded = entry.task_id not in _native_save_tasks
-    if recorded and not _task_is_current(entry):
+    if recorded and not _task_is_current(data_id, entry):
         _drop_native_save(data_id, entry)
         return None
     return _retry_failed_native_save(data_id, entry)
 
 
-def _task_is_current(entry: _NativeSave) -> bool:
+def _task_is_current(data_id: str, entry: _NativeSave) -> bool:
     """Whether the task of entry is still in the database: unknown counts as current."""
     try:
-        tasks = _committed_native_save_tasks(_tasks_query(BackgroundTask.id == entry.task_id))
+        tasks = _committed_native_save_tasks([data_id], [entry.task_id])
     except DatabaseNotInitializedError:
         return True
     except OperationalError as error:
@@ -567,9 +589,7 @@ def wait_native_saved(data_id: str) -> None:
     error = _local_native_save_error(data_id)
     if error is not None:
         flask.abort(500, f"Native file of {data_id} could not be saved: {error}")
-    errors, pending = _settled_native_save_tasks(
-        _tasks_query(BackgroundTask.data_id == data_id), [data_id]
-    )
+    errors, pending = _settled_native_save_tasks([data_id], None)
     if data_id in errors:
         flask.abort(500, f"Native file of {data_id} could not be saved: {errors[data_id]}")
     if pending:
@@ -593,7 +613,7 @@ def wait_all_native_saved() -> None:
         for data_id in local
         if (error := _local_native_save_error(data_id)) is not None
     }
-    task_errors, pending = _settled_native_save_tasks(_tasks_query(), None)
+    task_errors, pending = _settled_native_save_tasks(None, None)
     _abort_unsaved(task_errors | errors, pending)
 
 
@@ -611,7 +631,5 @@ def wait_native_saves_of(data_ids: Collection[str], tasks: Mapping[str, str]) ->
     task_errors: dict[str, str] = {}
     pending: list[str] = []
     if tasks:
-        task_errors, pending = _settled_native_save_tasks(
-            _tasks_query(BackgroundTask.id.in_(tasks)), list(tasks.values())
-        )
+        task_errors, pending = _settled_native_save_tasks(list(tasks.values()), tasks)
     _abort_unsaved(task_errors | errors, pending)
