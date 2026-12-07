@@ -35,11 +35,10 @@ from .crs.crs_functions import active_crs
 from .geode_objects import geode_objects
 from .geode_objects.geode_model import GeodeModel
 from .geode_objects.geode_vertex_set import GeodeVertexSet
+from .native_save import forget_native_saves, save_native_in_background
 
 logger = logging.getLogger(__name__)
 
-# Native files are saved in background: the viewer only needs the viewables
-native_saves = BackgroundSaves("native")
 # Simplifying is slow: the light viewable is saved in background, a bounding box answers first
 light_saves = BackgroundSaves("light viewable")
 
@@ -332,15 +331,6 @@ def model_components(data_id: str, model: GeodeModel, viewable_file: str | None)
     }
 
 
-def _save_native_in_background(geode_object: GeodeObject, data_id: str, native_path: str) -> None:
-    native_saves.submit(data_id, lambda: geode_object.save(native_path))
-
-
-def discard_native_save(data_id: str) -> None:
-    """Wait for the native save of data_id, if any, and forget it whatever its outcome."""
-    native_saves.discard(data_id)
-
-
 # Not "light_viewable": older projects stored a bounding box under that name
 LIGHT_VIEWABLE_STEM = "simplified_viewable"
 
@@ -395,22 +385,17 @@ def light_viewable_response(data: Data) -> dict[str, Any]:
 def remove_data_folder(
     data_id: str, folder: str | Path | None = None, *, ignore_errors: bool = False
 ) -> None:
-    """Remove the folder of data_id once its background saves are done (default: data folder)."""
-    discard_native_save(data_id)
+    """Remove the folder of data_id once its native save is done (by default its data folder).
+
+    The save of another process is waited for too, then the tasks of data_id are deleted in the
+    session of the caller. With the database closed (import_project), only the save of this
+    process is waited for.
+    """
+    forget_native_saves(data_id)
     light_saves.discard(data_id)
     if folder is None:
         folder = geode_functions.data_file_path(data_id)
     shutil.rmtree(folder, ignore_errors=ignore_errors)
-
-
-def wait_native_saved(data_id: str) -> None:
-    """Wait for the background native save of data_id, if any, retrying a failure once."""
-    native_saves.wait(data_id)
-
-
-def wait_all_native_saved() -> None:
-    """Wait for every pending background native save, retrying each failure once."""
-    native_saves.wait_all()
 
 
 def save_all_viewables_and_return_info(
@@ -469,7 +454,7 @@ def save_all_viewables_and_return_info(
         crs = active_crs(geode_object)
         if crs is not None:
             response["crs"] = crs
-        _save_native_in_background(geode_object, data.id, str(Path(data_path) / data.native_file))
+        save_native_in_background(geode_object, data.id, str(Path(data_path) / data.native_file))
         if geode_object.is_viewable():
             _save_light_viewable_in_background(geode_object, data.id, data_path)
         return response
