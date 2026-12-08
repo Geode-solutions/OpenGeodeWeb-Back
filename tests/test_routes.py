@@ -232,7 +232,9 @@ def test_validate_invalid_object(client: FlaskClient) -> None:
     assert response.status_code == 200
     json_data = response.get_json()
     assert json_data["is_valid"] is False
-    assert json_data["nb_issues"] == 1
+    # Since opengeode-inspector 6.21, the wrong boundary surface also opens its blocks
+    # And is not linked to another boundary surface by a line
+    assert json_data["nb_issues"] == 3
     assert type(json_data["issues"]) is list
 
 
