@@ -16,6 +16,7 @@ from opengeodeweb_microservice.database.data_types import (
 
 # Local application imports
 from .geode_objects import geode_objects
+from .native_save import wait_native_saved
 
 if TYPE_CHECKING:
     from .geode_objects.geode_object import GeodeObject
@@ -38,9 +39,6 @@ def geode_object_from_string(value: str) -> type[GeodeObject]:
 
 
 def load_geode_object(data_id: str) -> GeodeObject:
-    # Local import: utils_functions imports this module
-    from .utils_functions import wait_native_saved  # noqa: PLC0415
-
     data = Data.get(data_id)
     if not data:
         flask.abort(404, f"Data with id {data_id} not found")
