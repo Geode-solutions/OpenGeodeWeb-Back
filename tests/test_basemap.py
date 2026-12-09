@@ -26,45 +26,24 @@ from PIL import Image, ImageChops, ImageStat
 from opengeodeweb_back import geode_functions
 from opengeodeweb_back.basemap import basemap_mesh, basemap_providers, basemap_tiles
 from opengeodeweb_back.routes.basemap import blueprint_basemap
+from tests.basemap_helpers import (
+    ANY_TILE,
+    LAMBERT_JSON,
+    PARIS,
+    PARIS_BOUNDS,
+    TILES_FOLDER,
+    build,
+    serve,
+)
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
-    from werkzeug.test import TestResponse
 
-TILES_FOLDER = Path(__file__).parent / "data" / "basemap_tiles"
-ANY_TILE = TILES_FOLDER / "1" / "0" / "0.png"
 HALF_WORLD = basemap_tiles.HALF_WORLD
-BUILD_ROUTE = "/opengeodeweb_back/basemap/build"
 DELETE_ROUTE = "/opengeodeweb_back/basemap/delete"
 LAMBERT = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "2154", "RGF93 v1 / Lambert-93")
-LAMBERT_JSON = {"authority": "EPSG", "code": "2154", "name": "RGF93 v1 / Lambert-93"}
-# Around Paris in Lambert-93
-PARIS = (650_000.0, 6_860_000.0, 655_000.0, 6_865_000.0)
-PARIS_BOUNDS = dict(zip(("x_min", "y_min", "x_max", "y_max"), PARIS, strict=True))
 WGS84_JSON = {"authority": "EPSG", "code": "4326", "name": "WGS 84"}
 WHOLE_WORLD = basemap_tiles.TileRange(1, 0, 1, 0, 1)
-
-
-def _serve(monkeypatch: pytest.MonkeyPatch, cache: Path, template: str) -> None:
-    monkeypatch.setenv("BASEMAP_TILE_URL", template)
-    monkeypatch.setenv("BASEMAP_CACHE_FOLDER", str(cache))
-
-
-@pytest.fixture
-def local_tiles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    _serve(monkeypatch, tmp_path, TILES_FOLDER.as_uri() + "/{z}/{x}/{y}.png")
-    return tmp_path
-
-
-@pytest.fixture
-def any_tile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    # Same tile whatever z, x, y: routes get every tile at any zoom
-    _serve(monkeypatch, tmp_path, ANY_TILE.as_uri())
-
-
-def _build(client: FlaskClient, **params: object) -> TestResponse:
-    json = {"maps": ["satellite"], "bounds": PARIS_BOUNDS, "crs": LAMBERT_JSON, "z": 0.0}
-    return client.post(BUILD_ROUTE, json={**json, **params})
 
 
 def test_tile_range_whole_world() -> None:
@@ -266,7 +245,7 @@ def test_build_mesh_outside_the_project_crs() -> None:
 
 @pytest.mark.usefixtures("any_tile")
 def test_build_route(client: FlaskClient) -> None:
-    response = _build(client, maps=["routes", "satellite"])
+    response = build(client, maps=["routes", "satellite"])
     assert response.status_code == 200
     body = response.get_json()
     assert body["maps"] == [
@@ -289,14 +268,14 @@ def test_build_route(client: FlaskClient) -> None:
 
 def test_build_route_errors(client: FlaskClient) -> None:
     unknown = {"authority": "FOO", "code": "1", "name": "x"}
-    assert _build(client, crs=unknown).status_code == 400
-    assert _build(client, maps=[]).status_code == 400
-    assert _build(client, maps=["topo"]).status_code == 400
-    assert _build(client, max_pixels=100).status_code == 400
-    assert _build(client, max_pixels=5000).status_code == 400
+    assert build(client, crs=unknown).status_code == 400
+    assert build(client, maps=[]).status_code == 400
+    assert build(client, maps=["topo"]).status_code == 400
+    assert build(client, max_pixels=100).status_code == 400
+    assert build(client, max_pixels=5000).status_code == 400
     # EPSG:4326 coordinates are (longitude, latitude): y is the latitude
     polar = {"x_min": 0.0, "y_min": 86.0, "x_max": 1.0, "y_max": 87.0}
-    assert _build(client, crs=WGS84_JSON, bounds=polar).status_code == 400
+    assert build(client, crs=WGS84_JSON, bounds=polar).status_code == 400
 
 
 @pytest.mark.usefixtures("local_tiles")
@@ -307,7 +286,7 @@ def test_build_route_without_any_tile(
     with get_session() as session:
         count = session.query(Data).count()
     with caplog.at_level(logging.WARNING):
-        response = _build(client)
+        response = build(client)
     assert response.status_code == 502
     assert "no tile could be downloaded" in response.get_json()["description"]
     with get_session() as session:
@@ -319,7 +298,7 @@ def test_build_route_without_any_tile(
 
 @pytest.mark.usefixtures("any_tile")
 def test_delete_route(client: FlaskClient) -> None:
-    data_id = _build(client).get_json()["id"]
+    data_id = build(client).get_json()["id"]
     with client.application.app_context():
         folder = Path(geode_functions.data_file_path(data_id))
     assert folder.is_dir()
@@ -335,14 +314,14 @@ def test_delete_route(client: FlaskClient) -> None:
 def test_build_route_geographic_crs(client: FlaskClient) -> None:
     # Paris as (longitude, latitude)
     bounds = {"x_min": 2.34, "y_min": 48.85, "x_max": 2.36, "y_max": 48.86}
-    assert _build(client, crs=WGS84_JSON, bounds=bounds).status_code == 200
+    assert build(client, crs=WGS84_JSON, bounds=bounds).status_code == 200
 
 
 @pytest.mark.usefixtures("any_tile")
 def test_build_route_detail_without_margin(client: FlaskClient) -> None:
     # Same pixel budget on both sides, so only the margin differs
-    base = _build(client, max_pixels=512).get_json()
-    detail = _build(client, margin=False, max_pixels=512).get_json()
+    base = build(client, max_pixels=512).get_json()
+    detail = build(client, margin=False, max_pixels=512).get_json()
     # Without margin the mesh stays close to the requested bounds, at a finer zoom
     assert detail["zoom"] >= base["zoom"]
     assert detail["columns"] * 256 <= 512
@@ -356,10 +335,10 @@ def test_build_route_skips_sources_without_tiles(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # Outside France: no IGN tile, the world imagery alone makes the map
-    _serve(monkeypatch, tmp_path / "cache", (tmp_path / "none").as_uri() + "/{z}/{x}/{y}.png")
+    serve(monkeypatch, tmp_path / "cache", (tmp_path / "none").as_uri() + "/{z}/{x}/{y}.png")
     monkeypatch.setenv("BASEMAP_TILE_URL_EOX_S2CLOUDLESS_2016", ANY_TILE.as_uri())
     monkeypatch.setenv("BASEMAP_TILE_URL_EOX_OVERLAY", ANY_TILE.as_uri())
-    response = _build(client, maps=["satellite", "routes"])
+    response = build(client, maps=["satellite", "routes"])
     assert response.status_code == 200
     body = response.get_json()
     assert body["maps"][1] == {"map": "routes", "sources": ["eox_overlay"]}
@@ -375,10 +354,10 @@ def test_build_route_geology_tile_by_tile(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # Only the BRGM 1/50 000 serves tiles: Paris is far more detailed than its other maps
-    _serve(monkeypatch, tmp_path / "cache", (tmp_path / "none").as_uri() + "/{z}/{x}/{y}.png")
+    serve(monkeypatch, tmp_path / "cache", (tmp_path / "none").as_uri() + "/{z}/{x}/{y}.png")
     monkeypatch.setenv("BASEMAP_TILE_URL_EOX_S2CLOUDLESS_2016", ANY_TILE.as_uri())
     monkeypatch.setenv("BASEMAP_TILE_URL_GEOLOGY_BRGM_50K", ANY_TILE.as_uri())
-    response = _build(client, maps=["satellite", "geology"])
+    response = build(client, maps=["satellite", "geology"])
     assert response.status_code == 200
     body = response.get_json()
     assert body["maps"][-1] == {"map": "geology", "sources": ["geology_brgm_50k"]}
@@ -389,9 +368,9 @@ def test_build_route_geology_outside_every_source(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # No geological survey serves the zone: the geology map is left out, the satellite stays
-    _serve(monkeypatch, tmp_path / "cache", (tmp_path / "none").as_uri() + "/{z}/{x}/{y}.png")
+    serve(monkeypatch, tmp_path / "cache", (tmp_path / "none").as_uri() + "/{z}/{x}/{y}.png")
     monkeypatch.setenv("BASEMAP_TILE_URL_EOX_S2CLOUDLESS_2016", ANY_TILE.as_uri())
-    response = _build(client, maps=["satellite", "geology"])
+    response = build(client, maps=["satellite", "geology"])
     assert response.status_code == 200
     assert [entry["map"] for entry in response.get_json()["maps"]] == ["satellite"]
 
@@ -516,7 +495,7 @@ def test_requests_to_one_host_are_limited(monkeypatch: pytest.MonkeyPatch) -> No
         raise OSError
 
     monkeypatch.setattr(urllib.request, "urlopen", slow)
-    _serve(monkeypatch, Path("/nonexistent"), "https://tiles.example/{z}/{x}/{y}.png")
+    serve(monkeypatch, Path("/nonexistent"), "https://tiles.example/{z}/{x}/{y}.png")
     sources = ["ign_orthophotos", "ign_roads", "osm"]
     layers = [basemap_providers.Layer((source,)) for source in sources]
     basemap_tiles.fetch_layers(layers, basemap_tiles.TileRange(4, 0, 3, 0, 3))

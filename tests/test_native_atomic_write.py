@@ -13,67 +13,25 @@ import pytest
 from werkzeug.exceptions import HTTPException
 
 # Local application imports
-from opengeodeweb_back import geode_functions, native_save, test_utils
+from opengeodeweb_back import native_save
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
 from tests.native_save_helpers import (
     ASSIGN_ROUTE,
-    FILENAME,
-    GEODE_OBJECT_TYPE,
     LAMBERT,
-    NATIVE_FILE,
     TIMEOUT,
     ImportedData,
     MidWriteSave,
     in_thread,
-    join_and_forget_native_saves,
     loaded_name,
     surface_of_file,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-
     from flask.testing import FlaskClient
 
-PARTIAL_BYTES = b"partial native file"
 StrPath = str | os.PathLike[str]
-
-
-@pytest.fixture
-def imported(client: FlaskClient) -> Generator[ImportedData]:
-    items = test_utils.check_save_viewable_file(client, GEODE_OBJECT_TYPE, FILENAME)
-    data_id = items[0]["id"]
-    with client.application.app_context():
-        native_save.wait_native_saved(data_id)
-        native_path = Path(geode_functions.data_file_path(data_id, NATIVE_FILE))
-    yield ImportedData(data_id, native_path)
-    join_and_forget_native_saves([])
-
-
-@pytest.fixture
-def mid_write(monkeypatch: pytest.MonkeyPatch) -> Generator[MidWriteSave]:
-    state = MidWriteSave()
-    original_save = GeodeTriangulatedSurface3D.save
-
-    def partial_save(self: GeodeTriangulatedSurface3D, filename: str) -> list[str]:
-        state.filenames.append(filename)
-        Path(filename).write_bytes(PARTIAL_BYTES)
-        state.entered.set()
-        if not state.release.wait(TIMEOUT):
-            msg = "native save never released"
-            raise TimeoutError(msg)
-        if state.error is not None:
-            raise state.error
-        return original_save(self, filename)
-
-    monkeypatch.setattr(GeodeTriangulatedSurface3D, "save", partial_save)
-    try:
-        yield state
-    finally:
-        state.release.set()
-        join_and_forget_native_saves(state.threads)
 
 
 def test_resave_keeps_previous_file_until_written(

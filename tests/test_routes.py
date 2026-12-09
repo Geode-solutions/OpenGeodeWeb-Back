@@ -3,7 +3,6 @@ from __future__ import annotations
 # Standard library imports
 import contextlib
 import json
-import math
 import os
 import shutil
 import sqlite3
@@ -37,12 +36,10 @@ from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
 from opengeodeweb_back.routes.blueprint_routes import extract_valid_attribute_values
+from tests.routes_helpers import POROSITY, assert_attributes_response, load_brep_components
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-
     from flask.testing import FlaskClient
-    from werkzeug.test import TestResponse
 
 base_dir = Path(__file__).resolve().parent
 data_dir = base_dir / "data"
@@ -742,41 +739,15 @@ def test_save_viewable_workflow_from_object(client: FlaskClient) -> None:
     assert response.get_json()["viewable_file"].endswith(".vtp")
 
 
-def _load_brep_components(client: FlaskClient) -> tuple[str, dict[str, list[str]]]:
-    """Load cube.og_brep and return (model_id, {component_type: [geode_id, ...]})."""
-    [model] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
-    model_id: str = model["id"]
-    mesh_components: list[dict[str, object]] = model["mesh_components"]
-    by_type: dict[str, list[str]] = {}
-    for mesh_component in mesh_components:
-        component_type = mesh_component["type"]
-        geode_id = mesh_component["geode_id"]
-        assert isinstance(component_type, str)
-        assert isinstance(geode_id, str)
-        by_type.setdefault(component_type, []).append(geode_id)
-    return model_id, by_type
-
-
-def _assert_attributes_response(response: TestResponse) -> None:
-    assert response.status_code == 200
-    attributes = response.get_json()["attributes"]
-    assert isinstance(attributes, list)
-    for attribute in attributes:
-        assert "attribute_name" in attribute
-        assert "nb_items" in attribute
-        assert "time_steps" in attribute
-        assert isinstance(attribute["time_steps"], list)
-
-
 def test_model_component_vertex_attribute_names(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/model_component_vertex_attribute_names"
-    model_id, by_type = _load_brep_components(client)
+    model_id, by_type = load_brep_components(client)
 
     corner_ids = by_type.get("Corner", [])
     assert len(corner_ids) > 0, "cube.og_brep should have Corner components"
 
     response = client.post(route, json={"id": model_id, "component_ids": corner_ids})
-    _assert_attributes_response(response)
+    assert_attributes_response(response)
 
     def get_full_data() -> test_utils.JsonData:
         return {"id": model_id, "component_ids": corner_ids}
@@ -786,13 +757,13 @@ def test_model_component_vertex_attribute_names(client: FlaskClient) -> None:
 
 def test_model_component_edge_attribute_names(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/model_component_edge_attribute_names"
-    model_id, by_type = _load_brep_components(client)
+    model_id, by_type = load_brep_components(client)
 
     line_ids = by_type.get("Line", [])
     assert len(line_ids) > 0, "cube.og_brep should have Line components"
 
     response = client.post(route, json={"id": model_id, "component_ids": line_ids})
-    _assert_attributes_response(response)
+    assert_attributes_response(response)
 
     def get_full_data() -> test_utils.JsonData:
         return {"id": model_id, "component_ids": line_ids}
@@ -802,13 +773,13 @@ def test_model_component_edge_attribute_names(client: FlaskClient) -> None:
 
 def test_model_component_polygon_attribute_names(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/model_component_polygon_attribute_names"
-    model_id, by_type = _load_brep_components(client)
+    model_id, by_type = load_brep_components(client)
 
     surface_ids = by_type.get("Surface", [])
     assert len(surface_ids) > 0, "cube.og_brep should have Surface components"
 
     response = client.post(route, json={"id": model_id, "component_ids": surface_ids})
-    _assert_attributes_response(response)
+    assert_attributes_response(response)
 
     def get_full_data() -> test_utils.JsonData:
         return {"id": model_id, "component_ids": surface_ids}
@@ -818,13 +789,13 @@ def test_model_component_polygon_attribute_names(client: FlaskClient) -> None:
 
 def test_model_component_polyhedron_attribute_names(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/model_component_polyhedron_attribute_names"
-    model_id, by_type = _load_brep_components(client)
+    model_id, by_type = load_brep_components(client)
 
     block_ids = by_type.get("Block", [])
     assert len(block_ids) > 0, "cube.og_brep should have Block components"
 
     response = client.post(route, json={"id": model_id, "component_ids": block_ids})
-    _assert_attributes_response(response)
+    assert_attributes_response(response)
 
     def get_full_data() -> test_utils.JsonData:
         return {"id": model_id, "component_ids": block_ids}
@@ -883,7 +854,7 @@ def test_data_id_length_is_strict(client: FlaskClient) -> None:
 
 def test_component_id_length_is_strict(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/model_component_vertex_attribute_names"
-    model_id, _ = _load_brep_components(client)
+    model_id, _ = load_brep_components(client)
     response = client.post(route, json={"id": model_id, "component_ids": ["a" * 32]})
     assert response.status_code == 400
 
@@ -1050,7 +1021,7 @@ def test_vertex_attribute_range_time_series(client: FlaskClient) -> None:
 
 def test_model_component_vertex_attribute_range(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/model_component_vertex_attribute_range"
-    model_id, by_type = _load_brep_components(client)
+    model_id, by_type = load_brep_components(client)
 
     response = client.post(
         route,
@@ -1067,7 +1038,7 @@ def test_model_component_vertex_attribute_range(client: FlaskClient) -> None:
 
 def test_apply_time_series(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/apply_time_series"
-    model_id, by_type = _load_brep_components(client)
+    model_id, by_type = load_brep_components(client)
 
     def get_full_data() -> test_utils.JsonData:
         return {"id": model_id, "filename": "time_series/time_series.pvd"}
@@ -1100,58 +1071,6 @@ def test_apply_time_series_errors(client: FlaskClient) -> None:
     point_set_id = point_set["id"]
     response = client.post(route, json={"id": point_set_id, "filename": filename})
     assert response.status_code == 400
-
-
-PHYSICAL_PROPERTIES_FILE = "cube_physical_properties.og_brep"
-POROSITY = 0.25
-
-
-def _write_physical_properties_brep(path: Path) -> None:
-    """cube.og_brep with a porosity on its Block and a displacement on two of its Surfaces.
-
-    The displacement attribute is named "displacement", not like the physical property, and
-    its x and z components are free (NaN). The last Surface also carries it, on its vertices
-    instead of its polygons: the route leaves it out.
-    """
-    [brep] = og.load_brep(str(path.parent / "cube.og_brep"))
-    builder = og.BRepBuilder(brep)
-
-    porosity_id = og.uuid()
-    porosity_values = og.AttributeValuesDouble()
-    porosity_values.default_value = POROSITY
-    for block in brep.blocks():
-        block.mesh().polyhedron_attribute_manager().create_attribute_variable_double(
-            "porosity", porosity_id, porosity_values, og.AttributeProperties()
-        )
-    builder.set_physical_property(
-        og.PhysicalPropertyName.porosity, og.Block3D.component_type_static(), porosity_id
-    )
-
-    displacement_id = og.uuid()
-    displacement_values = og.AttributeValuesArrayDouble3()
-    displacement_values.default_value = [math.nan, 0.0, math.nan]
-    surfaces = list(brep.surfaces())
-    for surface in surfaces[:2]:
-        surface.mesh().polygon_attribute_manager().create_attribute_variable_arraydouble3(
-            "displacement", displacement_id, displacement_values, og.AttributeProperties()
-        )
-    surfaces[-1].mesh().vertex_attribute_manager().create_attribute_variable_arraydouble3(
-        "displacement", displacement_id, displacement_values, og.AttributeProperties()
-    )
-    builder.set_physical_property(
-        og.PhysicalPropertyName.boundary_displacement,
-        og.Surface3D.component_type_static(),
-        displacement_id,
-    )
-    og.save_brep(brep, str(path))
-
-
-@pytest.fixture
-def physical_properties_brep() -> Generator[str]:
-    path = data_dir / PHYSICAL_PROPERTIES_FILE
-    _write_physical_properties_brep(path)
-    yield PHYSICAL_PROPERTIES_FILE
-    path.unlink(missing_ok=True)
 
 
 def test_model_physical_properties(client: FlaskClient, physical_properties_brep: str) -> None:
@@ -1203,7 +1122,7 @@ def test_model_physical_properties(client: FlaskClient, physical_properties_brep
 
 def test_model_physical_properties_without_any(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/model_physical_properties"
-    model_id, _ = _load_brep_components(client)
+    model_id, _ = load_brep_components(client)
     response = client.post(route, json={"id": model_id})
     assert response.status_code == 200
     assert response.get_json()["physical_properties"] == []

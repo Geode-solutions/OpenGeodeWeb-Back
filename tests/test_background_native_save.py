@@ -19,12 +19,10 @@ import pytest
 from opengeodeweb_microservice.database import connection
 from opengeodeweb_microservice.database.background_task import BackgroundTask
 from opengeodeweb_microservice.database.data import Data
-from sqlalchemy import select
-from sqlalchemy.exc import OperationalError
 from werkzeug.exceptions import HTTPException
 
 # Local application imports
-from opengeodeweb_back import geode_functions, test_utils
+from opengeodeweb_back import geode_functions
 from opengeodeweb_back import native_save as native_save_module
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
@@ -32,7 +30,6 @@ from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
 from tests.native_save_helpers import (
     ASSIGN_ROUTE,
     EXPORT_ROUTE,
-    FILENAME,
     GEODE_OBJECT_TYPE,
     LAMBERT,
     NATIVE_FILE,
@@ -50,7 +47,6 @@ from tests.native_save_helpers import (
     imported_item,
     imported_tasks,
     in_thread,
-    join_and_forget_native_saves,
     load_in_app,
     local_entry,
     no_table_error,
@@ -60,14 +56,13 @@ from tests.native_save_helpers import (
     start_import,
     surface_of_file,
     table_locked_error,
+    task_owners,
     task_rows,
     wait_entry_dropped,
     wait_task_rows,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-
     from flask.testing import FlaskClient
 
 
@@ -76,74 +71,6 @@ BASEMAP_DELETE_ROUTE = "/opengeodeweb_back/basemap/delete"
 KILL_ROUTE = "/opengeodeweb_back/kill"
 # Delay of the kill route before it exits
 KILL_DELAY = 0.5
-
-
-@pytest.fixture
-def native_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generator[NativeSave]:
-    state = NativeSave()
-    original_save = GeodeTriangulatedSurface3D.save
-
-    def blocked_save(self: GeodeTriangulatedSurface3D, filename: str) -> list[str]:
-        with state.condition:
-            index = state.entered
-            state.entered += 1
-            state.condition.notify_all()
-            if not state.condition.wait_for(
-                lambda: state.released or index < state.allowed, TIMEOUT
-            ):
-                msg = "native save never released"
-                raise TimeoutError(msg)
-            failing = state.error is not None and state.failures != 0
-            if failing and state.failures is not None:
-                state.failures -= 1
-            state.active += 1
-            state.max_active = max(state.max_active, state.active)
-        try:
-            time.sleep(state.hold)
-            if failing and state.error is not None:
-                raise state.error
-            return original_save(self, filename)
-        finally:
-            with state.condition:
-                state.active -= 1
-
-    monkeypatch.setattr(GeodeTriangulatedSurface3D, "save", blocked_save)
-    test_utils.check_upload_file(client, FILENAME)
-    try:
-        yield state
-    finally:
-        state.release_all()
-        join_and_forget_native_saves(state.threads)
-
-
-@pytest.fixture
-def recorded(monkeypatch: pytest.MonkeyPatch) -> RecordedTasks:
-    calls = RecordedTasks()
-    original_finish = BackgroundTask.record_finished
-    original_fail = BackgroundTask.record_failed
-
-    def finish(task_id: str) -> None:
-        try:
-            original_finish(task_id)
-        except OperationalError as error:
-            if "database is locked" in str(error):
-                with calls.condition:
-                    calls.locked.append(task_id)
-                    calls.condition.notify_all()
-            raise
-        with calls.condition:
-            calls.finished.append(task_id)
-            calls.condition.notify_all()
-
-    def fail(task_id: str, error: str) -> None:
-        original_fail(task_id, error)
-        with calls.condition:
-            calls.failed.append(task_id)
-            calls.condition.notify_all()
-
-    monkeypatch.setattr(BackgroundTask, "record_finished", staticmethod(finish))
-    monkeypatch.setattr(BackgroundTask, "record_failed", staticmethod(fail))
-    return calls
 
 
 def test_route_answers_before_native_save(client: FlaskClient, native_save: NativeSave) -> None:
@@ -567,23 +494,6 @@ def test_finish_waits_for_database_lock(
     assert entry.task_id in recorded.finished
 
 
-@pytest.fixture
-def held_recorder(monkeypatch: pytest.MonkeyPatch) -> Generator[threading.Event]:
-    """Outcomes of saves are recorded only once the yielded event is set."""
-    release = threading.Event()
-    original = native_save_module._record_native_save_outcome  # noqa: SLF001
-
-    def held(data_id: str, held_entry: native_save_module._NativeSave) -> None:
-        release.wait(TIMEOUT)
-        original(data_id, held_entry)
-
-    monkeypatch.setattr(native_save_module, "_record_native_save_outcome", held)
-    try:
-        yield release
-    finally:
-        release.set()
-
-
 def test_failed_multi_object_import_leaves_no_task(
     client: FlaskClient, native_save: NativeSave, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -675,22 +585,6 @@ def test_export_skips_owner_locks(
     assert owner_lock_file(client, native_save_module.owner_id()).is_file()
     with zipfile.ZipFile(export(client, tmp_path)) as zip_file:
         assert not [name for name in zip_file.namelist() if ".owners" in Path(name).parts]
-
-
-@pytest.fixture
-def project_folder(client: FlaskClient, tmp_path: Path) -> Generator[Path]:
-    """Data folder of the projects imported by the test; the test database is reopened after."""
-    app = client.application
-    original = app.config["DATA_FOLDER_PATH"]
-    close_database = connection.close_database
-    folder = tmp_path / "project_data"
-    app.config["DATA_FOLDER_PATH"] = str(folder)
-    try:
-        yield folder
-    finally:
-        app.config["DATA_FOLDER_PATH"] = original
-        close_database()
-        connection.init_database(Path(os.environ["TEST_DB_PATH"]))
 
 
 @pytest.mark.parametrize("with_tasks", [True, False])
@@ -835,12 +729,6 @@ def test_kill_records_outcomes_before_exit(
     held_recorder.set()
     assert exited.wait(TIMEOUT)
     assert exits == [(0, [])]
-
-
-def task_owners(data_id: str) -> list[str]:
-    with connection.new_session() as session:
-        query = select(BackgroundTask.owner).where(BackgroundTask.data_id == data_id)
-        return list(session.scalars(query))
 
 
 def test_task_owner_is_this_process(client: FlaskClient, native_save: NativeSave) -> None:

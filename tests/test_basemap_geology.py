@@ -2,8 +2,6 @@ from __future__ import annotations
 
 # Standard library imports
 import dataclasses
-import io
-import json
 import math
 import threading
 import time
@@ -11,14 +9,23 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from email.message import Message
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING
 
 # Third party imports
 import pytest
-from PIL import Image
 
 # Local application imports
 from opengeodeweb_back.basemap import basemap_providers, basemap_tiles, geology_registry
+from tests.geology_helpers import (
+    Answer,
+    geology_source,
+    one_tile,
+    paused_clock,
+    registry,
+    tile_image,
+    too_many_requests,
+    two_sources,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -46,16 +53,10 @@ ENTRY = {
 }
 
 
-def _registry(tmp_path: Path, *entries: dict[str, object]) -> Path:
-    path = tmp_path / "sources.json"
-    path.write_text(json.dumps(list(entries)))
-    return path
-
-
 def test_registry_loads_verified_sources_most_detailed_first(tmp_path: Path) -> None:
     coarse = {**ENTRY, "id": "geology_coarse", "source_scale": 1_000_000, "area": None}
     unchecked = {**ENTRY, "id": "geology_unchecked", "status": "to_check"}
-    sources = geology_registry.load(_registry(tmp_path, coarse, ENTRY, unchecked))
+    sources = geology_registry.load(registry(tmp_path, coarse, ENTRY, unchecked))
     # The most detailed first; unverified sources are never used
     assert list(sources) == ["geology_test", "geology_coarse"]
     test = sources["geology_test"]
@@ -80,12 +81,12 @@ def test_registry_loads_verified_sources_most_detailed_first(tmp_path: Path) -> 
 )
 def test_invalid_registry_entry_names_the_entry(tmp_path: Path, change: dict[str, object]) -> None:
     with pytest.raises(geology_registry.RegistryError, match=r"geology_test|brgm"):
-        geology_registry.load(_registry(tmp_path, {**ENTRY, **change}))
+        geology_registry.load(registry(tmp_path, {**ENTRY, **change}))
 
 
 def test_duplicate_registry_ids_are_rejected(tmp_path: Path) -> None:
     with pytest.raises(geology_registry.RegistryError, match="geology_test"):
-        geology_registry.load(_registry(tmp_path, ENTRY, ENTRY))
+        geology_registry.load(registry(tmp_path, ENTRY, ENTRY))
 
 
 def test_shipped_registry_feeds_the_source_table() -> None:
@@ -113,7 +114,7 @@ WMS_ENTRY = {
 
 
 def test_wms_source_asks_web_mercator_when_served(tmp_path: Path) -> None:
-    wms = geology_registry.load(_registry(tmp_path, WMS_ENTRY))["geology_wms"]
+    wms = geology_registry.load(registry(tmp_path, WMS_ENTRY))["geology_wms"]
     assert wms.bbox_crs == "EPSG:3857"
     assert wms.url_template.startswith("https://wms.test/geology?SERVICE=WMS&VERSION=1.3.0")
     assert "REQUEST=GetMap&LAYERS=GEOLOGY&STYLES=&CRS=EPSG:3857&BBOX={bbox}" in wms.url_template
@@ -122,26 +123,26 @@ def test_wms_source_asks_web_mercator_when_served(tmp_path: Path) -> None:
 
 def test_wms_source_without_web_mercator_asks_crs84(tmp_path: Path) -> None:
     entry = {**WMS_ENTRY, "supported_crs": ["EPSG:4326", "CRS:84"]}
-    assert geology_registry.load(_registry(tmp_path, entry))["geology_wms"].bbox_crs == "CRS:84"
+    assert geology_registry.load(registry(tmp_path, entry))["geology_wms"].bbox_crs == "CRS:84"
     entry = {**WMS_ENTRY, "supported_crs": ["EPSG:2154"]}
     with pytest.raises(geology_registry.RegistryError, match="geology_wms"):
-        geology_registry.load(_registry(tmp_path, entry))
+        geology_registry.load(registry(tmp_path, entry))
 
 
 def test_wms_1_1_1_source_asks_srs(tmp_path: Path) -> None:
     entry = {**WMS_ENTRY, "wms_version": "1.1.1", "supported_crs": ["EPSG:900913"]}
-    wms = geology_registry.load(_registry(tmp_path, entry))["geology_wms"]
+    wms = geology_registry.load(registry(tmp_path, entry))["geology_wms"]
     assert "VERSION=1.1.1&REQUEST=GetMap" in wms.url_template
     assert "&SRS=EPSG:900913&BBOX={bbox}" in wms.url_template
     # The old name of Web Mercator: same bounding box
     assert wms.bbox_crs == "EPSG:3857"
     entry = {**entry, "supported_crs": ["EPSG:4326"]}
-    wms = geology_registry.load(_registry(tmp_path, entry))["geology_wms"]
+    wms = geology_registry.load(registry(tmp_path, entry))["geology_wms"]
     assert "&SRS=EPSG:4326&BBOX={bbox}" in wms.url_template
     # WMS 1.1.1 reads EPSG:4326 longitude first, like CRS:84
     assert wms.bbox_crs == "CRS:84"
     with pytest.raises(geology_registry.RegistryError, match="geology_wms"):
-        geology_registry.load(_registry(tmp_path, {**entry, "wms_version": "1.0.0"}))
+        geology_registry.load(registry(tmp_path, {**entry, "wms_version": "1.0.0"}))
 
 
 def test_tile_bbox_in_the_bbox_crs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,26 +170,20 @@ def test_tile_bbox_in_the_bbox_crs(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_export_source_keeps_its_template(tmp_path: Path) -> None:
     template = "https://maps.test/server/rest/services/Geology/MapServer/export?bbox={bbox}&bboxSR=3857&size=256,256&f=image"
     entry = {**ENTRY, "id": "geology_export", "protocol": "export", "url": template}
-    source = geology_registry.load(_registry(tmp_path, entry))["geology_export"]
+    source = geology_registry.load(registry(tmp_path, entry))["geology_export"]
     assert (source.url_template, source.bbox_crs) == (template, "EPSG:3857")
     without_bbox = {**entry, "url": "https://maps.test/MapServer/export?f=image"}
     with pytest.raises(geology_registry.RegistryError, match="geology_export"):
-        geology_registry.load(_registry(tmp_path, without_bbox))
+        geology_registry.load(registry(tmp_path, without_bbox))
 
 
 WHOLE_WORLD = basemap_tiles.TileRange(1, 0, 1, 0, 1)
 
 
-def _image(mode: str, colour: tuple[int, ...], image_format: str) -> bytes:
-    output = io.BytesIO()
-    Image.new(mode, (256, 256), colour).save(output, format=image_format)
-    return output.getvalue()
-
-
 def test_empty_tiles() -> None:
-    white = _image("RGB", (255, 255, 255), "JPEG")
-    clear = _image("RGBA", (0, 0, 0, 0), "PNG")
-    coloured = _image("RGB", (200, 120, 40), "PNG")
+    white = tile_image("RGB", (255, 255, 255), "JPEG")
+    clear = tile_image("RGBA", (0, 0, 0, 0), "PNG")
+    coloured = tile_image("RGB", (200, 120, 40), "PNG")
     # The Géoplateforme answers a plain white JPEG outside its maps
     assert basemap_tiles.is_empty(white, "#ffffff")
     assert not basemap_tiles.is_empty(coloured, "#ffffff")
@@ -198,37 +193,16 @@ def test_empty_tiles() -> None:
     assert not basemap_tiles.is_empty(white, "404")
 
 
-class _Answer:
-    def __init__(self, content: bytes) -> None:
-        self.content = content
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *_args: object) -> None:
-        pass
-
-    def read(self) -> bytes:
-        return self.content
-
-
-def _source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **fields: object) -> None:
-    monkeypatch.setenv("BASEMAP_CACHE_FOLDER", str(tmp_path))
-    monkeypatch.delenv("BASEMAP_TILE_URL", raising=False)
-    source = basemap_providers.Source("https://tiles.test/{z}/{x}/{y}.png", 15, "a", **fields)
-    monkeypatch.setitem(basemap_providers.SOURCES, "geology_t", source)
-
-
 def test_empty_tile_is_missing_and_not_asked_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _source(monkeypatch, tmp_path, empty_tile="#ffffff")
-    white = _image("RGB", (255, 255, 255), "JPEG")
+    geology_source(monkeypatch, tmp_path, empty_tile="#ffffff")
+    white = tile_image("RGB", (255, 255, 255), "JPEG")
     calls: list[str] = []
 
-    def answer(request: urllib.request.Request, **_kwargs: object) -> _Answer:
+    def answer(request: urllib.request.Request, **_kwargs: object) -> Answer:
         calls.append(request.full_url)
-        return _Answer(white)
+        return Answer(white)
 
     monkeypatch.setattr(urllib.request, "urlopen", answer)
     assert not any(basemap_tiles.fetch_tiles("geology_t", WHOLE_WORLD).values())
@@ -236,24 +210,18 @@ def test_empty_tile_is_missing_and_not_asked_again(
     assert len(calls) == 4
 
 
-def _too_many_requests(url: str) -> urllib.error.HTTPError:
-    headers = Message()
-    headers["Retry-After"] = "0"
-    return urllib.error.HTTPError(url, 429, "Too Many Requests", headers, io.BytesIO())
-
-
 def test_too_many_requests_waits_then_retries(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _source(monkeypatch, tmp_path)
-    tile = _image("RGB", (200, 120, 40), "PNG")
+    geology_source(monkeypatch, tmp_path)
+    tile = tile_image("RGB", (200, 120, 40), "PNG")
     refused: set[str] = set()
 
-    def once_refused(request: urllib.request.Request, **_kwargs: object) -> _Answer:
+    def once_refused(request: urllib.request.Request, **_kwargs: object) -> Answer:
         if request.full_url not in refused:
             refused.add(request.full_url)
-            raise _too_many_requests(request.full_url)
-        return _Answer(tile)
+            raise too_many_requests(request.full_url)
+        return Answer(tile)
 
     monkeypatch.setattr(urllib.request, "urlopen", once_refused)
     assert all(basemap_tiles.fetch_tiles("geology_t", WHOLE_WORLD).values())
@@ -262,10 +230,10 @@ def test_too_many_requests_waits_then_retries(
 def test_persistent_too_many_requests_is_a_missing_tile(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    _source(monkeypatch, tmp_path)
+    geology_source(monkeypatch, tmp_path)
 
-    def always_refused(request: urllib.request.Request, **_kwargs: object) -> _Answer:
-        raise _too_many_requests(request.full_url)
+    def always_refused(request: urllib.request.Request, **_kwargs: object) -> Answer:
+        raise too_many_requests(request.full_url)
 
     monkeypatch.setattr(urllib.request, "urlopen", always_refused)
     assert not any(basemap_tiles.fetch_tiles("geology_t", WHOLE_WORLD).values())
@@ -274,42 +242,32 @@ def test_persistent_too_many_requests_is_a_missing_tile(
     assert "geology_t" in caplog.text
 
 
-def _one_tile(x: int) -> dict[tuple[int, int], bytes | None]:
-    return basemap_tiles.fetch_tiles("geology_t", basemap_tiles.TileRange(5, x, x, 0, 0))
-
-
-def _paused_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    now = [0.0]
-    monkeypatch.setattr(basemap_tiles, "BREAKER", basemap_tiles.CircuitBreaker(lambda: now[0]))
-    return now
-
-
 def test_a_failing_source_is_paused_then_tried_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    _source(monkeypatch, tmp_path)
-    now = _paused_clock(monkeypatch)
-    tile = _image("RGB", (200, 120, 40), "PNG")
+    geology_source(monkeypatch, tmp_path)
+    now = paused_clock(monkeypatch)
+    tile = tile_image("RGB", (200, 120, 40), "PNG")
     calls: list[str] = []
 
-    def down_after_one(request: urllib.request.Request, **_kwargs: object) -> _Answer:
+    def down_after_one(request: urllib.request.Request, **_kwargs: object) -> Answer:
         calls.append(request.full_url)
         if len(calls) > 1:
             raise TimeoutError
-        return _Answer(tile)
+        return Answer(tile)
 
     monkeypatch.setattr(urllib.request, "urlopen", down_after_one)
-    assert _one_tile(0)[(0, 0)] == tile
+    assert one_tile(0)[(0, 0)] == tile
     for x in range(1, basemap_tiles.BREAKER_FAILURES + 3):
-        assert _one_tile(x) == {(x, 0): None}
+        assert one_tile(x) == {(x, 0): None}
     # Paused after BREAKER_FAILURES failures in a row: the next tiles are not asked
     assert len(calls) == 1 + basemap_tiles.BREAKER_FAILURES
     assert "paused" in caplog.text
     # A paused source still serves its cached tiles
-    assert _one_tile(0)[(0, 0)] == tile
+    assert one_tile(0)[(0, 0)] == tile
     now[0] += basemap_tiles.BREAKER_PAUSE_SECONDS
-    _one_tile(20)
-    _one_tile(21)
+    one_tile(20)
+    one_tile(21)
     # Once the pause is over the source is asked again, and one failure pauses it again
     assert len(calls) == 2 + basemap_tiles.BREAKER_FAILURES
 
@@ -317,26 +275,26 @@ def test_a_failing_source_is_paused_then_tried_again(
 def test_a_maintenance_page_counts_as_a_failure(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _source(monkeypatch, tmp_path)
-    _paused_clock(monkeypatch)
+    geology_source(monkeypatch, tmp_path)
+    paused_clock(monkeypatch)
     calls: list[str] = []
 
-    def maintenance(request: urllib.request.Request, **_kwargs: object) -> _Answer:
+    def maintenance(request: urllib.request.Request, **_kwargs: object) -> Answer:
         calls.append(request.full_url)
-        return _Answer(b"<html>Maintenance</html>")
+        return Answer(b"<html>Maintenance</html>")
 
     monkeypatch.setattr(urllib.request, "urlopen", maintenance)
     for x in range(basemap_tiles.BREAKER_FAILURES + 2):
-        _one_tile(x)
+        one_tile(x)
     assert len(calls) == basemap_tiles.BREAKER_FAILURES
 
 
 def test_a_tile_not_found_is_not_a_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    _source(monkeypatch, tmp_path)
-    _paused_clock(monkeypatch)
+    geology_source(monkeypatch, tmp_path)
+    paused_clock(monkeypatch)
     calls: list[str] = []
 
-    def flaky(request: urllib.request.Request, **_kwargs: object) -> _Answer:
+    def flaky(request: urllib.request.Request, **_kwargs: object) -> Answer:
         calls.append(request.full_url)
         # Every third request is a 404: the server is up, the failures are never in a row
         if len(calls) % basemap_tiles.BREAKER_FAILURES == 0:
@@ -345,11 +303,8 @@ def test_a_tile_not_found_is_not_a_failure(monkeypatch: pytest.MonkeyPatch, tmp_
 
     monkeypatch.setattr(urllib.request, "urlopen", flaky)
     for x in range(3 * basemap_tiles.BREAKER_FAILURES):
-        _one_tile(x)
+        one_tile(x)
     assert len(calls) == 3 * basemap_tiles.BREAKER_FAILURES
-
-
-HALF = basemap_tiles.HALF_WORLD
 
 
 def test_tile_scale_follows_zoom_and_latitude() -> None:
@@ -366,39 +321,10 @@ GEOLOGY_LAYER = basemap_providers.Layer(
 )
 
 
-def _two_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("BASEMAP_CACHE_FOLDER", str(tmp_path))
-    monkeypatch.delenv("BASEMAP_TILE_URL", raising=False)
-    # A detailed national source on the west half of the world, then a coarse continental one
-    national = basemap_providers.Source(
-        "https://national.test/{z}/{x}/{y}.png",
-        15,
-        "© National",
-        min_scale=0,
-        max_scale=1e12,
-        source_scale=50_000,
-        area_3857=(-HALF, -HALF, 0.0, HALF),
-        empty_tile="transparent",
-    )
-    continental = basemap_providers.Source(
-        "https://continental.test/{z}/{x}/{y}.png",
-        15,
-        "© Continental",
-        min_scale=0,
-        max_scale=1e12,
-        source_scale=1_000_000,
-        empty_tile="transparent",
-    )
-    monkeypatch.setitem(basemap_providers.SOURCES, "geology_national", national)
-    monkeypatch.setitem(basemap_providers.SOURCES, "geology_continental", continental)
-    tile = _image("RGB", (200, 120, 40), "PNG")
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_k: _Answer(tile))
-
-
 def test_each_tile_takes_the_first_source_serving_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _two_sources(monkeypatch, tmp_path)
+    two_sources(monkeypatch, tmp_path)
     images = basemap_tiles.fetch_layers([GEOLOGY_LAYER], WHOLE_WORLD)
     # The west column from the national source, the east one from the continental source
     assert sorted(images["geology_national"]) == [(0, 0), (0, 1)]
@@ -408,13 +334,13 @@ def test_each_tile_takes_the_first_source_serving_it(
 def test_the_next_source_is_asked_at_the_same_time(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _two_sources(monkeypatch, tmp_path)
-    tile = _image("RGB", (200, 120, 40), "PNG")
+    two_sources(monkeypatch, tmp_path)
+    tile = tile_image("RGB", (200, 120, 40), "PNG")
     lock = threading.Lock()
     running: list[str] = []
     together: set[frozenset[str]] = set()
 
-    def slow(request: urllib.request.Request, **_kwargs: object) -> _Answer:
+    def slow(request: urllib.request.Request, **_kwargs: object) -> Answer:
         host = urllib.parse.urlparse(request.full_url).netloc
         with lock:
             running.append(host)
@@ -422,7 +348,7 @@ def test_the_next_source_is_asked_at_the_same_time(
         time.sleep(0.05)
         with lock:
             running.remove(host)
-        return _Answer(tile)
+        return Answer(tile)
 
     monkeypatch.setattr(urllib.request, "urlopen", slow)
     images = basemap_tiles.fetch_layers([GEOLOGY_LAYER], WHOLE_WORLD)
@@ -435,13 +361,13 @@ def test_the_next_source_is_asked_at_the_same_time(
 def test_a_failing_source_leaves_its_tiles_to_the_next(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _two_sources(monkeypatch, tmp_path)
-    tile = _image("RGB", (200, 120, 40), "PNG")
+    two_sources(monkeypatch, tmp_path)
+    tile = tile_image("RGB", (200, 120, 40), "PNG")
 
-    def national_down(request: urllib.request.Request, **_kwargs: object) -> _Answer:
+    def national_down(request: urllib.request.Request, **_kwargs: object) -> Answer:
         if "national" in request.full_url:
             raise TimeoutError
-        return _Answer(tile)
+        return Answer(tile)
 
     monkeypatch.setattr(urllib.request, "urlopen", national_down)
     images = basemap_tiles.fetch_layers([GEOLOGY_LAYER], WHOLE_WORLD)
@@ -450,7 +376,7 @@ def test_a_failing_source_leaves_its_tiles_to_the_next(
 
 
 def test_out_of_scale_source_is_not_asked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    _two_sources(monkeypatch, tmp_path)
+    two_sources(monkeypatch, tmp_path)
     detailed = basemap_providers.SOURCES["geology_national"]
     monkeypatch.setitem(
         basemap_providers.SOURCES,
@@ -463,7 +389,7 @@ def test_out_of_scale_source_is_not_asked(monkeypatch: pytest.MonkeyPatch, tmp_p
 
 
 def test_tiles_without_a_source_stay_empty(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    _two_sources(monkeypatch, tmp_path)
+    two_sources(monkeypatch, tmp_path)
     # No world fallback: the east column is left out, and the Viewer shows it transparent
     images = basemap_tiles.fetch_layers(
         [basemap_providers.Layer(("geology_national",), tile_by_tile=True)], WHOLE_WORLD
@@ -474,7 +400,7 @@ def test_tiles_without_a_source_stay_empty(monkeypatch: pytest.MonkeyPatch, tmp_
 def test_a_layer_not_tile_by_tile_keeps_one_source_per_mosaic(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _two_sources(monkeypatch, tmp_path)
+    two_sources(monkeypatch, tmp_path)
     # The same sources, but the layer does not declare a tile by tile fill
     layer = dataclasses.replace(GEOLOGY_LAYER, tile_by_tile=False)
     images = basemap_tiles.fetch_layers([layer], WHOLE_WORLD)

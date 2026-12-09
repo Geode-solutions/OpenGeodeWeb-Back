@@ -15,7 +15,7 @@ import types
 import uuid
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 # Third party imports
 import pytest
@@ -31,33 +31,29 @@ from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
 from opengeodeweb_back.routes import blueprint_routes
-from tests import native_save_child
 from tests.native_save_helpers import (
     EXPORT_ROUTE,
     NATIVE_FILE,
     OTHER_OWNER,
     ROUTE_TIMEOUT,
     STILL_RUNNING_DELAY,
-    TIMEOUT,
     abort_description,
     commit_task,
     data_folder,
     database_locked_error,
     import_with_failed_save,
     in_thread,
-    join_and_forget_native_saves,
     load_in_app,
     local_entry,
     owner_lock_file,
-    owner_running,
+    task_owner,
     task_rows,
 )
-from tests.native_save_process_helpers import CHILD_TIMEOUT, Processes, SecondProcess
+from tests.native_save_process_helpers import CHILD_TIMEOUT, Processes, forked_child
 
 if TYPE_CHECKING:
     import threading
-    from collections.abc import Callable, Collection, Generator
-    from multiprocessing.synchronize import Event
+    from collections.abc import Callable, Collection
 
     from flask.testing import FlaskClient
     from opengeodeweb_microservice.database.background_task import BackgroundTaskKind
@@ -72,81 +68,6 @@ STOPPED = "the microservice saving it stopped"
 STOPPED_OWNER = "stopped-process"
 # Wait timeout of the tests of a stopped owner: the stop is seen well before
 STOPPED_WAIT_TIMEOUT = 8.0
-
-
-@pytest.fixture
-def processes(client: FlaskClient) -> Generator[Processes]:
-    context = multiprocessing.get_context("spawn")
-    app = client.application
-    config = {
-        "PROJECT_FOLDER_PATH": str(app.config["PROJECT_FOLDER_PATH"]),
-        "DATA_FOLDER_PATH": str(Path(app.config["DATA_FOLDER_PATH"]).resolve()),
-        "UPLOAD_FOLDER_PATH": str(Path(app.config["UPLOAD_FOLDER_PATH"]).resolve()),
-        "DATABASE_PATH": os.environ["TEST_DB_PATH"],
-    }
-    started: list[SecondProcess] = []
-
-    def spawn(
-        target: Callable[..., None], arguments: Callable[[Event], tuple[object, ...]]
-    ) -> SecondProcess:
-        release = context.Event()
-        messages: multiprocessing.Queue[tuple[int, Any]] = context.Queue()
-        process = context.Process(
-            target=target, args=(config, *arguments(release), messages), daemon=True
-        )
-        second = SecondProcess(process, release, messages)
-        started.append(second)
-        process.start()
-        return second
-
-    def start(failure: str | None = None, record_delay: float = 0.0) -> SecondProcess:
-        return spawn(
-            native_save_child.import_file, lambda release: (release, failure, record_delay)
-        )
-
-    def resave(data_id: str) -> SecondProcess:
-        return spawn(native_save_child.resave, lambda _release: (data_id,))
-
-    # This thread may hold the write lock of a transaction left open by a previous test
-    connection.get_session().commit()
-    state = Processes(start, resave)
-    try:
-        yield state
-    finally:
-        for second in started:
-            # Setting the event of a process killed while waiting on it would block forever
-            if second.process.is_alive():
-                second.release.set()
-            second.process.join(CHILD_TIMEOUT)
-            if second.process.is_alive():
-                second.process.terminate()
-                second.process.join(TIMEOUT)
-            second.messages.close()
-        join_and_forget_native_saves(state.threads)
-
-
-@pytest.fixture
-def other_owner_running(client: FlaskClient) -> Generator[Path]:
-    """OTHER_OWNER runs: its lock file is held."""
-    with owner_running(client) as path:
-        yield path
-
-
-def task_owner(data_id: str) -> str:
-    with connection.new_session() as session:
-        query = select(BackgroundTask.owner).where(BackgroundTask.data_id == data_id)
-        return session.scalars(query).one()
-
-
-@pytest.fixture
-def no_tasks() -> Generator[list[threading.Thread]]:
-    """No task nor save of earlier tests; the tasks committed by the test are removed after it."""
-    threads: list[threading.Thread] = []
-    join_and_forget_native_saves([])
-    try:
-        yield threads
-    finally:
-        join_and_forget_native_saves(threads)
 
 
 def test_load_waits_for_save_of_other_process(client: FlaskClient, processes: Processes) -> None:
@@ -260,14 +181,6 @@ def test_owner_lock_removed_at_exit(client: FlaskClient, processes: Processes) -
     assert task_rows(data_id) == []
 
 
-def _forked_child(connection: multiprocessing.connection.Connection) -> None:
-    held = dict(native_save._owner_locks)  # noqa: SLF001
-    # At exit: must not release the lock of the parent
-    native_save._release_owner_locks()  # noqa: SLF001
-    connection.send((native_save.owner_id(), held))
-    connection.close()
-
-
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="fork is POSIX only")
 @pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
 def test_forked_child_has_its_own_owner(client: FlaskClient) -> None:
@@ -277,7 +190,7 @@ def test_forked_child_has_its_own_owner(client: FlaskClient) -> None:
     lock = owner_lock_file(client, native_save.owner_id())
     context = multiprocessing.get_context("fork")
     receiver, sender = context.Pipe(duplex=False)
-    child = context.Process(target=_forked_child, args=(sender,))
+    child = context.Process(target=forked_child, args=(sender,))
     child.start()
     sender.close()
     try:

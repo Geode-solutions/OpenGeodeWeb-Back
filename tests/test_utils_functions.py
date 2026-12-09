@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 # Third party imports
 import flask
 import pytest
-from opengeodeweb_microservice.database.connection import get_session
 from opengeodeweb_microservice.database.data import Data
 from werkzeug.exceptions import HTTPException
 
@@ -35,6 +34,7 @@ from opengeodeweb_back.geode_objects.geode_tetrahedral_solid3d import (
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
+from tests.utils_functions_helpers import data_count, data_folders
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -452,30 +452,22 @@ def test_generate_files_from_multi_object_file_names_unnamed_objects(
     ]
 
 
-def _data_count() -> int:
-    return get_session().query(Data).count()
-
-
-def _data_folders(app: flask.Flask) -> set[str]:
-    return {path.name for path in Path(app.config["DATA_FOLDER_PATH"]).iterdir()}
-
-
 def test_generate_files_from_empty_file_aborts(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(GeodeTriangulatedSurface3D, "load", staticmethod(lambda _filename: []))
     app = client.application
     with app.app_context():
-        nb_data = _data_count()
-        folders = _data_folders(app)
+        nb_data = data_count()
+        folders = data_folders(app)
         with pytest.raises(HTTPException) as error:
             utils_functions.generate_files_from_file(
                 GeodeTriangulatedSurface3D.geode_object_type(), "two_surfaces.ts"
             )
         assert error.value.code == 400
         assert "two_surfaces.ts" in str(error.value.description)
-        assert _data_count() == nb_data
-        assert _data_folders(app) == folders
+        assert data_count() == nb_data
+        assert data_folders(app) == folders
 
 
 def test_generate_files_from_file_rolls_back_on_failure(
@@ -493,16 +485,16 @@ def test_generate_files_from_file_rolls_back_on_failure(
     monkeypatch.setattr(utils_functions, "save_all_viewables_and_return_info", failing_save)
     app = client.application
     with app.app_context():
-        nb_data = _data_count()
-        folders = _data_folders(app)
+        nb_data = data_count()
+        folders = data_folders(app)
         with pytest.raises(HTTPException):
             utils_functions.generate_files_from_file(
                 GeodeTriangulatedSurface3D.geode_object_type(), "two_surfaces.ts"
             )
         assert len(calls) == 2
         assert Data.get(calls[0]) is None
-        assert _data_count() == nb_data
-        assert _data_folders(app) == folders
+        assert data_count() == nb_data
+        assert data_folders(app) == folders
 
 
 def test_generate_files_from_object_returns_geode_id(client: FlaskClient) -> None:

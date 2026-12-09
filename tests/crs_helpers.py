@@ -1,0 +1,78 @@
+"""Helpers of the CRS route tests: point sets, align requests and loaded coordinates."""
+
+from __future__ import annotations
+
+# Standard library imports
+from typing import TYPE_CHECKING
+
+# Local application imports
+from opengeodeweb_back import geode_functions
+from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
+from opengeodeweb_back.geode_objects.geode_point_set3d import GeodePointSet3D
+
+if TYPE_CHECKING:
+    from flask.testing import FlaskClient
+    from werkzeug.test import TestResponse
+
+LAMBERT = {"authority": "EPSG", "code": "2154", "name": "RGF93 v1 / Lambert-93"}
+
+
+def first_point(client: FlaskClient, data_id: str) -> list[float]:
+    with client.application.app_context():
+        geode_object = geode_functions.load_geode_object(data_id)
+    assert isinstance(geode_object, GeodePointSet3D)
+    point = geode_object.point_set.point(0)
+    return [point.value(0), point.value(1), point.value(2)]
+
+
+def create_point_set(client: FlaskClient, points: list[dict[str, float]] | None = None) -> str:
+    if points is None:
+        points = [
+            {"x": 0, "y": 0, "z": 5},
+            {"x": 10, "y": 0, "z": 5},
+            {"x": 0, "y": 10, "z": 5},
+        ]
+    response = client.post(
+        "/opengeodeweb_back/create/point_set", json={"name": "align", "points": points}
+    )
+    assert response.status_code == 200
+    data_id: str = response.get_json()["id"]
+    return data_id
+
+
+def post_align(client: FlaskClient, data_id: str, **params: object) -> TestResponse:
+    return client.post("/opengeodeweb_back/crs/align", json={"id": data_id, **LAMBERT, **params})
+
+
+def crs_names(client: FlaskClient, data_id: str) -> list[str]:
+    with client.application.app_context():
+        geode_object = geode_functions.load_geode_object(data_id)
+    assert isinstance(geode_object, GeodePointSet3D)
+    return sorted(geode_object.crs_manager().coordinate_reference_system_names())
+
+
+def brep_points(client: FlaskClient, data_id: str) -> list[float]:
+    with client.application.app_context():
+        brep = geode_functions.load_geode_object(data_id)
+    assert isinstance(brep, GeodeBRep)
+    return [
+        mesh.point(vertex).value(axis)
+        for mesh in brep.crs_meshes()
+        for vertex in range(mesh.nb_vertices())
+        for axis in range(3)
+    ]
+
+
+def vertex_attribute_count(client: FlaskClient, data_id: str) -> int:
+    with client.application.app_context():
+        geode_object = geode_functions.load_geode_object(data_id)
+    assert isinstance(geode_object, GeodePointSet3D)
+    return len(geode_object.point_set.vertex_attribute_manager().attribute_ids())
+
+
+def active_crs(client: FlaskClient, data_id: str) -> dict[str, str] | None:
+    return (
+        client.post("/opengeodeweb_back/crs/active", json={"id": data_id})
+        .get_json()
+        .get("crs_info")
+    )

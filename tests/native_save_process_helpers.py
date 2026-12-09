@@ -10,8 +10,12 @@ from typing import TYPE_CHECKING, Any
 # Third party imports
 import pytest
 
+# Local application imports
+from opengeodeweb_back import native_save
+
 if TYPE_CHECKING:
     import multiprocessing
+    import multiprocessing.connection
     import threading
     from collections.abc import Callable
     from multiprocessing.context import SpawnProcess
@@ -47,3 +51,11 @@ class Processes:
     start: Callable[..., SecondProcess]
     resave: Callable[[str], SecondProcess]
     threads: list[threading.Thread] = field(default_factory=list)
+
+
+def forked_child(connection: multiprocessing.connection.Connection) -> None:
+    held = dict(native_save._owner_locks)  # noqa: SLF001
+    # At exit: must not release the lock of the parent
+    native_save._release_owner_locks()  # noqa: SLF001
+    connection.send((native_save.owner_id(), held))
+    connection.close()

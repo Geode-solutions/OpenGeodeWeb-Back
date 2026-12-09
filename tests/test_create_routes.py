@@ -5,41 +5,11 @@ import copy
 from typing import TYPE_CHECKING
 
 # Third party imports
-import pytest
-
 # Local application imports
 from opengeodeweb_back import test_utils
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
-
-
-@pytest.fixture
-def point_data() -> test_utils.JsonData:
-    return {"name": "test_point", "points": [{"x": 1.0, "y": 2.0, "z": 3.0}]}
-
-
-@pytest.fixture
-def curve_data() -> test_utils.JsonData:
-    return {
-        "name": "test_curve",
-        "points": [{"x": 0.0, "y": 0.0, "z": 0.0}, {"x": 1.0, "y": 1.0, "z": 1.0}],
-        "edges": [[0, 1]],
-    }
-
-
-@pytest.fixture
-def surface_data() -> test_utils.JsonData:
-    return {
-        "name": "test_surface",
-        "points": [
-            {"x": 0.0, "y": 0.0, "z": 0.0},
-            {"x": 1.0, "y": 0.0, "z": 0.0},
-            {"x": 1.0, "y": 1.0, "z": 0.0},
-            {"x": 0.0, "y": 1.0, "z": 0.0},
-        ],
-        "polygons": [[0, 1, 2, 3]],
-    }
 
 
 def test_create_point(client: FlaskClient, point_data: test_utils.JsonData) -> None:
@@ -152,15 +122,6 @@ def test_create_polygonal_surface(client: FlaskClient, surface_data: test_utils.
 
     # Test with missing parameters
     test_utils.test_route_wrong_params(client, route, lambda: copy.deepcopy(surface_data))
-
-
-@pytest.fixture
-def horizon_stack_data() -> test_utils.JsonData:
-    return {
-        "name": "test_horizon_stack",
-        "horizons": ["Top", "Middle", "Bottom"],
-        "unit_names": ["Above", "Upper", "Lower", "Below"],
-    }
 
 
 def test_create_horizon_stack(client: FlaskClient, horizon_stack_data: test_utils.JsonData) -> None:

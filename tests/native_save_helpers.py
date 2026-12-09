@@ -52,6 +52,7 @@ LAMBERT = {"authority": "EPSG", "code": "2154", "name": "RGF93 v1 / Lambert-93"}
 SAVE_ROUTE = "/opengeodeweb_back/save_viewable_file"
 EXPORT_ROUTE = "/opengeodeweb_back/export_project"
 IMPORT_ROUTE = "/opengeodeweb_back/import_project"
+PARTIAL_BYTES = b"partial native file"
 
 
 @dataclass
@@ -498,3 +499,15 @@ def import_project(client: FlaskClient, tmp_path: Path, *, with_tasks: bool) -> 
 def imported_tasks(project_folder: Path) -> list[tuple[str, ...]]:
     with contextlib.closing(sqlite3.connect(project_folder / "project.db")) as database:
         return database.execute("SELECT id FROM background_tasks").fetchall()
+
+
+def task_owners(data_id: str) -> list[str]:
+    with connection.new_session() as session:
+        query = select(BackgroundTask.owner).where(BackgroundTask.data_id == data_id)
+        return list(session.scalars(query))
+
+
+def task_owner(data_id: str) -> str:
+    with connection.new_session() as session:
+        query = select(BackgroundTask.owner).where(BackgroundTask.data_id == data_id)
+        return session.scalars(query).one()
