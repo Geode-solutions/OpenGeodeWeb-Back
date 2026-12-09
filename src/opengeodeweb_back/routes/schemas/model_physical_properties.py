@@ -1,7 +1,7 @@
 from opengeodeweb_microservice.schema_types import DataId, GeodeId
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
-from typing import List, Optional
+from typing import List
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from enum import Enum
@@ -29,8 +29,8 @@ class PhysicalPropertyComponent(DataClassJsonMixin):
         print_dataclass(self)
 
     geode_id: GeodeId
-    max_values: List[Optional[float]]
-    min_values: List[Optional[float]]
+    max_values: List[float | None]
+    min_values: List[float | None]
 
 
 class ElementType(Enum):

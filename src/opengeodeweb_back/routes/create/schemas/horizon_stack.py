@@ -3,7 +3,7 @@ from opengeodeweb_back.schema_types import CRS, CollectionComponent, MeshCompone
 from opengeodeweb_microservice.database.data_types import GeodeObjectType, ViewerObjectType
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
-from typing import List, Optional
+from typing import List
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
@@ -32,12 +32,12 @@ class HorizonStackResponse(DataClassJsonMixin):
     name: str
     native_file: str
     viewer_object_type: ViewerObjectType
-    binary_light_viewable: Optional[str] = None
-    collection_components: Optional[List[CollectionComponent]] = None
-    crs: Optional[CRS] = None
-    mesh_components: Optional[List[MeshComponent]] = None
-    nb_vertices: Optional[int] = None
-    viewable_file: Optional[str] = None
+    binary_light_viewable: str | None = None
+    collection_components: List[CollectionComponent] | None = None
+    crs: CRS | None = None
+    mesh_components: List[MeshComponent] | None = None
+    nb_vertices: int | None = None
+    viewable_file: str | None = None
 
 
 horizon_stack_route = Route(

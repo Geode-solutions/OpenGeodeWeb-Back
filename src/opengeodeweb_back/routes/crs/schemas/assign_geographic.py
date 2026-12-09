@@ -2,7 +2,7 @@ from opengeodeweb_microservice.schema_types import DataId
 from opengeodeweb_back.schema_types import CRS
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
-from typing import Optional, List
+from typing import List
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
@@ -18,8 +18,8 @@ class AssignGeographic(DataClassJsonMixin):
     code: str
     id: DataId
     name: str
-    linked_ids: Optional[List[DataId]] = None
-    only_plausible: Optional[bool] = None
+    linked_ids: List[DataId] | None = None
+    only_plausible: bool | None = None
 
 
 @dataclass
@@ -28,9 +28,9 @@ class Linked(DataClassJsonMixin):
         print_dataclass(self)
 
     id: DataId
-    crs: Optional[CRS] = None
-    implausible: Optional[bool] = None
-    unsupported: Optional[bool] = None
+    crs: CRS | None = None
+    implausible: bool | None = None
+    unsupported: bool | None = None
 
 
 @dataclass
@@ -38,10 +38,10 @@ class AssignGeographicResponse(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
-    crs: Optional[CRS] = None
-    implausible: Optional[bool] = None
-    linked: Optional[List[Linked]] = None
-    unsupported: Optional[bool] = None
+    crs: CRS | None = None
+    implausible: bool | None = None
+    linked: List[Linked] | None = None
+    unsupported: bool | None = None
 
 
 assign_geographic_route = Route(
