@@ -49,10 +49,9 @@ DUMMY_GEODE_ID = "00000000-0000-0000-0000-000000000000"
 def test_allowed_files(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/allowed_files"
 
-    def get_full_data() -> test_utils.JsonData:
-        return {}
+    full_data: test_utils.JsonData = {}
 
-    json = get_full_data()
+    json = full_data
     response = client.post(route, json=json)
     assert response.status_code == 200
     extensions = response.get_json()["data_extensions"]
@@ -64,19 +63,18 @@ def test_allowed_files(client: FlaskClient) -> None:
     assert "pvd" not in extensions
 
     # Test all params
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_allowed_objects(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/allowed_objects"
 
-    def get_full_data() -> test_utils.JsonData:
-        return {
-            "filename": "corbi.og_brep",
-        }
+    full_data: test_utils.JsonData = {
+        "filename": "corbi.og_brep",
+    }
 
     # Normal test with filename 'corbi.og_brep'
-    response = client.post(route, json=get_full_data())
+    response = client.post(route, json=full_data)
     assert response.status_code == 200
     allowed_objects = response.get_json()["allowed_objects"]
     assert type(allowed_objects) is dict
@@ -87,7 +85,7 @@ def test_allowed_objects(client: FlaskClient) -> None:
     assert response.get_json()["objects_to_load"] == ["BRep"]
 
     # Test all params
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_allowed_objects_multi_content(client: FlaskClient) -> None:
@@ -188,13 +186,12 @@ def test_upload_file_chunked_invalid_chunk_index(client: FlaskClient) -> None:
 def test_data_missing_files(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/data_missing_files"
 
-    def get_full_data() -> test_utils.JsonData:
-        return {
-            "geode_object_type": "BRep",
-            "filename": "test.og_brep",
-        }
+    full_data: test_utils.JsonData = {
+        "geode_object_type": "BRep",
+        "filename": "test.og_brep",
+    }
 
-    json = get_full_data()
+    json = full_data
     response = client.post(route, json=json)
     assert response.status_code == 200
     has_missing_files = response.get_json()["has_missing_files"]
@@ -205,7 +202,7 @@ def test_data_missing_files(client: FlaskClient) -> None:
     assert type(additional_files) is list
 
     # Test all params
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_validate_object(client: FlaskClient) -> None:
@@ -235,13 +232,12 @@ def test_validate_invalid_object(client: FlaskClient) -> None:
 def test_geode_objects_and_output_extensions(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/geode_objects_and_output_extensions"
 
-    def get_full_data() -> test_utils.JsonData:
-        return {
-            "geode_object_type": "BRep",
-            "filename": "corbi.og_brep",
-        }
+    full_data: test_utils.JsonData = {
+        "geode_object_type": "BRep",
+        "filename": "corbi.og_brep",
+    }
 
-    response = client.post(route, json=get_full_data())
+    response = client.post(route, json=full_data)
 
     assert response.status_code == 200
     geode_objects_and_output_extensions = response.get_json()["geode_objects_and_output_extensions"]
@@ -252,7 +248,7 @@ def test_geode_objects_and_output_extensions(client: FlaskClient) -> None:
             assert type(value) is bool
 
     # Test all params
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_save_viewable_file(client: FlaskClient) -> None:
@@ -549,10 +545,9 @@ def test_geode_object_inheritance(client: FlaskClient) -> None:
     assert response.status_code == 400
 
     # Test all params
-    def get_full_data() -> test_utils.JsonData:
-        return {"geode_object_type": "BRep"}
+    full_data: test_utils.JsonData = {"geode_object_type": "BRep"}
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_model_components(client: FlaskClient) -> None:
@@ -749,10 +744,9 @@ def test_model_component_vertex_attribute_names(client: FlaskClient) -> None:
     response = client.post(route, json={"id": model_id, "component_ids": corner_ids})
     assert_attributes_response(response)
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"id": model_id, "component_ids": corner_ids}
+    full_data: test_utils.JsonData = {"id": model_id, "component_ids": corner_ids}
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_model_component_edge_attribute_names(client: FlaskClient) -> None:
@@ -765,10 +759,9 @@ def test_model_component_edge_attribute_names(client: FlaskClient) -> None:
     response = client.post(route, json={"id": model_id, "component_ids": line_ids})
     assert_attributes_response(response)
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"id": model_id, "component_ids": line_ids}
+    full_data: test_utils.JsonData = {"id": model_id, "component_ids": line_ids}
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_model_component_polygon_attribute_names(client: FlaskClient) -> None:
@@ -781,10 +774,9 @@ def test_model_component_polygon_attribute_names(client: FlaskClient) -> None:
     response = client.post(route, json={"id": model_id, "component_ids": surface_ids})
     assert_attributes_response(response)
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"id": model_id, "component_ids": surface_ids}
+    full_data: test_utils.JsonData = {"id": model_id, "component_ids": surface_ids}
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_model_component_polyhedron_attribute_names(client: FlaskClient) -> None:
@@ -797,10 +789,9 @@ def test_model_component_polyhedron_attribute_names(client: FlaskClient) -> None
     response = client.post(route, json={"id": model_id, "component_ids": block_ids})
     assert_attributes_response(response)
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"id": model_id, "component_ids": block_ids}
+    full_data: test_utils.JsonData = {"id": model_id, "component_ids": block_ids}
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_extract_valid_attribute_values_with_sentinel_no_value() -> None:
@@ -914,10 +905,9 @@ def test_polyhedron_attribute_range(client: FlaskClient) -> None:
     assert response.get_json()["max_values"] == [6.0]
     assert isinstance(response.get_json()["no_data"], bool)
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"id": data_id, "attribute_name": "toto_on_polyhedra"}
+    full_data: test_utils.JsonData = {"id": data_id, "attribute_name": "toto_on_polyhedra"}
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_upload_file_relative_path(client: FlaskClient) -> None:
@@ -983,15 +973,14 @@ def test_time_series_missing_files_outside_folder(client: FlaskClient) -> None:
 def test_time_series_allowed_objects(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/time_series_allowed_objects"
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"filename": "time_series/time_series.pvd"}
+    full_data: test_utils.JsonData = {"filename": "time_series/time_series.pvd"}
 
-    response = client.post(route, json=get_full_data())
+    response = client.post(route, json=full_data)
     assert response.status_code == 200
     allowed_objects = response.get_json()["allowed_objects"]
     assert allowed_objects == ["BRep"]
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_vertex_attribute_range_time_series(client: FlaskClient) -> None:
@@ -1040,10 +1029,9 @@ def test_apply_time_series(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/apply_time_series"
     model_id, by_type = load_brep_components(client)
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"id": model_id, "filename": "time_series/time_series.pvd"}
+    full_data: test_utils.JsonData = {"id": model_id, "filename": "time_series/time_series.pvd"}
 
-    response = client.post(route, json=get_full_data())
+    response = client.post(route, json=full_data)
     assert response.status_code == 200
 
     response = client.post(
@@ -1058,7 +1046,7 @@ def test_apply_time_series(client: FlaskClient) -> None:
     assert len(pressure) == 1
     assert pressure[0]["time_steps"] == [0.0, 1.0]
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_apply_time_series_errors(client: FlaskClient) -> None:
@@ -1114,10 +1102,9 @@ def test_model_physical_properties(client: FlaskClient, physical_properties_brep
         assert component["min_values"] == [None, 0.0, None]
         assert component["max_values"] == [None, 0.0, None]
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"id": model_id}
+    full_data: test_utils.JsonData = {"id": model_id}
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_model_physical_properties_without_any(client: FlaskClient) -> None:

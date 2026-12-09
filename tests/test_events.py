@@ -5,7 +5,7 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
-from tests.event_helpers import CHUNK_TIMEOUT_SECONDS, chunk, read_next_chunk
+from tests.event_helpers import CHUNK_TIMEOUT_SECONDS, chunk, read_all_events, read_next_chunk
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
@@ -34,13 +34,8 @@ def test_stream_closes_once_server_timed_out(client: FlaskClient) -> None:
     app.config["LAST_PING_TIME"] = 0
     finished = threading.Event()
 
-    def read_all() -> None:
-        for _ in client.get("/events").iter_encoded():
-            pass
-        finished.set()
-
     try:
-        threading.Thread(target=read_all, daemon=True).start()
+        threading.Thread(target=read_all_events, args=(client, finished), daemon=True).start()
         assert finished.wait(timeout=CHUNK_TIMEOUT_SECONDS)
     finally:
         app.config.pop("EVENTS_KEEP_ALIVE_SECONDS")

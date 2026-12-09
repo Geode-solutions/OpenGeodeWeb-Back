@@ -17,6 +17,12 @@ from opengeodeweb_back import native_save
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
+from tests.native_atomic_write_helpers import (
+    StrPath,
+    refusing_unlink,
+    replace_always_refused,
+    replace_refused_first,
+)
 from tests.native_save_helpers import (
     ASSIGN_ROUTE,
     LAMBERT,
@@ -30,8 +36,6 @@ from tests.native_save_helpers import (
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
-
-StrPath = str | os.PathLike[str]
 
 
 def test_resave_keeps_previous_file_until_written(
@@ -95,10 +99,6 @@ def test_write_native_cleanup_failure_keeps_save_error(
     mid_write.error = RuntimeError("disk exploded")
     mid_write.release.set()
 
-    def refusing_unlink(_path: Path, *, missing_ok: bool = False) -> None:  # noqa: ARG001
-        msg = "temporary file in use"
-        raise PermissionError(msg)
-
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", refusing_unlink)
         with pytest.raises(RuntimeError, match="disk exploded"):
@@ -118,20 +118,10 @@ def test_write_native_retries_refused_replace(
     imported: ImportedData, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Windows refuses to replace a file a reader has open: the replace is retried."""
-    original_replace = os.replace
-    refusals = 2
-
-    def refusing_replace(source: StrPath, destination: StrPath) -> None:
-        nonlocal refusals
-        if refusals > 0:
-            refusals -= 1
-            msg = "file in use"
-            raise PermissionError(msg)
-        original_replace(source, destination)
-
-    monkeypatch.setattr(os, "replace", refusing_replace)
+    refusals: list[StrPath] = []
+    monkeypatch.setattr(os, "replace", replace_refused_first(2, refusals, os.replace))
     saved = native_save.write_native(surface_of_file("renamed"), str(imported.native_path))
-    assert refusals == 0
+    assert len(refusals) == 2
     assert saved == [str(imported.native_path)]
     assert loaded_name(imported.native_path) == "renamed"
     assert imported.temporary_files() == []
@@ -141,21 +131,14 @@ def test_write_native_gives_up_refused_replace(
     imported: ImportedData, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A replace refused until the timeout fails, leaving the previous file intact."""
-    attempts = 0
-
-    def refusing_replace(_source: StrPath, _destination: StrPath) -> None:
-        nonlocal attempts
-        attempts += 1
-        msg = "file in use"
-        raise PermissionError(msg)
-
+    attempts: list[StrPath] = []
     monkeypatch.setattr(native_save, "NATIVE_REPLACE_TIMEOUT", 0.2)
-    monkeypatch.setattr(os, "replace", refusing_replace)
+    monkeypatch.setattr(os, "replace", replace_always_refused(attempts))
     start = time.monotonic()
     with pytest.raises(PermissionError, match="file in use"):
         native_save.write_native(surface_of_file("renamed"), str(imported.native_path))
     assert time.monotonic() - start >= 0.2
-    assert attempts > 1
+    assert len(attempts) > 1
     assert imported.native_path.read_bytes() == imported.content
     assert imported.temporary_files() == []
 

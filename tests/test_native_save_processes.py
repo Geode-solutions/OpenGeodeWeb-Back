@@ -4,7 +4,7 @@ from __future__ import annotations
 
 # Standard library imports
 import contextlib
-import errno
+import functools
 import logging
 import multiprocessing
 import multiprocessing.connection
@@ -46,17 +46,27 @@ from tests.native_save_helpers import (
     load_in_app,
     local_entry,
     owner_lock_file,
+    refusing_read,
     task_owner,
     task_rows,
 )
-from tests.native_save_process_helpers import CHILD_TIMEOUT, Processes, forked_child
+from tests.native_save_process_helpers import (
+    CHILD_TIMEOUT,
+    Processes,
+    counting_refused_reads,
+    failing_surface_save,
+    forked_child,
+    refusing_lock,
+    remove_data,
+    wait_all_saved,
+    wait_saved,
+)
 
 if TYPE_CHECKING:
     import threading
-    from collections.abc import Callable, Collection
+    from collections.abc import Callable
 
     from flask.testing import FlaskClient
-    from opengeodeweb_microservice.database.background_task import BackgroundTaskKind
 
 
 OTHER_ERROR = "disk exploded in the other process"
@@ -152,13 +162,7 @@ def test_remove_data_folder_waits_for_save_of_other_process(
     data_id = second.imported_id()
     folder = data_folder(client, data_id)
     assert folder.is_dir()
-
-    def remove() -> None:
-        with client.application.app_context():
-            utils_functions.remove_data_folder(data_id)
-            connection.get_session().commit()
-
-    removal = in_thread(processes.threads, remove)
+    removal = in_thread(processes.threads, functools.partial(remove_data, client, data_id))
     assert removal.is_running_after(STILL_RUNNING_DELAY), (
         f"removal did not wait for the native save: {removal.outcome}"
     )
@@ -274,11 +278,7 @@ def test_owner_lock_not_checkable_counts_as_running(
     lock = owner_lock_file(client, owner)
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.touch()
-
-    def no_locks(_fd: int) -> bool:
-        raise OSError(errno.ENOLCK, "No locks available")
-
-    monkeypatch.setattr(native_save, "_try_lock", no_locks)
+    monkeypatch.setattr(native_save, "_try_lock", refusing_lock)
     data_id = uuid.uuid4().hex
     commit_task(data_id, "pending", owner=owner)
     try:
@@ -349,12 +349,7 @@ def test_wait_all_waits_for_pending_task(
     """wait_all_native_saved returns once the task of another process is done."""
     data_id = uuid.uuid4().hex
     task_id = commit_task(data_id, "pending")
-
-    def wait_all() -> None:
-        with client.application.app_context():
-            native_save.wait_all_native_saved()
-
-    waiting = in_thread(no_tasks, wait_all)
+    waiting = in_thread(no_tasks, functools.partial(wait_all_saved, client))
     assert waiting.is_running_after(STILL_RUNNING_DELAY)
     with connection.new_session() as session, session.begin():
         session.execute(delete(BackgroundTask).where(BackgroundTask.id == task_id))
@@ -488,12 +483,7 @@ def test_failure_kept_while_its_task_is_current(
     """A recorded failure whose task is still the one of the data is retried, and answers 500
     when the retry fails too."""
     data_id = import_with_failed_save(client, monkeypatch)
-
-    def failing_save(_self: GeodeTriangulatedSurface3D, _filename: str) -> list[str]:
-        msg = "disk still exploded"
-        raise RuntimeError(msg)
-
-    monkeypatch.setattr(GeodeTriangulatedSurface3D, "save", failing_save)
+    monkeypatch.setattr(GeodeTriangulatedSurface3D, "save", failing_surface_save)
     with client.application.app_context():
         description = abort_description(lambda: native_save.wait_native_saved(data_id))
     assert description == f"Native file of {data_id} could not be saved: disk still exploded"
@@ -511,27 +501,13 @@ def test_wait_polls_through_locked_reads(
     engine = create_engine(f"sqlite:///{database_path}", connect_args={"timeout": 0.05})
     monkeypatch.setattr(background_task, "new_session", lambda: Session(engine))
     refused: list[str] = []
-    read_tasks = BackgroundTask.read_committed
-
-    def counted_read(
-        kind: BackgroundTaskKind, data_ids: Collection[str] | None
-    ) -> list[BackgroundTask]:
-        try:
-            return read_tasks(kind, data_ids)
-        except OperationalError as error:
-            refused.append(str(error))
-            raise
-
+    counted_read = counting_refused_reads(refused, BackgroundTask.read_committed)
     monkeypatch.setattr(BackgroundTask, "read_committed", staticmethod(counted_read))
-
-    def wait() -> None:
-        with client.application.app_context():
-            native_save.wait_native_saved(data_id)
 
     try:
         with contextlib.closing(sqlite3.connect(database_path, isolation_level=None)) as lock:
             lock.execute("BEGIN EXCLUSIVE")
-            waiting = in_thread(no_tasks, wait)
+            waiting = in_thread(no_tasks, functools.partial(wait_saved, client, data_id))
             assert waiting.is_running_after(STILL_RUNNING_DELAY), waiting.outcome
             lock.execute("DELETE FROM background_tasks WHERE id = ?", (task_id,))
             lock.execute("COMMIT")
@@ -557,10 +533,6 @@ def test_wait_all_never_passes_on_unread_tasks(
     monkeypatch.setattr(native_save, "time", fake_time)
 
     locked = database_locked_error()
-
-    def locked_read(_kind: object, _data_ids: object) -> list[BackgroundTask]:
-        raise locked
-
-    monkeypatch.setattr(BackgroundTask, "read_committed", staticmethod(locked_read))
+    monkeypatch.setattr(BackgroundTask, "read_committed", staticmethod(refusing_read(locked)))
     with client.application.app_context(), pytest.raises(OperationalError):
         native_save.wait_all_native_saved()

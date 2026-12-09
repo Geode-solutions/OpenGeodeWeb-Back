@@ -5,6 +5,9 @@ from __future__ import annotations
 # Standard library imports
 from typing import TYPE_CHECKING
 
+# Third party imports
+import opengeode as og
+
 # Local application imports
 from opengeodeweb_back import geode_functions
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
@@ -76,3 +79,12 @@ def active_crs(client: FlaskClient, data_id: str) -> dict[str, str] | None:
         .get_json()
         .get("crs_info")
     )
+
+
+def frame(*xy: tuple[float, float]) -> list[og.Point2D]:
+    return [og.Point2D([x, y]) for x, y in xy]
+
+
+def raise_unreadable_crs(*_args: object) -> None:
+    msg = "unreadable CRS"
+    raise RuntimeError(msg)

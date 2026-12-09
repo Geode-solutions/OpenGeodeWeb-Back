@@ -5,7 +5,9 @@ from __future__ import annotations
 # Standard library imports
 import io
 import json
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from email.message import Message
 from typing import TYPE_CHECKING, Self
@@ -17,6 +19,8 @@ from PIL import Image
 from opengeodeweb_back.basemap import basemap_providers, basemap_tiles
 
 if TYPE_CHECKING:
+    import threading
+    from collections.abc import Callable
     from pathlib import Path
 
     import pytest
@@ -100,3 +104,82 @@ def two_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setitem(basemap_providers.SOURCES, "geology_continental", continental)
     tile = tile_image("RGB", (200, 120, 40), "PNG")
     monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_k: Answer(tile))
+
+
+# Fake urlopen of the geology tile servers
+def recording_answer(
+    calls: list[str], content: bytes
+) -> Callable[[urllib.request.Request], Answer]:
+    def answer(request: urllib.request.Request, **_kwargs: object) -> Answer:
+        calls.append(request.full_url)
+        return Answer(content)
+
+    return answer
+
+
+def refusing_once(refused: set[str], content: bytes) -> Callable[[urllib.request.Request], Answer]:
+    def once_refused(request: urllib.request.Request, **_kwargs: object) -> Answer:
+        if request.full_url not in refused:
+            refused.add(request.full_url)
+            raise too_many_requests(request.full_url)
+        return Answer(content)
+
+    return once_refused
+
+
+def always_refused(request: urllib.request.Request, **_kwargs: object) -> Answer:
+    raise too_many_requests(request.full_url)
+
+
+def down_after_one(calls: list[str], content: bytes) -> Callable[[urllib.request.Request], Answer]:
+    def answer_once(request: urllib.request.Request, **_kwargs: object) -> Answer:
+        calls.append(request.full_url)
+        if len(calls) > 1:
+            raise TimeoutError
+        return Answer(content)
+
+    return answer_once
+
+
+def maintenance_page(calls: list[str]) -> Callable[[urllib.request.Request], Answer]:
+    def maintenance(request: urllib.request.Request, **_kwargs: object) -> Answer:
+        calls.append(request.full_url)
+        return Answer(b"<html>Maintenance</html>")
+
+    return maintenance
+
+
+def flaky_server(calls: list[str]) -> Callable[[urllib.request.Request], Answer]:
+    def flaky(request: urllib.request.Request, **_kwargs: object) -> Answer:
+        calls.append(request.full_url)
+        # Every third request is a 404: the server is up, the failures are never in a row
+        if len(calls) % basemap_tiles.BREAKER_FAILURES == 0:
+            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), None)
+        raise TimeoutError
+
+    return flaky
+
+
+def recording_hosts_together(
+    lock: threading.Lock, running: list[str], together: set[frozenset[str]], content: bytes
+) -> Callable[[urllib.request.Request], Answer]:
+    def slow(request: urllib.request.Request, **_kwargs: object) -> Answer:
+        host = urllib.parse.urlparse(request.full_url).netloc
+        with lock:
+            running.append(host)
+            together.add(frozenset(running))
+        time.sleep(0.05)
+        with lock:
+            running.remove(host)
+        return Answer(content)
+
+    return slow
+
+
+def national_down(content: bytes) -> Callable[[urllib.request.Request], Answer]:
+    def answer_continental(request: urllib.request.Request, **_kwargs: object) -> Answer:
+        if "national" in request.full_url:
+            raise TimeoutError
+        return Answer(content)
+
+    return answer_continental

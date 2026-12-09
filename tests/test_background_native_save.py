@@ -4,11 +4,11 @@ from __future__ import annotations
 
 # Standard library imports
 import contextlib
+import functools
 import logging
 import os
 import sqlite3
 import threading
-import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -26,6 +26,14 @@ from opengeodeweb_back import geode_functions
 from opengeodeweb_back import native_save as native_save_module
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
+)
+from tests.background_native_save_helpers import (
+    always_failing_finish,
+    closing_then_ending_save,
+    finishing_after_one_refusal,
+    recording_closed_database,
+    recording_exit,
+    resave_at_once,
 )
 from tests.native_save_helpers import (
     ASSIGN_ROUTE,
@@ -51,6 +59,7 @@ from tests.native_save_helpers import (
     local_entry,
     no_table_error,
     owner_lock_file,
+    refusing_read,
     registered,
     saved_item,
     start_import,
@@ -320,12 +329,7 @@ def test_resaves_of_one_data_never_overlap(client: FlaskClient, native_save: Nat
         native_path = geode_functions.data_file_path(item["id"], NATIVE_FILE)
     geode_object = surface_of_file()
     start = threading.Barrier(2)
-
-    def resave() -> None:
-        start.wait(TIMEOUT)
-        with client.application.app_context():
-            native_save_module.save_native_in_background(geode_object, item["id"], native_path)
-
+    resave = functools.partial(resave_at_once, start, client, geode_object, item["id"], native_path)
     resaves = [in_thread(native_save.threads, resave) for _ in range(2)]
     for call in resaves:
         call.result()
@@ -518,11 +522,7 @@ def test_failed_import_keeps_its_error_while_reads_are_locked(
     monkeypatch.setattr(native_save_module, "NATIVE_SAVE_WAIT_TIMEOUT", STILL_RUNNING_DELAY)
 
     locked = database_locked_error()
-
-    def locked_read(_kind: object, _data_ids: object) -> list[BackgroundTask]:
-        raise locked
-
-    monkeypatch.setattr(BackgroundTask, "read_committed", staticmethod(locked_read))
+    monkeypatch.setattr(BackgroundTask, "read_committed", staticmethod(refusing_read(locked)))
     native_save.release_all()
     with caplog.at_level(logging.WARNING):
         response, created = import_failing_after_first_object(client, monkeypatch)
@@ -642,24 +642,16 @@ def test_import_records_no_outcome_while_database_closed(
     closed: list[bool] = []
     recording = threading.Condition()
     original_record = native_save_module._record_native_save_outcome  # noqa: SLF001
-
-    def record(data_id: str, recorded_entry: native_save_module._NativeSave) -> None:
-        with recording:
-            closed.append(connection._state.engine is None)  # noqa: SLF001
-            recording.notify_all()
-        original_record(data_id, recorded_entry)
-
-    monkeypatch.setattr(native_save_module, "_record_native_save_outcome", record)
-    original_close = connection.close_database
-
-    def close_then_end_save() -> None:
-        original_close()
-        native_save.release_all()
-        assert entry.future.exception(TIMEOUT) is None
-        # Time for the outcome to be recorded, if it were not held
-        time.sleep(STILL_RUNNING_DELAY)
-
-    monkeypatch.setattr(connection, "close_database", close_then_end_save)
+    monkeypatch.setattr(
+        native_save_module,
+        "_record_native_save_outcome",
+        recording_closed_database(closed, recording, original_record),
+    )
+    monkeypatch.setattr(
+        connection,
+        "close_database",
+        closing_then_ending_save(connection.close_database, native_save, entry),
+    )
     import_project(client, tmp_path, with_tasks=False)
     with recording:
         assert recording.wait_for(lambda: closed, TIMEOUT)
@@ -717,12 +709,7 @@ def test_kill_records_outcomes_before_exit(
     item = saved_item(client, native_save)
     exits: list[tuple[int, list[TaskRow]]] = []
     exited = threading.Event()
-
-    def fake_exit(code: int) -> None:
-        exits.append((code, task_rows(item["id"])))
-        exited.set()
-
-    monkeypatch.setattr(os, "_exit", fake_exit)
+    monkeypatch.setattr(os, "_exit", recording_exit(exits, exited, item["id"]))
     response = client.post(KILL_ROUTE, json={})
     assert response.status_code == 200
     assert not exited.wait(KILL_DELAY + STILL_RUNNING_DELAY), "exited before the recording"
@@ -760,14 +747,11 @@ def test_table_locked_write_is_retried(
     original_finish = BackgroundTask.record_finished
     locked = table_locked_error()
     attempts: list[str] = []
-
-    def finish(task_id: str) -> None:
-        attempts.append(task_id)
-        if len(attempts) == 1:
-            raise locked
-        original_finish(task_id)
-
-    monkeypatch.setattr(BackgroundTask, "record_finished", staticmethod(finish))
+    monkeypatch.setattr(
+        BackgroundTask,
+        "record_finished",
+        staticmethod(finishing_after_one_refusal(attempts, locked, original_finish)),
+    )
     item = saved_item(client, native_save)
     wait_task_rows(item["id"], lambda rows: not rows)
     assert len(attempts) == 2
@@ -783,12 +767,9 @@ def test_other_operational_error_is_not_retried(
     """An OperationalError that is no lock is logged once: the outcome is not written again."""
     failure = no_table_error()
     attempts: list[str] = []
-
-    def finish(task_id: str) -> None:
-        attempts.append(task_id)
-        raise failure
-
-    monkeypatch.setattr(BackgroundTask, "record_finished", staticmethod(finish))
+    monkeypatch.setattr(
+        BackgroundTask, "record_finished", staticmethod(always_failing_finish(attempts, failure))
+    )
     with caplog.at_level(logging.ERROR):
         item = saved_item(client, native_save)
         assert native_save_module.drain_native_save_records()

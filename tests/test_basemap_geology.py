@@ -4,11 +4,9 @@ from __future__ import annotations
 import dataclasses
 import math
 import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from email.message import Message
 from typing import TYPE_CHECKING
 
 # Third party imports
@@ -17,13 +15,19 @@ import pytest
 # Local application imports
 from opengeodeweb_back.basemap import basemap_providers, basemap_tiles, geology_registry
 from tests.geology_helpers import (
-    Answer,
+    always_refused,
+    down_after_one,
+    flaky_server,
     geology_source,
+    maintenance_page,
+    national_down,
     one_tile,
     paused_clock,
+    recording_answer,
+    recording_hosts_together,
+    refusing_once,
     registry,
     tile_image,
-    too_many_requests,
     two_sources,
 )
 
@@ -200,11 +204,7 @@ def test_empty_tile_is_missing_and_not_asked_again(
     white = tile_image("RGB", (255, 255, 255), "JPEG")
     calls: list[str] = []
 
-    def answer(request: urllib.request.Request, **_kwargs: object) -> Answer:
-        calls.append(request.full_url)
-        return Answer(white)
-
-    monkeypatch.setattr(urllib.request, "urlopen", answer)
+    monkeypatch.setattr(urllib.request, "urlopen", recording_answer(calls, white))
     assert not any(basemap_tiles.fetch_tiles("geology_t", WHOLE_WORLD).values())
     basemap_tiles.fetch_tiles("geology_t", WHOLE_WORLD)
     assert len(calls) == 4
@@ -217,13 +217,7 @@ def test_too_many_requests_waits_then_retries(
     tile = tile_image("RGB", (200, 120, 40), "PNG")
     refused: set[str] = set()
 
-    def once_refused(request: urllib.request.Request, **_kwargs: object) -> Answer:
-        if request.full_url not in refused:
-            refused.add(request.full_url)
-            raise too_many_requests(request.full_url)
-        return Answer(tile)
-
-    monkeypatch.setattr(urllib.request, "urlopen", once_refused)
+    monkeypatch.setattr(urllib.request, "urlopen", refusing_once(refused, tile))
     assert all(basemap_tiles.fetch_tiles("geology_t", WHOLE_WORLD).values())
 
 
@@ -231,9 +225,6 @@ def test_persistent_too_many_requests_is_a_missing_tile(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     geology_source(monkeypatch, tmp_path)
-
-    def always_refused(request: urllib.request.Request, **_kwargs: object) -> Answer:
-        raise too_many_requests(request.full_url)
 
     monkeypatch.setattr(urllib.request, "urlopen", always_refused)
     assert not any(basemap_tiles.fetch_tiles("geology_t", WHOLE_WORLD).values())
@@ -250,13 +241,7 @@ def test_a_failing_source_is_paused_then_tried_again(
     tile = tile_image("RGB", (200, 120, 40), "PNG")
     calls: list[str] = []
 
-    def down_after_one(request: urllib.request.Request, **_kwargs: object) -> Answer:
-        calls.append(request.full_url)
-        if len(calls) > 1:
-            raise TimeoutError
-        return Answer(tile)
-
-    monkeypatch.setattr(urllib.request, "urlopen", down_after_one)
+    monkeypatch.setattr(urllib.request, "urlopen", down_after_one(calls, tile))
     assert one_tile(0)[(0, 0)] == tile
     for x in range(1, basemap_tiles.BREAKER_FAILURES + 3):
         assert one_tile(x) == {(x, 0): None}
@@ -279,11 +264,7 @@ def test_a_maintenance_page_counts_as_a_failure(
     paused_clock(monkeypatch)
     calls: list[str] = []
 
-    def maintenance(request: urllib.request.Request, **_kwargs: object) -> Answer:
-        calls.append(request.full_url)
-        return Answer(b"<html>Maintenance</html>")
-
-    monkeypatch.setattr(urllib.request, "urlopen", maintenance)
+    monkeypatch.setattr(urllib.request, "urlopen", maintenance_page(calls))
     for x in range(basemap_tiles.BREAKER_FAILURES + 2):
         one_tile(x)
     assert len(calls) == basemap_tiles.BREAKER_FAILURES
@@ -294,14 +275,7 @@ def test_a_tile_not_found_is_not_a_failure(monkeypatch: pytest.MonkeyPatch, tmp_
     paused_clock(monkeypatch)
     calls: list[str] = []
 
-    def flaky(request: urllib.request.Request, **_kwargs: object) -> Answer:
-        calls.append(request.full_url)
-        # Every third request is a 404: the server is up, the failures are never in a row
-        if len(calls) % basemap_tiles.BREAKER_FAILURES == 0:
-            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), None)
-        raise TimeoutError
-
-    monkeypatch.setattr(urllib.request, "urlopen", flaky)
+    monkeypatch.setattr(urllib.request, "urlopen", flaky_server(calls))
     for x in range(3 * basemap_tiles.BREAKER_FAILURES):
         one_tile(x)
     assert len(calls) == 3 * basemap_tiles.BREAKER_FAILURES
@@ -340,17 +314,9 @@ def test_the_next_source_is_asked_at_the_same_time(
     running: list[str] = []
     together: set[frozenset[str]] = set()
 
-    def slow(request: urllib.request.Request, **_kwargs: object) -> Answer:
-        host = urllib.parse.urlparse(request.full_url).netloc
-        with lock:
-            running.append(host)
-            together.add(frozenset(running))
-        time.sleep(0.05)
-        with lock:
-            running.remove(host)
-        return Answer(tile)
-
-    monkeypatch.setattr(urllib.request, "urlopen", slow)
+    monkeypatch.setattr(
+        urllib.request, "urlopen", recording_hosts_together(lock, running, together, tile)
+    )
     images = basemap_tiles.fetch_layers([GEOLOGY_LAYER], WHOLE_WORLD)
     # Both sources were downloading at once, and the national one still wins its tiles
     assert frozenset({"national.test", "continental.test"}) in together
@@ -364,12 +330,7 @@ def test_a_failing_source_leaves_its_tiles_to_the_next(
     two_sources(monkeypatch, tmp_path)
     tile = tile_image("RGB", (200, 120, 40), "PNG")
 
-    def national_down(request: urllib.request.Request, **_kwargs: object) -> Answer:
-        if "national" in request.full_url:
-            raise TimeoutError
-        return Answer(tile)
-
-    monkeypatch.setattr(urllib.request, "urlopen", national_down)
+    monkeypatch.setattr(urllib.request, "urlopen", national_down(tile))
     images = basemap_tiles.fetch_layers([GEOLOGY_LAYER], WHOLE_WORLD)
     assert list(images) == ["geology_continental"]
     assert len(images["geology_continental"]) == 4

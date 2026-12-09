@@ -30,3 +30,9 @@ def chunk(result: queue.Queue[bytes]) -> str | None:
         return result.get(timeout=CHUNK_TIMEOUT_SECONDS).decode()
     except queue.Empty:
         return None
+
+
+def read_all_events(client: FlaskClient, finished: threading.Event) -> None:
+    for _ in client.get("/events").iter_encoded():
+        pass
+    finished.set()

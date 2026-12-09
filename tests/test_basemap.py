@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 # Standard library imports
-import http.client
 import io
 import logging
 import shutil
@@ -11,7 +10,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from email.message import Message
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -33,7 +31,12 @@ from tests.basemap_helpers import (
     PARIS_BOUNDS,
     TILES_FOLDER,
     build,
+    counting_slow_requests,
+    hanging_until,
+    recording_not_found,
+    recording_user_agent,
     serve,
+    truncated_download,
 )
 
 if TYPE_CHECKING:
@@ -124,11 +127,7 @@ def test_failing_cache_write_still_returns_the_tile(
 
 @pytest.mark.usefixtures("local_tiles")
 def test_truncated_download_is_a_missing_tile(monkeypatch: pytest.MonkeyPatch) -> None:
-    def truncated(*_args: object, **_kwargs: object) -> None:
-        partial = b""
-        raise http.client.IncompleteRead(partial)
-
-    monkeypatch.setattr(urllib.request, "urlopen", truncated)
+    monkeypatch.setattr(urllib.request, "urlopen", truncated_download)
     images = basemap_tiles.fetch_tiles("ign_orthophotos", WHOLE_WORLD)
     assert not any(images.values())
 
@@ -136,12 +135,7 @@ def test_truncated_download_is_a_missing_tile(monkeypatch: pytest.MonkeyPatch) -
 @pytest.mark.usefixtures("local_tiles")
 def test_tile_not_found_is_not_requested_again(monkeypatch: pytest.MonkeyPatch) -> None:
     requests: list[str] = []
-
-    def not_found(request: urllib.request.Request, timeout: float, context: object) -> None:  # noqa: ARG001
-        requests.append(request.full_url)
-        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), None)
-
-    monkeypatch.setattr(urllib.request, "urlopen", not_found)
+    monkeypatch.setattr(urllib.request, "urlopen", recording_not_found(requests))
     tiles = basemap_tiles.TileRange(1, 0, 0, 0, 0)
     assert basemap_tiles.fetch_tiles("ign_orthophotos", tiles) == {(0, 0): None}
     assert basemap_tiles.fetch_tiles("ign_orthophotos", tiles) == {(0, 0): None}
@@ -464,12 +458,7 @@ def test_tiles_are_requested_with_the_user_agent_and_certificates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sent: list[tuple[str | None, object]] = []
-
-    def capture(request: urllib.request.Request, timeout: float, context: object) -> None:  # noqa: ARG001
-        sent.append((request.get_header("User-agent"), context))
-        raise OSError
-
-    monkeypatch.setattr(urllib.request, "urlopen", capture)
+    monkeypatch.setattr(urllib.request, "urlopen", recording_user_agent(sent))
     monkeypatch.setenv("BASEMAP_CACHE_FOLDER", "/nonexistent")
     assert basemap_tiles.fetch_tiles("osm", basemap_tiles.TileRange(1, 0, 0, 0, 0)) == {
         (0, 0): None
@@ -483,18 +472,7 @@ def test_requests_to_one_host_are_limited(monkeypatch: pytest.MonkeyPatch) -> No
     lock = threading.Lock()
     running: dict[str, int] = {}
     peak: dict[str, int] = {}
-
-    def slow(request: urllib.request.Request, timeout: float, context: object) -> None:  # noqa: ARG001
-        host = urllib.parse.urlparse(request.full_url).netloc
-        with lock:
-            running[host] = running.get(host, 0) + 1
-            peak[host] = max(peak.get(host, 0), running[host])
-        time.sleep(0.02)
-        with lock:
-            running[host] -= 1
-        raise OSError
-
-    monkeypatch.setattr(urllib.request, "urlopen", slow)
+    monkeypatch.setattr(urllib.request, "urlopen", counting_slow_requests(lock, running, peak))
     serve(monkeypatch, Path("/nonexistent"), "https://tiles.example/{z}/{x}/{y}.png")
     sources = ["ign_orthophotos", "ign_roads", "osm"]
     layers = [basemap_providers.Layer((source,)) for source in sources]
@@ -504,12 +482,7 @@ def test_requests_to_one_host_are_limited(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_tiles_past_the_deadline_are_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     released = threading.Event()
-
-    def hanging(*_args: object, **_kwargs: object) -> None:
-        released.wait(5)
-        raise OSError
-
-    monkeypatch.setattr(urllib.request, "urlopen", hanging)
+    monkeypatch.setattr(urllib.request, "urlopen", hanging_until(released))
     monkeypatch.setattr(basemap_tiles, "FETCH_DEADLINE_SECONDS", 0.1)
     monkeypatch.setenv("BASEMAP_CACHE_FOLDER", "/nonexistent")
     start = time.monotonic()

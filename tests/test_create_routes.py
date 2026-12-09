@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 # Standard library imports
-import copy
 from typing import TYPE_CHECKING
 
 # Third party imports
@@ -34,7 +33,7 @@ def test_create_point(client: FlaskClient, point_data: test_utils.JsonData) -> N
     assert response_data["geode_object_type"] == "PointSet3D"
 
     # Test with missing parameters
-    test_utils.test_route_wrong_params(client, route, lambda: copy.deepcopy(point_data))
+    test_utils.test_route_wrong_params(client, route, point_data)
 
 
 def test_create_point_set_multiple(client: FlaskClient) -> None:
@@ -96,7 +95,7 @@ def test_create_curve(client: FlaskClient, curve_data: test_utils.JsonData) -> N
     assert response_data["geode_object_type"] == "EdgedCurve3D"
 
     # Test with missing parameters
-    test_utils.test_route_wrong_params(client, route, lambda: copy.deepcopy(curve_data))
+    test_utils.test_route_wrong_params(client, route, curve_data)
 
 
 def test_create_polygonal_surface(client: FlaskClient, surface_data: test_utils.JsonData) -> None:
@@ -121,7 +120,7 @@ def test_create_polygonal_surface(client: FlaskClient, surface_data: test_utils.
     assert response_data["geode_object_type"] == "PolygonalSurface3D"
 
     # Test with missing parameters
-    test_utils.test_route_wrong_params(client, route, lambda: copy.deepcopy(surface_data))
+    test_utils.test_route_wrong_params(client, route, surface_data)
 
 
 def test_create_horizon_stack(client: FlaskClient, horizon_stack_data: test_utils.JsonData) -> None:
@@ -142,7 +141,7 @@ def test_create_horizon_stack(client: FlaskClient, horizon_stack_data: test_util
     assert [horizon["name"] for horizon in info_data["horizons"]] == horizon_stack_data["horizons"]
     assert [unit["name"] for unit in info_data["units"]] == horizon_stack_data["unit_names"]
 
-    test_utils.test_route_wrong_params(client, route, lambda: copy.deepcopy(horizon_stack_data))
+    test_utils.test_route_wrong_params(client, route, horizon_stack_data)
 
 
 def test_create_horizon_stack_without_unit_names(client: FlaskClient) -> None:

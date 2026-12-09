@@ -34,14 +34,13 @@ from opengeodeweb_back.geode_objects.geode_tetrahedral_solid3d import (
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
-from tests.utils_functions_helpers import data_count, data_folders
+from tests.utils_functions_helpers import data_count, data_folders, failing_second_save
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from flask.testing import FlaskClient
 
-    from opengeodeweb_back.geode_objects.geode_object import GeodeObject
 
 base_dir = Path(__file__).resolve().parent
 data_dir = base_dir / "data"
@@ -475,14 +474,9 @@ def test_generate_files_from_file_rolls_back_on_failure(
 ) -> None:
     save_all = utils_functions.save_all_viewables_and_return_info
     calls: list[str] = []
-
-    def failing_save(geode_object: GeodeObject, data: Data, data_path: str) -> dict[str, object]:
-        calls.append(data.id)
-        if len(calls) == 2:
-            flask.abort(500, "Save failed")
-        return save_all(geode_object, data, data_path)
-
-    monkeypatch.setattr(utils_functions, "save_all_viewables_and_return_info", failing_save)
+    monkeypatch.setattr(
+        utils_functions, "save_all_viewables_and_return_info", failing_second_save(calls, save_all)
+    )
     app = client.application
     with app.app_context():
         nb_data = data_count()

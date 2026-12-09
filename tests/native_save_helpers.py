@@ -231,6 +231,15 @@ def no_table_error() -> OperationalError:
     return _sqlite_error(run)
 
 
+def refusing_read(error: OperationalError) -> Callable[[object, object], list[BackgroundTask]]:
+    """A read_committed of BackgroundTask always refused with error."""
+
+    def read(_kind: object, _data_ids: object) -> list[BackgroundTask]:
+        raise error
+
+    return read
+
+
 def local_entry(data_id: str) -> native_save._NativeSave | None:
     """The native save of data_id registered in this process, if any."""
     with native_save._native_saves_lock:  # noqa: SLF001
