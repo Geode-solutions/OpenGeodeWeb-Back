@@ -7,11 +7,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Third party imports
+import pytest
 from opengeodeweb_microservice.database.data_types import GeodeObjectType_values
 
 # Local application imports
 from opengeodeweb_back import geode_functions
 from opengeodeweb_back.geode_objects import geode_objects
+from opengeodeweb_back.geode_objects.geode_horizon_stack3d import GeodeHorizonStack3D
 from opengeodeweb_back.routes.schemas.allowed_objects import AllowedObject
 
 if TYPE_CHECKING:
@@ -24,6 +26,11 @@ output_folder = Path("./output").resolve()
 def test_geode_objects() -> None:
     for geode_object_type in GeodeObjectType_values:
         assert geode_object_type in geode_objects
+
+
+def test_horizon_stack_has_no_bounding_box_viewable() -> None:
+    with pytest.raises(NotImplementedError):
+        GeodeHorizonStack3D().save_bounding_box_viewable(str(output_folder / "bounding_box"))
 
 
 def test_input_output() -> None:

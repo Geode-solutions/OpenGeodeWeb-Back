@@ -97,7 +97,8 @@ class GeodeHorizonStack3D(GeodeModel):
 
     @override
     def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
-        return ""
+        msg = "HorizonStack3D is not viewable: it has no bounding box viewable"
+        raise NotImplementedError(msg)
 
     @override
     def mesh_components(self) -> ComponentRegistry:
