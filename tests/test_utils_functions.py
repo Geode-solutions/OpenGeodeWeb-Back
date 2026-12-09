@@ -19,7 +19,7 @@ from opengeodeweb_microservice.database.data import Data
 from werkzeug.exceptions import HTTPException
 
 # Local application imports
-from opengeodeweb_back import geode_functions, native_save, utils_functions
+from opengeodeweb_back import background_save, geode_functions, utils_functions
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_hybrid_solid3d import GeodeHybridSolid3D
 from opengeodeweb_back.geode_objects.geode_image import GeodeImage
@@ -208,7 +208,7 @@ def test_save_all_viewables_returns_bounding_box(client: FlaskClient) -> None:
         assert b'type="PolyData"' in bounding_box
         for component in result["mesh_components"]:
             assert "binary_light_viewable" not in component
-        utils_functions.wait_light_viewable_saved(result["id"])
+        background_save.wait_saved("save_light_viewable", result["id"])
         data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
         assert (data_path / "simplified_viewable.vtm").is_file()
         assert (data_path / "simplified_viewable").is_dir()
@@ -227,7 +227,7 @@ def test_save_all_viewables_saves_mesh_light_viewable(client: FlaskClient) -> No
 
         bounding_box = base64.b64decode(result["binary_light_viewable"], validate=True)
         assert b'type="PolyData"' in bounding_box
-        utils_functions.wait_light_viewable_saved(result["id"])
+        background_save.wait_saved("save_light_viewable", result["id"])
         data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
         assert (data_path / "simplified_viewable.vtp").is_file()
         data = Data.get(result["id"])
@@ -286,10 +286,10 @@ def test_generate_files_from_object(
 
         data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
         # The native file is saved in background
-        native_save.wait_native_saved(result["id"])
+        background_save.wait_saved("save_native", result["id"])
         assert (data_path / result["native_file"]).exists()
         assert (data_path / result["viewable_file"]).exists()
-        utils_functions.wait_light_viewable_saved(result["id"])
+        background_save.wait_saved("save_light_viewable", result["id"])
         assert (data_path / data.light_viewable_file).exists()
 
 
@@ -405,7 +405,7 @@ def test_generate_files_from_non_native_file_twice_shares_geode_id(
         # An unnamed single object takes the file stem
         assert first["name"] == "hat"
         # The native file is saved in background
-        native_save.wait_native_saved(first["id"])
+        background_save.wait_saved("save_native", first["id"])
         native_path = geode_functions.data_file_path(first["id"], first["native_file"])
         reloaded = GeodePolygonalSurface3D.load_one(native_path)
         assert reloaded.identifier.id().string() == first["geode_id"]
@@ -470,7 +470,7 @@ def test_generate_files_from_multi_object_file(client: FlaskClient) -> None:
             assert data is not None
             assert data.geode_id == item["geode_id"]
             # The native file is saved in background
-            native_save.wait_native_saved(item["id"])
+            background_save.wait_saved("save_native", item["id"])
             native_path = geode_functions.data_file_path(item["id"], item["native_file"])
             reloaded = GeodeTriangulatedSurface3D.load_one(native_path)
             assert reloaded.identifier.id().string() == item["geode_id"]

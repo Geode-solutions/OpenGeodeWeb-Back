@@ -17,14 +17,14 @@ from typing import TYPE_CHECKING, Any
 # Third party imports
 import pytest
 from opengeodeweb_microservice.database import connection
-from opengeodeweb_microservice.database.background_task import BackgroundTask
+from opengeodeweb_microservice.database.background_task import BackgroundTask, BackgroundTaskKind
 from opengeodeweb_microservice.database.data import Data
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 from werkzeug.exceptions import HTTPException
 
 # Local application imports
-from opengeodeweb_back import geode_functions, native_save, test_utils, utils_functions
+from opengeodeweb_back import background_save, geode_functions, test_utils, utils_functions
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
@@ -99,26 +99,31 @@ def in_thread[T](threads: list[threading.Thread], function: Callable[[], T]) -> 
     return Background(thread, outcome)
 
 
-def join_and_forget_native_saves(threads: list[threading.Thread]) -> None:
-    """Fixture teardown: no thread, pending nor failed native save leaks into the next test."""
+def join_and_forget_saves(threads: list[threading.Thread]) -> None:
+    """Fixture teardown: no thread, pending nor failed save of any kind leaks into the next test."""
     for thread in threads:
         thread.join(TIMEOUT)
     # The saves of this process only: tasks left pending on purpose would be waited for
-    with native_save._native_saves_lock:  # noqa: SLF001
-        local = list(native_save._native_saves)  # noqa: SLF001
-    for data_id in local:
-        native_save._wait_local_native_save(data_id)  # noqa: SLF001
+    with background_save._saves_lock:  # noqa: SLF001
+        local = list(background_save._saves)  # noqa: SLF001
+    for key in local:
+        background_save._wait_local_save(key)  # noqa: SLF001
     # A save started on this thread and never committed would hold the database write lock
     _close_thread_session()
     # Outcomes still queued would be recorded during the next test (bounded wait)
-    native_save.drain_native_save_records()
+    background_save.drain_save_records()
     with connection.new_session() as session, session.begin():
         session.execute(delete(BackgroundTask))
-    native_save._native_saves.clear()  # noqa: SLF001
-    native_save._native_save_tasks.clear()  # noqa: SLF001
+    background_save._saves.clear()  # noqa: SLF001
+    background_save._save_tasks.clear()  # noqa: SLF001
 
 
 TaskRow = tuple[str, str, str | None]
+
+
+def skip_light_viewable_saves(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Imports save no light viewable: only their native saves are under test."""
+    monkeypatch.setattr(utils_functions, "save_light_viewable_in_background", lambda *_args: None)
 
 
 def task_rows(data_id: str) -> list[TaskRow]:
@@ -136,7 +141,7 @@ def wait_task_rows(data_id: str, expected: Callable[[list[TaskRow]], bool]) -> l
             return rows
         if time.monotonic() >= deadline:
             pytest.fail(f"unexpected tasks of {data_id}: {rows}")
-        time.sleep(native_save.NATIVE_SAVE_POLL_INTERVAL)
+        time.sleep(background_save.SAVE_POLL_INTERVAL)
 
 
 def commit_task(
@@ -174,7 +179,7 @@ def owner_running(client: FlaskClient, owner: str = OTHER_OWNER) -> Generator[Pa
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT)
     try:
-        assert native_save._try_lock(fd)  # noqa: SLF001
+        assert background_save._try_lock(fd)  # noqa: SLF001
         yield path
     finally:
         os.close(fd)
@@ -230,13 +235,15 @@ def no_table_error() -> OperationalError:
     return _sqlite_error(run)
 
 
-def local_entry(data_id: str) -> native_save._NativeSave | None:
-    """The native save of data_id registered in this process, if any."""
-    with native_save._native_saves_lock:  # noqa: SLF001
-        return native_save._native_saves.get(data_id)  # noqa: SLF001
+def local_entry(
+    data_id: str, kind: BackgroundTaskKind = "save_native"
+) -> background_save._BackgroundSave | None:
+    """The save of a kind of data_id registered in this process, if any."""
+    with background_save._saves_lock:  # noqa: SLF001
+        return background_save._saves.get((kind, data_id))  # noqa: SLF001
 
 
-def registered(data_id: str) -> native_save._NativeSave:
+def registered(data_id: str) -> background_save._BackgroundSave:
     found = local_entry(data_id)
     assert found is not None, f"no native save of {data_id} is registered"
     return found
@@ -247,7 +254,7 @@ def wait_entry_dropped(data_id: str) -> None:
     while local_entry(data_id) is not None:
         if time.monotonic() >= deadline:
             pytest.fail(f"the native save of {data_id} is still registered")
-        time.sleep(native_save.NATIVE_SAVE_POLL_INTERVAL)
+        time.sleep(background_save.SAVE_POLL_INTERVAL)
 
 
 @dataclass
@@ -380,7 +387,7 @@ def failed_item(client: FlaskClient, state: NativeSave) -> dict[str, Any]:
     state.release_all()
     item = imported_item(client, state)
     assert registered(item["id"]).future.exception(TIMEOUT) is not None
-    assert native_save.drain_native_save_records()
+    assert background_save.drain_save_records()
     assert [row[1:] for row in task_rows(item["id"])] == [("failed", "disk exploded")]
     assert state.entered == 2
     return item
@@ -408,10 +415,10 @@ def import_with_failed_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch
         )
         assert response.status_code == 200, response.get_json()
         data_id: str = response.get_json()["data"][0]["id"]
-        waited = native_save._wait_local_native_save(data_id)  # noqa: SLF001
+        waited = background_save._wait_local_save(("save_native", data_id))  # noqa: SLF001
         assert waited is not None
         assert waited.outcome() is not None
-    assert native_save.drain_native_save_records()
+    assert background_save.drain_save_records()
     assert [row[1:] for row in task_rows(data_id)] == [("failed", "disk exploded here")]
     return data_id
 

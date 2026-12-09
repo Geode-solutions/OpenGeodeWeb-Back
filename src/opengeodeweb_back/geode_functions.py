@@ -15,8 +15,8 @@ from opengeodeweb_microservice.database.data_types import (
 )
 
 # Local application imports
+from .background_save import wait_saved
 from .geode_objects import geode_objects
-from .native_save import wait_native_saved
 
 if TYPE_CHECKING:
     from .geode_objects.geode_object import GeodeObject
@@ -43,7 +43,7 @@ def load_geode_object(data_id: str) -> GeodeObject:
     if not data:
         flask.abort(404, f"Data with id {data_id} not found")
 
-    wait_native_saved(data_id)
+    wait_saved("save_native", data_id)
     file_absolute_path = data_file_path(data_id, data.native_file)
     logger.debug(
         "Loading file: %s (exists: %s)",

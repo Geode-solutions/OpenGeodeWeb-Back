@@ -16,6 +16,7 @@ import opengeode_geosciences as og_geosciences
 
 # Local application imports
 from opengeodeweb_back import geode_functions
+from opengeodeweb_back.background_save import wait_saved
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_edged_curve2d import GeodeEdgedCurve2D
 from opengeodeweb_back.geode_objects.geode_edged_curve3d import GeodeEdgedCurve3D
@@ -25,7 +26,6 @@ from opengeodeweb_back.geode_objects.geode_section import GeodeSection
 from opengeodeweb_back.geode_objects.geode_solid_mesh3d import GeodeSolidMesh3D
 from opengeodeweb_back.geode_objects.geode_surface_mesh2d import GeodeSurfaceMesh2D
 from opengeodeweb_back.geode_objects.geode_surface_mesh3d import GeodeSurfaceMesh3D
-from opengeodeweb_back.native_save import wait_native_saved
 
 if TYPE_CHECKING:
     from opengeodeweb_microservice.database.data import Data
@@ -329,7 +329,7 @@ def coordinate_system(points: list[og.Point2D]) -> og.CoordinateSystem2D:
 
 def load_crs_object(data_id: str) -> tuple[Data, CrsGeodeObject]:
     data = geode_functions.get_data_info(data_id)
-    wait_native_saved(data_id)
+    wait_saved("save_native", data_id)
     geode_object = geode_functions.geode_object_from_string(data.geode_object_type).load_one(
         geode_functions.data_file_path(data_id, data.native_file)
     )

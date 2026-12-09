@@ -24,8 +24,7 @@ from sqlalchemy.exc import OperationalError
 from werkzeug.exceptions import HTTPException
 
 # Local application imports
-from opengeodeweb_back import geode_functions, test_utils
-from opengeodeweb_back import native_save as native_save_module
+from opengeodeweb_back import background_save, geode_functions, test_utils
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
@@ -50,13 +49,14 @@ from tests.native_save_helpers import (
     imported_item,
     imported_tasks,
     in_thread,
-    join_and_forget_native_saves,
+    join_and_forget_saves,
     load_in_app,
     local_entry,
     no_table_error,
     owner_lock_file,
     registered,
     saved_item,
+    skip_light_viewable_saves,
     start_import,
     surface_of_file,
     table_locked_error,
@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from flask.testing import FlaskClient
+    from opengeodeweb_microservice.database.background_task import BackgroundTaskKind
 
 
 BASEMAP_BUILD_ROUTE = "/opengeodeweb_back/basemap/build"
@@ -80,6 +81,7 @@ KILL_DELAY = 0.5
 
 @pytest.fixture
 def native_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generator[NativeSave]:
+    skip_light_viewable_saves(monkeypatch)
     state = NativeSave()
     original_save = GeodeTriangulatedSurface3D.save
 
@@ -113,7 +115,7 @@ def native_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generat
         yield state
     finally:
         state.release_all()
-        join_and_forget_native_saves(state.threads)
+        join_and_forget_saves(state.threads)
 
 
 @pytest.fixture
@@ -159,7 +161,7 @@ def test_native_file_saved_after_wait(client: FlaskClient, native_save: NativeSa
     item = imported_item(client, native_save)
     native_save.release_all()
     with client.application.app_context():
-        native_save_module.wait_native_saved(item["id"])
+        background_save.wait_saved("save_native", item["id"])
         native_path = Path(geode_functions.data_file_path(item["id"], NATIVE_FILE))
         assert native_path.is_file()
         GeodeTriangulatedSurface3D.load_one(str(native_path))
@@ -205,7 +207,7 @@ def test_concurrent_imports_save_in_parallel(client: FlaskClient, native_save: N
     assert native_save.wait_entered(2), "both native saves should run at once"
     native_save.release_all()
     with client.application.app_context():
-        native_save_module.wait_all_native_saved()
+        background_save.wait_all_saved("save_native")
 
 
 def test_export_contains_pending_native_file(
@@ -248,7 +250,7 @@ def test_crs_assignment_waits_for_native_save(client: FlaskClient, native_save: 
     response = assign.result()
     assert response.status_code == 200, response.get_json()
     with client.application.app_context():
-        native_save_module.wait_all_native_saved()
+        background_save.wait_all_saved("save_native")
         geode_object = load_in_app(client, item["id"])
     assert isinstance(geode_object, GeodeTriangulatedSurface3D)
     manager = geode_object.crs_manager()
@@ -268,7 +270,7 @@ def test_failed_native_save_is_retried(
         assert entry.future.exception(TIMEOUT) is None
     assert native_save.failures == 0, "the background save should have failed"
     assert native_save.entered == 2
-    assert f"Native save of {item['id']} failed, retrying" in caplog.text
+    assert f"Native file save of {item['id']} failed, retrying" in caplog.text
     assert "transient lock" in caplog.text
     assert isinstance(load_in_app(client, item["id"]), GeodeTriangulatedSurface3D)
     wait_task_rows(item["id"], lambda rows: not rows)
@@ -284,7 +286,7 @@ def test_failed_native_save_heals_on_next_wait(
     # Other processes see the failure until the owner heals it
     assert isinstance(load_in_app(client, item["id"]), GeodeTriangulatedSurface3D)
     assert native_save.entered == 3
-    assert native_save_module.drain_native_save_records()
+    assert background_save.drain_save_records()
     assert task_rows(item["id"]) == []
     assert local_entry(item["id"]) is None
 
@@ -301,7 +303,7 @@ def test_failed_native_save_heals_on_export(
         native_copy.write_bytes(zip_file.read(f"{item['id']}/{NATIVE_FILE}"))
     GeodeTriangulatedSurface3D.load_one(str(native_copy))
     assert native_save.entered == 3
-    assert native_save_module.drain_native_save_records()
+    assert background_save.drain_save_records()
     assert task_rows(item["id"]) == []
 
 
@@ -323,7 +325,7 @@ def test_failed_native_save_retry_fails(client: FlaskClient, native_save: Native
         f"Native file of {item['id']} could not be saved: disk exploded again"
     )
     assert native_save.entered == 4
-    assert native_save_module.drain_native_save_records()
+    assert background_save.drain_save_records()
     assert [row[1:] for row in task_rows(item["id"])] == [("failed", "disk exploded again")]
 
 
@@ -397,7 +399,7 @@ def test_resaves_of_one_data_never_overlap(client: FlaskClient, native_save: Nat
     def resave() -> None:
         start.wait(TIMEOUT)
         with client.application.app_context():
-            native_save_module.save_native_in_background(geode_object, item["id"], native_path)
+            background_save.save_native_in_background(geode_object, item["id"], native_path)
 
     resaves = [in_thread(native_save.threads, resave) for _ in range(2)]
     for call in resaves:
@@ -405,7 +407,7 @@ def test_resaves_of_one_data_never_overlap(client: FlaskClient, native_save: Nat
     native_save.hold = 0.2
     native_save.release_all()
     with client.application.app_context():
-        native_save_module.wait_native_saved(item["id"])
+        background_save.wait_saved("save_native", item["id"])
     assert native_save.entered == 3
     assert native_save.max_active == 1
 
@@ -502,7 +504,7 @@ def test_uncommitted_save_records_nothing(
     data_id = uuid.uuid4().hex
     with client.application.app_context():
         session = connection.get_session()
-        native_save_module.save_native_in_background(
+        background_save.save_native_in_background(
             surface_of_file(), data_id, str(tmp_path / NATIVE_FILE)
         )
         entry = registered(data_id)
@@ -527,7 +529,7 @@ def test_resave_supersedes_task(
     first = registered(item["id"])
     with client.application.app_context():
         native_path = geode_functions.data_file_path(item["id"], NATIVE_FILE)
-        native_save_module.save_native_in_background(surface_of_file(), item["id"], native_path)
+        background_save.save_native_in_background(surface_of_file(), item["id"], native_path)
         connection.get_session().commit()
     second = registered(item["id"])
     assert second is not first
@@ -571,13 +573,15 @@ def test_finish_waits_for_database_lock(
 def held_recorder(monkeypatch: pytest.MonkeyPatch) -> Generator[threading.Event]:
     """Outcomes of saves are recorded only once the yielded event is set."""
     release = threading.Event()
-    original = native_save_module._record_native_save_outcome  # noqa: SLF001
+    original = background_save._record_save_outcome  # noqa: SLF001
 
-    def held(data_id: str, held_entry: native_save_module._NativeSave) -> None:
+    def held(
+        key: tuple[BackgroundTaskKind, str], held_entry: background_save._BackgroundSave
+    ) -> None:
         release.wait(TIMEOUT)
-        original(data_id, held_entry)
+        original(key, held_entry)
 
-    monkeypatch.setattr(native_save_module, "_record_native_save_outcome", held)
+    monkeypatch.setattr(background_save, "_record_save_outcome", held)
     try:
         yield release
     finally:
@@ -593,7 +597,7 @@ def test_failed_multi_object_import_leaves_no_task(
     _, created = import_failing_after_first_object(client, monkeypatch)
     assert task_rows(created[0]) == []
     # The failed save of the first object is recorded after the commit: still no task
-    assert native_save_module.drain_native_save_records()
+    assert background_save.drain_save_records()
     assert task_rows(created[0]) == []
     assert_nothing_left(client, created)
 
@@ -605,7 +609,7 @@ def test_failed_import_keeps_its_error_while_reads_are_locked(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Tasks unreadable during the cleanup of a failed import: its own error is answered."""
-    monkeypatch.setattr(native_save_module, "NATIVE_SAVE_WAIT_TIMEOUT", STILL_RUNNING_DELAY)
+    monkeypatch.setattr(background_save, "SAVE_WAIT_TIMEOUT", STILL_RUNNING_DELAY)
 
     locked = database_locked_error()
 
@@ -617,7 +621,7 @@ def test_failed_import_keeps_its_error_while_reads_are_locked(
     with caplog.at_level(logging.WARNING):
         response, created = import_failing_after_first_object(client, monkeypatch)
     assert response.get_json()["description"] == "viewables exploded"
-    assert f"Removing {created[0]}, whose native save is still pending" in caplog.text
+    assert f"Removing {created[0]}, whose native file save is still pending" in caplog.text
     assert task_rows(created[0]) == []
     assert_nothing_left(client, created)
 
@@ -672,7 +676,7 @@ def test_export_skips_owner_locks(
 ) -> None:
     """The owner lock files are not data: not exported."""
     saved_item(client, native_save)
-    assert owner_lock_file(client, native_save_module.owner_id()).is_file()
+    assert owner_lock_file(client, background_save.owner_id()).is_file()
     with zipfile.ZipFile(export(client, tmp_path)) as zip_file:
         assert not [name for name in zip_file.namelist() if ".owners" in Path(name).parts]
 
@@ -708,9 +712,9 @@ def test_import_keeps_owner_locks(
     """import_project empties the data folder but the owner locks: the lock of this process
     stays held."""
     with client.application.app_context():
-        native_save_module._hold_owner_lock()  # noqa: SLF001
+        background_save._hold_owner_lock()  # noqa: SLF001
     owners = project_folder.resolve() / ".owners"
-    lock = owner_lock_file(client, native_save_module.owner_id())
+    lock = owner_lock_file(client, background_save.owner_id())
     other = owners / "other-process.lock"
     other.touch()
     old_data = project_folder / uuid.uuid4().hex
@@ -723,12 +727,12 @@ def test_import_keeps_owner_locks(
         assert other.is_file()
         fd = os.open(lock, os.O_RDWR)
         try:
-            assert not native_save_module._try_lock(fd)  # noqa: SLF001
+            assert not background_save._try_lock(fd)  # noqa: SLF001
         finally:
             os.close(fd)
     finally:
-        with native_save_module._owner_locks_lock:  # noqa: SLF001
-            os.close(native_save_module._owner_locks.pop(owners))  # noqa: SLF001
+        with background_save._owner_locks_lock:  # noqa: SLF001
+            os.close(background_save._owner_locks.pop(owners))  # noqa: SLF001
 
 
 def test_import_records_no_outcome_while_database_closed(
@@ -747,15 +751,17 @@ def test_import_records_no_outcome_while_database_closed(
     # For each recording: whether the database was closed
     closed: list[bool] = []
     recording = threading.Condition()
-    original_record = native_save_module._record_native_save_outcome  # noqa: SLF001
+    original_record = background_save._record_save_outcome  # noqa: SLF001
 
-    def record(data_id: str, recorded_entry: native_save_module._NativeSave) -> None:
+    def record(
+        key: tuple[BackgroundTaskKind, str], recorded_entry: background_save._BackgroundSave
+    ) -> None:
         with recording:
             closed.append(connection._state.engine is None)  # noqa: SLF001
             recording.notify_all()
-        original_record(data_id, recorded_entry)
+        original_record(key, recorded_entry)
 
-    monkeypatch.setattr(native_save_module, "_record_native_save_outcome", record)
+    monkeypatch.setattr(background_save, "_record_save_outcome", record)
     original_close = connection.close_database
 
     def close_then_end_save() -> None:
@@ -778,7 +784,7 @@ def test_drain_waits_for_recorded_outcomes(
 ) -> None:
     """The drain (at exit) returns once the outcomes of finished saves are recorded."""
     item = saved_item(client, native_save)
-    drain = in_thread(native_save.threads, native_save_module.drain_native_save_records)
+    drain = in_thread(native_save.threads, background_save.drain_save_records)
     assert drain.is_running_after(STILL_RUNNING_DELAY), "drain did not wait for the recording"
     held_recorder.set()
     assert drain.result() is True
@@ -792,7 +798,7 @@ def test_drain_is_bounded_while_database_locked(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """While another connection holds the write lock, the drain gives up after its timeout."""
-    monkeypatch.setattr(native_save_module, "NATIVE_SAVE_DRAIN_TIMEOUT", STILL_RUNNING_DELAY)
+    monkeypatch.setattr(background_save, "SAVE_DRAIN_TIMEOUT", STILL_RUNNING_DELAY)
     item = imported_item(client, native_save)
     entry = registered(item["id"])
     with contextlib.closing(
@@ -802,9 +808,9 @@ def test_drain_is_bounded_while_database_locked(
         native_save.release_all()
         assert entry.future.exception(TIMEOUT) is None
         with caplog.at_level(logging.WARNING):
-            drain = in_thread(native_save.threads, native_save_module.drain_native_save_records)
+            drain = in_thread(native_save.threads, background_save.drain_save_records)
             assert drain.result() is False
-        assert "Outcomes of native saves not recorded" in caplog.text
+        assert "Outcomes of background saves not recorded" in caplog.text
         rows = lock.execute(
             "SELECT state FROM background_tasks WHERE id = ?", (entry.task_id,)
         ).fetchall()
@@ -847,8 +853,8 @@ def test_task_owner_is_this_process(client: FlaskClient, native_save: NativeSave
     """The task of a save is owned by this process: one id for every save of the process."""
     first = imported_item(client, native_save)
     second = imported_item(client, native_save)
-    owner = native_save_module.owner_id()
-    assert owner == native_save_module.owner_id()
+    owner = background_save.owner_id()
+    assert owner == background_save.owner_id()
     assert task_owners(first["id"]) == [owner]
     assert task_owners(second["id"]) == [owner]
 
@@ -858,10 +864,10 @@ def test_new_session_commit_runs_no_native_save_hook() -> None:
     """Only project sessions start saves: a commit of new_session() leaves its info alone."""
     marker: list[object] = []
     with connection.new_session() as session:
-        session.info[native_save_module._SESSION_NATIVE_SAVES] = marker  # noqa: SLF001
+        session.info[background_save._SESSION_SAVES] = marker  # noqa: SLF001
         with session.begin():
             pass
-        assert session.info.get(native_save_module._SESSION_NATIVE_SAVES) is marker  # noqa: SLF001
+        assert session.info.get(background_save._SESSION_SAVES) is marker  # noqa: SLF001
 
 
 def test_table_locked_write_is_retried(
@@ -903,10 +909,10 @@ def test_other_operational_error_is_not_retried(
     monkeypatch.setattr(BackgroundTask, "record_finished", staticmethod(finish))
     with caplog.at_level(logging.ERROR):
         item = saved_item(client, native_save)
-        assert native_save_module.drain_native_save_records()
+        assert background_save.drain_save_records()
     entry = registered(item["id"])
     assert attempts == [entry.task_id]
-    assert f"Native save task of {item['id']} could not be recorded" in caplog.text
+    assert f"Native file save task of {item['id']} could not be recorded" in caplog.text
     assert task_rows(item["id"]) == [(entry.task_id, "pending", None)]
 
 
@@ -927,7 +933,7 @@ def test_drain_outlasts_a_refused_write(client: FlaskClient, native_save: Native
         try:
             native_save.release_all()
             assert entry.future.exception(TIMEOUT) is None
-            assert native_save_module.drain_native_save_records()
+            assert background_save.drain_save_records()
         finally:
             unlock.join()
     assert task_rows(item["id"]) == []

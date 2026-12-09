@@ -30,22 +30,24 @@ from opengeodeweb_microservice.schemas import ErrorResponse, SchemaDict
 
 # Local application imports
 from . import geode_functions
-from .background_saves import BackgroundSaves
+from .background_save import (
+    forget_saves,
+    save_light_viewable_in_background,
+    save_native_in_background,
+    wait_saved,
+)
 from .crs.crs_functions import active_crs
 from .geode_objects import geode_objects
 from .geode_objects.geode_model import GeodeModel
 from .geode_objects.geode_vertex_set import GeodeVertexSet
-from .native_save import forget_native_saves, save_native_in_background
 
 logger = logging.getLogger(__name__)
 
-# Simplifying is slow: the light viewable is saved in background, a bounding box answers first
-light_saves = BackgroundSaves("light viewable")
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from opengeodeweb_microservice.database.data_types import GeodeObjectType
+    from opengeodeweb_microservice.database.data_types import GeodeObjectType, ViewerObjectType
     from werkzeug.exceptions import HTTPException
 
     from .geode_objects.geode_object import GeodeObject
@@ -335,22 +337,10 @@ def model_components(data_id: str, model: GeodeModel, viewable_file: str | None)
 LIGHT_VIEWABLE_STEM = "simplified_viewable"
 
 
-def light_viewable_filename(geode_object: GeodeObject) -> str:
+def light_viewable_filename(viewer_object_type: ViewerObjectType) -> str:
     """The light viewable of a model is an index of its mesh components files."""
-    extension = "vtm" if isinstance(geode_object, GeodeModel) else "vtp"
+    extension = "vtm" if viewer_object_type == "model" else "vtp"
     return f"{LIGHT_VIEWABLE_STEM}.{extension}"
-
-
-def _save_light_viewable_in_background(
-    geode_object: GeodeObject, data_id: str, data_path: str
-) -> None:
-    light_path = str(Path(data_path) / LIGHT_VIEWABLE_STEM)
-    light_saves.submit(data_id, lambda: geode_object.save_light_viewable(light_path))
-
-
-def wait_light_viewable_saved(data_id: str) -> None:
-    """Wait for the background light viewable save of data_id, if any, retrying a failure once."""
-    light_saves.wait(data_id)
 
 
 def light_viewable_response(data: Data) -> dict[str, Any]:
@@ -358,24 +348,24 @@ def light_viewable_response(data: Data) -> dict[str, Any]:
 
     Waits for its background save; a missing file (e.g. a project saved before) is saved now.
     """
-    wait_light_viewable_saved(data.id)
-    is_model = data.viewer_object_type == "model"
-    light_viewable_file = f"{LIGHT_VIEWABLE_STEM}.{'vtm' if is_model else 'vtp'}"
-    light_path = Path(geode_functions.data_file_path(data.id, light_viewable_file))
+    if data.light_viewable_file is None:
+        flask.abort(400, f"Data {data.id} has no light viewable")
+    wait_saved("save_light_viewable", data.id)
+    light_path = Path(geode_functions.data_file_path(data.id, data.light_viewable_file))
     if not light_path.is_file():
-        geode_object = geode_functions.load_geode_object(data.id)
-        if not geode_object.is_viewable():
-            flask.abort(400, f"Data {data.id} has no light viewable")
-        # Registered like a background save: never written twice at once
-        light_stem = str(light_path.with_suffix(""))
-        light_saves.submit(data.id, lambda: geode_object.save_light_viewable(light_stem))
-        wait_light_viewable_saved(data.id)
-    if is_model:
+        # Saved like at the import: never written twice at once, nor by two processes
+        save_light_viewable_in_background(
+            geode_functions.load_geode_object(data.id),
+            data.id,
+            str(light_path.with_suffix("")),
+        )
+        wait_saved("save_light_viewable", data.id)
+    if data.viewer_object_type == "model":
         return {
             "mesh_components": [
                 {"geode_id": geode_id, "binary_light_viewable": light_viewable}
                 for geode_id, light_viewable in _uuid_to_light_viewable(
-                    data.id, light_viewable_file
+                    data.id, data.light_viewable_file
                 ).items()
             ]
         }
@@ -385,14 +375,13 @@ def light_viewable_response(data: Data) -> dict[str, Any]:
 def remove_data_folder(
     data_id: str, folder: str | Path | None = None, *, ignore_errors: bool = False
 ) -> None:
-    """Remove the folder of data_id once its native save is done (by default its data folder).
+    """Remove the folder of data_id once its saves are done (by default its data folder).
 
     The save of another process is waited for too, then the tasks of data_id are deleted in the
     session of the caller. With the database closed (import_project), only the save of this
     process is waited for.
     """
-    forget_native_saves(data_id)
-    light_saves.discard(data_id)
+    forget_saves(data_id)
     if folder is None:
         folder = geode_functions.data_file_path(data_id)
     shutil.rmtree(folder, ignore_errors=ignore_errors)
@@ -423,7 +412,7 @@ def save_all_viewables_and_return_info(
             bounding_box = Path(results[1]).read_bytes()
             binary_light_viewable_str = base64.b64encode(bounding_box).decode("ascii")
             data.viewable_file = Path(viewable_path).name
-            data.light_viewable_file = light_viewable_filename(geode_object)
+            data.light_viewable_file = light_viewable_filename(geode_object.viewer_object_type())
         else:
             binary_light_viewable_str = None
             data.viewable_file = None
@@ -456,7 +445,9 @@ def save_all_viewables_and_return_info(
             response["crs"] = crs
         save_native_in_background(geode_object, data.id, str(Path(data_path) / data.native_file))
         if geode_object.is_viewable():
-            _save_light_viewable_in_background(geode_object, data.id, data_path)
+            save_light_viewable_in_background(
+                geode_object, data.id, str(Path(data_path) / LIGHT_VIEWABLE_STEM)
+            )
         return response
 
 

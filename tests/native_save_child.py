@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from opengeodeweb_microservice.database.connection import get_session, init_database
 
 # Local application imports
-from opengeodeweb_back import geode_functions, native_save
+from opengeodeweb_back import background_save, geode_functions
 from opengeodeweb_back.app import create_app, register_ogw_back_blueprints
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
@@ -26,8 +26,9 @@ if TYPE_CHECKING:
     from multiprocessing.synchronize import Event
 
     import flask
+    from opengeodeweb_microservice.database.background_task import BackgroundTaskKind
 
-    from opengeodeweb_back.native_save import _NativeSave
+    from opengeodeweb_back.background_save import _BackgroundSave
 
 SAVE_ROUTE = "/opengeodeweb_back/save_viewable_file"
 GEODE_OBJECT_TYPE = "TriangulatedSurface3D"
@@ -52,13 +53,13 @@ def _app(config: dict[str, str]) -> flask.Flask:
 
 
 def _wait_outcome_queued() -> None:
-    recorder = native_save._native_save_recorder  # noqa: SLF001
+    recorder = background_save._save_recorder  # noqa: SLF001
     deadline = time.monotonic() + RELEASE_TIMEOUT
     while recorder._unrecorded == 0:  # noqa: SLF001
         if time.monotonic() >= deadline:
             msg = "the outcome of the native save was never queued"
             raise RuntimeError(msg)
-        time.sleep(native_save.NATIVE_SAVE_POLL_INTERVAL)
+        time.sleep(background_save.SAVE_POLL_INTERVAL)
 
 
 def import_file(
@@ -87,13 +88,13 @@ def import_file(
 
     GeodeTriangulatedSurface3D.save = controlled_save  # type: ignore[method-assign]
 
-    original_record = native_save._record_native_save_outcome  # noqa: SLF001
+    original_record = background_save._record_save_outcome  # noqa: SLF001
 
-    def delayed_record(data_id: str, entry: _NativeSave) -> None:
+    def delayed_record(key: tuple[BackgroundTaskKind, str], entry: _BackgroundSave) -> None:
         time.sleep(record_delay)
-        original_record(data_id, entry)
+        original_record(key, entry)
 
-    native_save._record_native_save_outcome = delayed_record  # noqa: SLF001
+    background_save._record_save_outcome = delayed_record  # noqa: SLF001
 
     response = app.test_client().post(
         SAVE_ROUTE, json={"geode_object_type": GEODE_OBJECT_TYPE, "filename": FILENAME}
@@ -102,7 +103,7 @@ def import_file(
     if response.status_code != 200:
         return
     data_id = response.get_json()["data"][0]["id"]
-    native_save._wait_local_native_save(data_id)  # noqa: SLF001
+    background_save._wait_local_save(("save_native", data_id))  # noqa: SLF001
     if record_delay > 0:
         # Exits with the outcome still queued: recorded only if drained at exit
         _wait_outcome_queued()
@@ -119,11 +120,11 @@ def resave(
         geode_object = GeodeTriangulatedSurface3D.load_one(
             str(Path(config["UPLOAD_FOLDER_PATH"]) / FILENAME)
         )
-        native_save.save_native_in_background(
+        background_save.save_native_in_background(
             geode_object, data_id, geode_functions.data_file_path(data_id, NATIVE_FILE)
         )
         # Read before the commit: once saved and recorded, the entry is dropped
-        task_id = native_save._native_saves[data_id].task_id  # noqa: SLF001
+        task_id = background_save._saves[("save_native", data_id)].task_id  # noqa: SLF001
         get_session().commit()
         messages.put((200, task_id))
-        native_save._wait_local_native_save(data_id)  # noqa: SLF001
+        background_save._wait_local_save(("save_native", data_id))  # noqa: SLF001

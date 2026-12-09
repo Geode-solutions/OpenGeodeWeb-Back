@@ -13,7 +13,7 @@ import pytest
 from werkzeug.exceptions import HTTPException
 
 # Local application imports
-from opengeodeweb_back import geode_functions, native_save, test_utils
+from opengeodeweb_back import background_save, geode_functions, test_utils
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
@@ -27,7 +27,7 @@ from tests.native_save_helpers import (
     ImportedData,
     MidWriteSave,
     in_thread,
-    join_and_forget_native_saves,
+    join_and_forget_saves,
     loaded_name,
     surface_of_file,
 )
@@ -46,10 +46,10 @@ def imported(client: FlaskClient) -> Generator[ImportedData]:
     items = test_utils.check_save_viewable_file(client, GEODE_OBJECT_TYPE, FILENAME)
     data_id = items[0]["id"]
     with client.application.app_context():
-        native_save.wait_native_saved(data_id)
+        background_save.wait_saved("save_native", data_id)
         native_path = Path(geode_functions.data_file_path(data_id, NATIVE_FILE))
     yield ImportedData(data_id, native_path)
-    join_and_forget_native_saves([])
+    join_and_forget_saves([])
 
 
 @pytest.fixture
@@ -73,7 +73,7 @@ def mid_write(monkeypatch: pytest.MonkeyPatch) -> Generator[MidWriteSave]:
         yield state
     finally:
         state.release.set()
-        join_and_forget_native_saves(state.threads)
+        join_and_forget_saves(state.threads)
 
 
 def test_resave_keeps_previous_file_until_written(
@@ -81,7 +81,7 @@ def test_resave_keeps_previous_file_until_written(
 ) -> None:
     """While a re-save is mid-write, the native file is the previous complete one."""
     with client.application.app_context():
-        native_save.save_native_in_background(
+        background_save.save_native_in_background(
             surface_of_file("renamed"), imported.id, str(imported.native_path)
         )
     assert mid_write.entered.wait(TIMEOUT)
@@ -89,7 +89,7 @@ def test_resave_keeps_previous_file_until_written(
     assert loaded_name(imported.native_path) != "renamed"
     mid_write.release.set()
     with client.application.app_context():
-        native_save.wait_native_saved(imported.id)
+        background_save.wait_saved("save_native", imported.id)
     assert imported.native_path.read_bytes() != imported.content
     assert loaded_name(imported.native_path) == "renamed"
     assert imported.temporary_files() == []
@@ -102,11 +102,11 @@ def test_failed_resave_keeps_previous_file(
     mid_write.error = RuntimeError("disk exploded")
     mid_write.release.set()
     with client.application.app_context():
-        native_save.save_native_in_background(
+        background_save.save_native_in_background(
             surface_of_file("renamed"), imported.id, str(imported.native_path)
         )
     with client.application.app_context(), pytest.raises(HTTPException) as error:
-        native_save.wait_native_saved(imported.id)
+        background_save.wait_saved("save_native", imported.id)
     assert error.value.code == 500
     assert "disk exploded" in str(error.value.description)
     # The background save, its retry and the retry of the wait all failed
@@ -121,7 +121,7 @@ def test_write_native_failure_removes_temporary_file(
     mid_write.error = RuntimeError("disk exploded")
     mid_write.release.set()
     with pytest.raises(RuntimeError, match="disk exploded"):
-        native_save.write_native(surface_of_file("renamed"), str(imported.native_path))
+        background_save.write_native(surface_of_file("renamed"), str(imported.native_path))
     temporary = Path(mid_write.filenames[0])
     assert temporary.parent == imported.native_path.parent
     assert temporary.name.startswith(".native-")
@@ -144,13 +144,13 @@ def test_write_native_cleanup_failure_keeps_save_error(
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", refusing_unlink)
         with pytest.raises(RuntimeError, match="disk exploded"):
-            native_save.write_native(surface_of_file("renamed"), str(imported.native_path))
+            background_save.write_native(surface_of_file("renamed"), str(imported.native_path))
     assert imported.native_path.read_bytes() == imported.content
     Path(mid_write.filenames[0]).unlink()
 
 
 def test_write_native_returns_native_path(imported: ImportedData) -> None:
-    saved = native_save.write_native(surface_of_file("renamed"), str(imported.native_path))
+    saved = background_save.write_native(surface_of_file("renamed"), str(imported.native_path))
     assert saved == [str(imported.native_path)]
     assert loaded_name(imported.native_path) == "renamed"
     assert imported.temporary_files() == []
@@ -172,7 +172,7 @@ def test_write_native_retries_refused_replace(
         original_replace(source, destination)
 
     monkeypatch.setattr(os, "replace", refusing_replace)
-    saved = native_save.write_native(surface_of_file("renamed"), str(imported.native_path))
+    saved = background_save.write_native(surface_of_file("renamed"), str(imported.native_path))
     assert refusals == 0
     assert saved == [str(imported.native_path)]
     assert loaded_name(imported.native_path) == "renamed"
@@ -191,11 +191,11 @@ def test_write_native_gives_up_refused_replace(
         msg = "file in use"
         raise PermissionError(msg)
 
-    monkeypatch.setattr(native_save, "NATIVE_REPLACE_TIMEOUT", 0.2)
+    monkeypatch.setattr(background_save, "NATIVE_REPLACE_TIMEOUT", 0.2)
     monkeypatch.setattr(os, "replace", refusing_replace)
     start = time.monotonic()
     with pytest.raises(PermissionError, match="file in use"):
-        native_save.write_native(surface_of_file("renamed"), str(imported.native_path))
+        background_save.write_native(surface_of_file("renamed"), str(imported.native_path))
     assert time.monotonic() - start >= 0.2
     assert attempts > 1
     assert imported.native_path.read_bytes() == imported.content

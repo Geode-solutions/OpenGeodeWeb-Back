@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 # Local application imports
 from opengeodeweb_back import geode_functions, test_utils, utils_functions
+from tests.native_save_helpers import local_entry
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
@@ -43,13 +44,17 @@ def test_light_route_retries_a_failed_save(client: FlaskClient, light_save: Ligh
     assert light_save.entered == 2
 
 
-def test_light_route_names_a_save_failing_twice(client: FlaskClient, light_save: LightSave) -> None:
-    light_save.failures = 2
+def test_light_route_names_a_save_failing_again_on_retry(
+    client: FlaskClient, light_save: LightSave
+) -> None:
+    # Retried once by the background job, then once more by the wait of the route
+    light_save.failures = 3
     [item] = test_utils.check_save_viewable_file(client, "TriangulatedSurface3D", "test.og_tsf3d")
     light_save.release.set()
     response = client.post(LIGHT_ROUTE, json={"id": item["id"]})
     assert response.status_code == 500
     assert item["id"] in response.get_json()["description"]
+    assert light_save.entered == 3
 
 
 def test_removing_a_data_discards_its_pending_light_save(
@@ -61,8 +66,7 @@ def test_removing_a_data_discards_its_pending_light_save(
         folder = Path(geode_functions.data_file_path(item["id"]))
         utils_functions.remove_data_folder(item["id"])
     assert not folder.exists()
-    with utils_functions.light_saves._lock:  # noqa: SLF001
-        assert item["id"] not in utils_functions.light_saves._saves  # noqa: SLF001
+    assert local_entry(item["id"], "save_light_viewable") is None
 
 
 def test_export_waits_for_pending_light_saves(

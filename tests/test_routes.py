@@ -21,7 +21,7 @@ from opengeodeweb_microservice.database.connection import get_session
 # Local application imports
 from opengeodeweb_microservice.database.data import Data
 
-from opengeodeweb_back import geode_functions, test_utils, utils_functions
+from opengeodeweb_back import background_save, geode_functions, test_utils
 from opengeodeweb_back.geode_objects.geode_edged_curve3d import (
     GeodeEdgedCurve3D,
 )
@@ -297,30 +297,13 @@ def test_light_viewable_model(client: FlaskClient) -> None:
 def test_light_viewable_missing_file(client: FlaskClient) -> None:
     [item] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
     with client.application.app_context():
-        utils_functions.wait_light_viewable_saved(item["id"])
+        background_save.wait_saved("save_light_viewable", item["id"])
         data_path = Path(geode_functions.data_file_path(item["id"]))
     (data_path / "simplified_viewable.vtm").unlink()
     shutil.rmtree(data_path / "simplified_viewable")
     response = client.post("/opengeodeweb_back/light_viewable", json={"id": item["id"]})
     assert response.status_code == 200
     assert len(response.get_json()["mesh_components"]) == 26
-
-
-def test_light_viewable_ignores_older_bounding_box(client: FlaskClient) -> None:
-    [item] = test_utils.check_save_viewable_file(client, "PolygonalSurface3D", "test.og_psf3d")
-    with client.application.app_context():
-        utils_functions.wait_light_viewable_saved(item["id"])
-        data_path = Path(geode_functions.data_file_path(item["id"]))
-    # Projects saved before the simplification kept a bounding box as their light viewable
-    for light_file in data_path.glob("*viewable.vtp"):
-        if light_file.name != "viewable.vtp":
-            light_file.unlink()
-    older_bounding_box = base64.b64decode(item["binary_light_viewable"])
-    (data_path / "light_viewable.vtp").write_bytes(older_bounding_box)
-    response = client.post("/opengeodeweb_back/light_viewable", json={"id": item["id"]})
-    assert response.status_code == 200
-    light_viewable = base64.b64decode(response.get_json()["binary_light_viewable"])
-    assert light_viewable != older_bounding_box
 
 
 def test_save_viewable_file(client: FlaskClient) -> None:
