@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # Standard library imports
+import copy
 from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -9,8 +10,6 @@ from typing import TYPE_CHECKING, Any
 from werkzeug.datastructures import FileStorage
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from flask.testing import FlaskClient
 
 # Local application imports
@@ -28,28 +27,29 @@ def _check(condition: bool, message: str) -> None:  # noqa: FBT001
 def test_route_wrong_params(
     client: FlaskClient,
     route: str,
-    get_full_data: Callable[[], JsonData],
+    full_data: JsonData,
 ) -> None:
-    _check_wrong_params_at(client, route, get_full_data, [])
+    _check_wrong_params_at(client, route, full_data, [])
+
+
+def _copy_at(full_data: JsonData, path: list[str | int]) -> tuple[JsonData, Any]:
+    json = copy.deepcopy(full_data)
+    target: Any = json
+    for sub_path in path:
+        target = target[sub_path]
+    return json, target
 
 
 def _check_wrong_params_at(
     client: FlaskClient,
     route: str,
-    get_full_data: Callable[[], JsonData],
+    full_data: JsonData,
     path: list[str | int],
 ) -> None:
-    def get_json() -> tuple[JsonData, Any]:
-        json = get_full_data()
-        target: Any = json
-        for sub_path in path:
-            target = target[sub_path]
-        return json, target
-
-    data = get_json()[1]
+    data = _copy_at(full_data, path)[1]
     if isinstance(data, dict):
         for key, value in data.items():
-            json, target = get_json()
+            json, target = _copy_at(full_data, path)
             target.pop(key)
             response = client.post(route, json=json)
             if response.status_code == HTTPStatus.BAD_REQUEST:
@@ -59,9 +59,9 @@ def _check_wrong_params_at(
                     f"{route}: missing '{key}' gave unexpected error: {error_description}",
                 )
             if isinstance(value, (dict, list)):
-                _check_wrong_params_at(client, route, get_full_data, [*path, key])
+                _check_wrong_params_at(client, route, full_data, [*path, key])
 
-        json, target = get_json()
+        json, target = _copy_at(full_data, path)
         target["dumb_key"] = "dumb_value"
         response = client.post(route, json=json)
         _check(
@@ -74,7 +74,7 @@ def _check_wrong_params_at(
             f"{route}: extra 'dumb_key' gave unexpected error: {error_description}",
         )
     elif isinstance(data, list) and data:
-        _check_wrong_params_at(client, route, get_full_data, [*path, 0])
+        _check_wrong_params_at(client, route, full_data, [*path, 0])
 
 
 def check_upload_file(client: FlaskClient, filename: str) -> None:
@@ -99,13 +99,12 @@ def check_save_viewable_file(
     check_upload_file(client, filename)
     route = "/opengeodeweb_back/save_viewable_file"
 
-    def get_full_data() -> JsonData:
-        return {
-            "geode_object_type": geode_object_type,
-            "filename": filename,
-        }
+    full_data = {
+        "geode_object_type": geode_object_type,
+        "filename": filename,
+    }
 
-    response = client.post(route, json=get_full_data())
+    response = client.post(route, json=full_data)
     _check(response.status_code == HTTPStatus.OK, f"Saving {filename} failed")
     items: list[JsonData] = response.get_json()["data"]
     _check(len(items) > 0, f"Saving {filename} created no data")
@@ -120,5 +119,5 @@ def check_save_viewable_file(
         _check(type(item["binary_light_viewable"]) is str, "binary_light_viewable is not a string")
 
     # Test all params
-    test_route_wrong_params(client, route, get_full_data)
+    test_route_wrong_params(client, route, full_data)
     return items

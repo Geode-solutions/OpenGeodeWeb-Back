@@ -52,6 +52,7 @@ LAMBERT = {"authority": "EPSG", "code": "2154", "name": "RGF93 v1 / Lambert-93"}
 SAVE_ROUTE = "/opengeodeweb_back/save_viewable_file"
 EXPORT_ROUTE = "/opengeodeweb_back/export_project"
 IMPORT_ROUTE = "/opengeodeweb_back/import_project"
+PARTIAL_BYTES = b"partial native file"
 
 
 @dataclass
@@ -228,6 +229,15 @@ def no_table_error() -> OperationalError:
             database.execute("SELECT x FROM missing")
 
     return _sqlite_error(run)
+
+
+def refusing_read(error: OperationalError) -> Callable[[object, object], list[BackgroundTask]]:
+    """A read_committed of BackgroundTask always refused with error."""
+
+    def read(_kind: object, _data_ids: object) -> list[BackgroundTask]:
+        raise error
+
+    return read
 
 
 def local_entry(data_id: str) -> native_save._NativeSave | None:
@@ -498,3 +508,15 @@ def import_project(client: FlaskClient, tmp_path: Path, *, with_tasks: bool) -> 
 def imported_tasks(project_folder: Path) -> list[tuple[str, ...]]:
     with contextlib.closing(sqlite3.connect(project_folder / "project.db")) as database:
         return database.execute("SELECT id FROM background_tasks").fetchall()
+
+
+def task_owners(data_id: str) -> list[str]:
+    with connection.new_session() as session:
+        query = select(BackgroundTask.owner).where(BackgroundTask.data_id == data_id)
+        return list(session.scalars(query))
+
+
+def task_owner(data_id: str) -> str:
+    with connection.new_session() as session:
+        query = select(BackgroundTask.owner).where(BackgroundTask.data_id == data_id)
+        return session.scalars(query).one()
