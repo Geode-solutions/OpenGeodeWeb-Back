@@ -4,7 +4,7 @@ from opengeodeweb_microservice.schemas import BinaryResponse, Route, load_schema
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
-from typing import Dict, Any
+from typing import Any
 
 
 @dataclass
@@ -13,7 +13,7 @@ class ExportProject(DataClassJsonMixin):
         print_dataclass(self)
 
     filename: Filename
-    snapshot: Dict[str, Any]
+    snapshot: dict[str, Any]
 
 
 export_project_route = Route(

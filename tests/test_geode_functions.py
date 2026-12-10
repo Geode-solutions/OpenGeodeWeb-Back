@@ -4,12 +4,18 @@ from __future__ import annotations
 from pathlib import Path
 
 # Third party imports
+import pytest
 from opengeodeweb_microservice.database.data_types import GeodeObjectType_values
 
 # Local application imports
 from opengeodeweb_back import geode_functions
 from opengeodeweb_back.geode_objects import geode_objects
-from tests.geode_functions_helpers import allowed_objects, check_save_and_output_extensions
+from opengeodeweb_back.geode_objects.geode_horizon_stack3d import GeodeHorizonStack3D
+from tests.geode_functions_helpers import (
+    allowed_objects,
+    check_save_and_output_extensions,
+    output_folder,
+)
 
 data_folder = Path(__file__).parent / "data"
 
@@ -17,6 +23,11 @@ data_folder = Path(__file__).parent / "data"
 def test_geode_objects() -> None:
     for geode_object_type in GeodeObjectType_values:
         assert geode_object_type in geode_objects
+
+
+def test_horizon_stack_has_no_bounding_box_viewable() -> None:
+    with pytest.raises(NotImplementedError):
+        GeodeHorizonStack3D().save_bounding_box_viewable(str(output_folder / "bounding_box"))
 
 
 def test_input_output() -> None:

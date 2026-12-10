@@ -110,6 +110,10 @@ class GeodeBRep(GeodeModel):
         return viewables.save_light_viewable_brep(self.brep, filename_without_extension)
 
     @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_brep(self.brep, filename_without_extension)
+
+    @override
     def mesh_components(self) -> ComponentRegistry:
         return self.brep.mesh_components()
 

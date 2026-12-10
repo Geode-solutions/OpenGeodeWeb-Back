@@ -18,8 +18,7 @@ from opengeodeweb_microservice.database.connection import init_database
 from sqlalchemy.exc import OperationalError
 
 # Local application imports
-from opengeodeweb_back import geode_functions, test_utils
-from opengeodeweb_back import native_save as native_save_module
+from opengeodeweb_back import background_save, geode_functions, test_utils
 from opengeodeweb_back.app import create_app, register_ogw_back_blueprints
 from opengeodeweb_back.basemap import basemap_tiles
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
@@ -27,6 +26,7 @@ from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
 )
 from tests import native_save_child
 from tests.basemap_helpers import ANY_TILE, TILES_FOLDER, serve
+from tests.helpers.light_save import LightSave, block_light_saves
 from tests.native_save_helpers import (
     FILENAME,
     GEODE_OBJECT_TYPE,
@@ -37,8 +37,9 @@ from tests.native_save_helpers import (
     MidWriteSave,
     NativeSave,
     RecordedTasks,
-    join_and_forget_native_saves,
+    join_and_forget_saves,
     owner_running,
+    skip_light_viewable_saves,
 )
 from tests.native_save_process_helpers import CHILD_TIMEOUT, Processes, SecondProcess
 from tests.routes_helpers import (
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
 
     from flask.ctx import AppContext
     from flask.testing import FlaskClient
+    from opengeodeweb_microservice.database.background_task import BackgroundTaskKind
 
 TEST_ID = "1"
 
@@ -124,7 +126,21 @@ def fresh_circuit_breaker(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def light_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generator[LightSave]:
+    state = LightSave()
+    block_light_saves(monkeypatch, state)
+    try:
+        yield state
+    finally:
+        state.release.set()
+        # No pending nor failed light viewable save may leak into the next test
+        with client.application.app_context():
+            join_and_forget_saves([])
+
+
+@pytest.fixture
 def native_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generator[NativeSave]:
+    skip_light_viewable_saves(monkeypatch)
     state = NativeSave()
     original_save = GeodeTriangulatedSurface3D.save
 
@@ -158,7 +174,7 @@ def native_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generat
         yield state
     finally:
         state.release_all()
-        join_and_forget_native_saves(state.threads)
+        join_and_forget_saves(state.threads)
 
 
 @pytest.fixture
@@ -195,13 +211,15 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> RecordedTasks:
 def held_recorder(monkeypatch: pytest.MonkeyPatch) -> Generator[threading.Event]:
     """Outcomes of saves are recorded only once the yielded event is set."""
     release = threading.Event()
-    original = native_save_module._record_native_save_outcome  # noqa: SLF001
+    original = background_save._record_save_outcome  # noqa: SLF001
 
-    def held(data_id: str, held_entry: native_save_module._NativeSave) -> None:
+    def held(
+        key: tuple[BackgroundTaskKind, str], held_entry: background_save._BackgroundSave
+    ) -> None:
         release.wait(TIMEOUT)
-        original(data_id, held_entry)
+        original(key, held_entry)
 
-    monkeypatch.setattr(native_save_module, "_record_native_save_outcome", held)
+    monkeypatch.setattr(background_save, "_record_save_outcome", held)
     try:
         yield release
     finally:
@@ -272,7 +290,7 @@ def processes(client: FlaskClient) -> Generator[Processes]:
                 second.process.terminate()
                 second.process.join(TIMEOUT)
             second.messages.close()
-        join_and_forget_native_saves(state.threads)
+        join_and_forget_saves(state.threads)
 
 
 @pytest.fixture
@@ -286,11 +304,11 @@ def other_owner_running(client: FlaskClient) -> Generator[Path]:
 def no_tasks() -> Generator[list[threading.Thread]]:
     """No task nor save of earlier tests; the tasks committed by the test are removed after it."""
     threads: list[threading.Thread] = []
-    join_and_forget_native_saves([])
+    join_and_forget_saves([])
     try:
         yield threads
     finally:
-        join_and_forget_native_saves(threads)
+        join_and_forget_saves(threads)
 
 
 @pytest.fixture
@@ -298,10 +316,10 @@ def imported(client: FlaskClient) -> Generator[ImportedData]:
     items = test_utils.check_save_viewable_file(client, GEODE_OBJECT_TYPE, FILENAME)
     data_id = items[0]["id"]
     with client.application.app_context():
-        native_save_module.wait_native_saved(data_id)
+        background_save.wait_saved("save_native", data_id)
         native_path = Path(geode_functions.data_file_path(data_id, NATIVE_FILE))
     yield ImportedData(data_id, native_path)
-    join_and_forget_native_saves([])
+    join_and_forget_saves([])
 
 
 @pytest.fixture
@@ -325,7 +343,7 @@ def mid_write(monkeypatch: pytest.MonkeyPatch) -> Generator[MidWriteSave]:
         yield state
     finally:
         state.release.set()
-        join_and_forget_native_saves(state.threads)
+        join_and_forget_saves(state.threads)
 
 
 @pytest.fixture

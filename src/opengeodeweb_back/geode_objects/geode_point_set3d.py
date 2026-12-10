@@ -99,6 +99,12 @@ class GeodePointSet3D(GeodeVertexSet):
         return viewables.save_light_viewable_point_set3D(self.point_set, filename_without_extension)
 
     @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_point_set3D(
+            self.point_set, filename_without_extension
+        )
+
+    @override
     def inspect(self) -> og_inspector.PointSetInspectionResult:
         return og_inspector.inspect_point_set3D(self.point_set)
 

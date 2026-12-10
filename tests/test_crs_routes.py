@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # Standard library imports
+import base64
 import os
 import shutil
 from pathlib import Path
@@ -615,6 +616,18 @@ def test_assign_only_plausible(client: FlaskClient) -> None:
     # The refused data was not written
     assert active_crs(client, local_id) is None
     assert active_crs(client, plausible_id) == LAMBERT
+
+
+def test_convert_geographic_model_returns_bounding_box(client: FlaskClient) -> None:
+    assign_route = "/opengeodeweb_back/crs/assign_geographic"
+    route = "/opengeodeweb_back/crs/convert_geographic"
+    [brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
+    client.post(assign_route, json={"id": brep["id"], **LAMBERT})
+    response = client.post(route, json={"id": brep["id"], **UTM})
+    assert response.status_code == 200
+    assert "mesh_components" not in response.get_json()
+    bounding_box = base64.b64decode(response.get_json()["binary_light_viewable"], validate=True)
+    assert b'type="PolyData"' in bounding_box
 
 
 def test_assign_geographic_model_without_block_meshes(client: FlaskClient) -> None:

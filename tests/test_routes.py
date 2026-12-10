@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # Standard library imports
+import base64
 import contextlib
 import json
 import os
@@ -19,7 +20,7 @@ from opengeodeweb_microservice.database.connection import get_session
 # Local application imports
 from opengeodeweb_microservice.database.data import Data
 
-from opengeodeweb_back import geode_functions, test_utils
+from opengeodeweb_back import background_save, geode_functions, test_utils
 from opengeodeweb_back.geode_objects.geode_edged_curve3d import (
     GeodeEdgedCurve3D,
 )
@@ -225,7 +226,9 @@ def test_validate_invalid_object(client: FlaskClient) -> None:
     assert response.status_code == 200
     json_data = response.get_json()
     assert json_data["is_valid"] is False
-    assert json_data["nb_issues"] == 1
+    # Since opengeode-inspector 6.21, the wrong boundary surface also opens its blocks
+    # And is not linked to another boundary surface by a line
+    assert json_data["nb_issues"] == 3
     assert type(json_data["issues"]) is list
 
 
@@ -249,6 +252,48 @@ def test_geode_objects_and_output_extensions(client: FlaskClient) -> None:
 
     # Test all params
     test_utils.test_route_wrong_params(client, route, full_data)
+
+
+def test_light_viewable_mesh(client: FlaskClient) -> None:
+    route = "/opengeodeweb_back/light_viewable"
+    [item] = test_utils.check_save_viewable_file(client, "PolygonalSurface3D", "test.og_psf3d")
+    full_data: test_utils.JsonData = {"id": item["id"]}
+    response = client.post(route, json=full_data)
+    assert response.status_code == 200
+    light_viewable = base64.b64decode(response.get_json()["binary_light_viewable"], validate=True)
+    assert b'type="PolyData"' in light_viewable
+    assert "mesh_components" not in response.get_json()
+    test_utils.test_route_wrong_params(client, route, full_data)
+
+
+def test_light_viewable_model(client: FlaskClient) -> None:
+    [item] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
+    response = client.post("/opengeodeweb_back/light_viewable", json={"id": item["id"]})
+    assert response.status_code == 200
+    components = response.get_json()["mesh_components"]
+    # 8 corners, 12 lines and 6 surfaces
+    assert len(components) == 26
+    for component in components:
+        light_viewable = base64.b64decode(component["binary_light_viewable"], validate=True)
+        assert b'type="PolyData"' in light_viewable
+    block_ids = {
+        component["geode_id"]
+        for component in item["mesh_components"]
+        if component["type"] == "Block"
+    }
+    assert block_ids.isdisjoint(component["geode_id"] for component in components)
+
+
+def test_light_viewable_missing_file(client: FlaskClient) -> None:
+    [item] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
+    with client.application.app_context():
+        background_save.wait_saved("save_light_viewable", item["id"])
+        data_path = Path(geode_functions.data_file_path(item["id"]))
+    (data_path / "simplified_viewable.vtm").unlink()
+    shutil.rmtree(data_path / "simplified_viewable")
+    response = client.post("/opengeodeweb_back/light_viewable", json={"id": item["id"]})
+    assert response.status_code == 200
+    assert len(response.get_json()["mesh_components"]) == 26
 
 
 def test_save_viewable_file(client: FlaskClient) -> None:

@@ -99,6 +99,12 @@ class GeodeSection(GeodeModel):
         return viewables.save_light_viewable_section(self.section, filename_without_extension)
 
     @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_section(
+            self.section, filename_without_extension
+        )
+
+    @override
     def mesh_components(self) -> ComponentRegistry:
         return self.section.mesh_components()
 

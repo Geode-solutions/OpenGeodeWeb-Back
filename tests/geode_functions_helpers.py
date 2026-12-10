@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 # Standard library imports
+import shutil
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -26,6 +27,13 @@ def check_save_and_output_extensions(geode_object: GeodeObject, file_absolute_pa
     if geode_object.is_viewable():
         light_viewable_file_path = geode_object.save_light_viewable(str(output_folder / data_name))
         Path(light_viewable_file_path).unlink()
+        shutil.rmtree(Path(light_viewable_file_path).with_suffix(""), ignore_errors=True)
+        bounding_box_file_path = geode_object.save_bounding_box_viewable(
+            str(output_folder / f"{data_name}_box")
+        )
+        assert bounding_box_file_path.endswith(".vtp")
+        assert Path(bounding_box_file_path).read_bytes().startswith(b"<?xml")
+        Path(bounding_box_file_path).unlink()
     geode_objects_output_extensions = geode_functions.geode_object_output_extensions(geode_object)
     assert type(geode_objects_output_extensions) is dict
     for (

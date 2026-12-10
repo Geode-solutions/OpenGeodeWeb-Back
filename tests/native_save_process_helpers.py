@@ -14,7 +14,7 @@ from opengeodeweb_microservice.database import connection
 from sqlalchemy.exc import OperationalError
 
 # Local application imports
-from opengeodeweb_back import native_save, utils_functions
+from opengeodeweb_back import background_save, utils_functions
 
 if TYPE_CHECKING:
     import multiprocessing
@@ -67,10 +67,10 @@ class Processes:
 
 
 def forked_child(connection: multiprocessing.connection.Connection) -> None:
-    held = dict(native_save._owner_locks)  # noqa: SLF001
+    held = dict(background_save._owner_locks)  # noqa: SLF001
     # At exit: must not release the lock of the parent
-    native_save._release_owner_locks()  # noqa: SLF001
-    connection.send((native_save.owner_id(), held))
+    background_save._release_owner_locks()  # noqa: SLF001
+    connection.send((background_save.owner_id(), held))
     connection.close()
 
 
@@ -82,12 +82,12 @@ def remove_data(client: FlaskClient, data_id: str) -> None:
 
 def wait_all_saved(client: FlaskClient) -> None:
     with client.application.app_context():
-        native_save.wait_all_native_saved()
+        background_save.wait_all_saved("save_native")
 
 
 def wait_saved(client: FlaskClient, data_id: str) -> None:
     with client.application.app_context():
-        native_save.wait_native_saved(data_id)
+        background_save.wait_saved("save_native", data_id)
 
 
 def refusing_lock(_fd: int) -> bool:

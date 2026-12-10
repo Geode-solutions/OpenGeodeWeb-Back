@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from opengeodeweb_microservice.database import connection
 
 # Local application imports
-from opengeodeweb_back import native_save as native_save_module
+from opengeodeweb_back import background_save
 from tests.native_save_helpers import STILL_RUNNING_DELAY, TIMEOUT, task_rows
 
 if TYPE_CHECKING:
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from flask.testing import FlaskClient
+    from opengeodeweb_microservice.database.background_task import BackgroundTaskKind
     from sqlalchemy.exc import OperationalError
 
     from opengeodeweb_back.geode_objects.geode_object import GeodeObject
@@ -34,21 +35,25 @@ def resave_at_once(
     """Re-saves data_id once every thread waiting on start is there."""
     start.wait(TIMEOUT)
     with client.application.app_context():
-        native_save_module.save_native_in_background(geode_object, data_id, native_path)
+        background_save.save_native_in_background(geode_object, data_id, native_path)
 
 
 def recording_closed_database(
     closed: list[bool],
     recording: threading.Condition,
-    original_record: Callable[[str, native_save_module._NativeSave], None],
-) -> Callable[[str, native_save_module._NativeSave], None]:
+    original_record: Callable[
+        [tuple[BackgroundTaskKind, str], background_save._BackgroundSave], None
+    ],
+) -> Callable[[tuple[BackgroundTaskKind, str], background_save._BackgroundSave], None]:
     """Records, for each outcome recording, whether the database was closed."""
 
-    def record(data_id: str, recorded_entry: native_save_module._NativeSave) -> None:
+    def record(
+        key: tuple[BackgroundTaskKind, str], recorded_entry: background_save._BackgroundSave
+    ) -> None:
         with recording:
             closed.append(connection._state.engine is None)  # noqa: SLF001
             recording.notify_all()
-        original_record(data_id, recorded_entry)
+        original_record(key, recorded_entry)
 
     return record
 
@@ -56,7 +61,7 @@ def recording_closed_database(
 def closing_then_ending_save(
     original_close: Callable[[], None],
     native_save: NativeSave,
-    entry: native_save_module._NativeSave,
+    entry: background_save._BackgroundSave,
 ) -> Callable[[], None]:
     """Closes the database, then lets the save of entry end while it is closed."""
 
