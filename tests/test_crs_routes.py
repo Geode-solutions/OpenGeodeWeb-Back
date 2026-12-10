@@ -5,10 +5,9 @@ import base64
 import os
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 # Third party imports
-import opengeode as og
 import pytest
 
 # Local application imports
@@ -18,24 +17,33 @@ from opengeodeweb_back import geode_functions, test_utils
 from opengeodeweb_back.crs import crs_alignment, crs_functions
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_point_set3d import GeodePointSet3D
+from tests.crs_helpers import (
+    LAMBERT,
+    active_crs,
+    brep_points,
+    create_point_set,
+    crs_names,
+    first_point,
+    frame,
+    post_align,
+    raise_unreadable_crs,
+    vertex_attribute_count,
+)
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
-    from werkzeug.test import TestResponse
 
-LAMBERT = {"authority": "EPSG", "code": "2154", "name": "RGF93 v1 / Lambert-93"}
 UTM = {"authority": "EPSG", "code": "32631", "name": "WGS 84 / UTM zone 31N"}
 
 
 def test_geographic_list(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/crs/geographic_list"
 
-    def get_full_data() -> test_utils.JsonData:
-        return {
-            "geode_object_type": "BRep",
-        }
+    full_data: test_utils.JsonData = {
+        "geode_object_type": "BRep",
+    }
 
-    response = client.post(route, json=get_full_data())
+    response = client.post(route, json=full_data)
     assert response.status_code == 200
     crs_list = response.get_json()["crs_list"]
     assert type(crs_list) is list
@@ -43,7 +51,7 @@ def test_geographic_list(client: FlaskClient) -> None:
         assert type(crs) is dict
 
     # Test all params
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_active(client: FlaskClient) -> None:
@@ -51,15 +59,14 @@ def test_active(client: FlaskClient) -> None:
     [point_set] = test_utils.check_save_viewable_file(client, "PointSet3D", "test.og_pts3d")
     point_set_id = point_set["id"]
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"id": point_set_id}
+    full_data: test_utils.JsonData = {"id": point_set_id}
 
-    response = client.post(route, json=get_full_data())
+    response = client.post(route, json=full_data)
     assert response.status_code == 200
     assert response.get_json()["crs_name"] == "points"
     assert "crs_info" not in response.get_json()
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_assign_geographic(client: FlaskClient) -> None:
@@ -68,10 +75,9 @@ def test_assign_geographic(client: FlaskClient) -> None:
     [point_set] = test_utils.check_save_viewable_file(client, "PointSet3D", "test.og_pts3d")
     point_set_id = point_set["id"]
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"id": point_set_id, **LAMBERT}
+    full_data: test_utils.JsonData = {"id": point_set_id, **LAMBERT}
 
-    response = client.post(route, json=get_full_data())
+    response = client.post(route, json=full_data)
     assert response.status_code == 200
     assert response.get_json()["crs"] == LAMBERT
     response = client.post(route, json={"id": point_set_id, **UTM})
@@ -86,7 +92,7 @@ def test_assign_geographic(client: FlaskClient) -> None:
     response = client.post(active_route, json={"id": brep_id})
     assert response.get_json() == {"crs_name": "EPSG:2154", "crs_info": LAMBERT}
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_crs_errors(client: FlaskClient) -> None:
@@ -108,14 +114,6 @@ def test_crs_errors(client: FlaskClient) -> None:
     assert response.get_json() == {"unsupported": True}
 
 
-def _first_point(client: FlaskClient, data_id: str) -> list[float]:
-    with client.application.app_context():
-        geode_object = geode_functions.load_geode_object(data_id)
-    assert isinstance(geode_object, GeodePointSet3D)
-    point = geode_object.point_set.point(0)
-    return [point.value(0), point.value(1), point.value(2)]
-
-
 def test_convert_geographic(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/crs/convert_geographic"
     assign_route = "/opengeodeweb_back/crs/assign_geographic"
@@ -123,25 +121,24 @@ def test_convert_geographic(client: FlaskClient) -> None:
     [point_set] = test_utils.check_save_viewable_file(client, "PointSet3D", "test.og_pts3d")
     point_set_id = point_set["id"]
     client.post(assign_route, json={"id": point_set_id, **LAMBERT})
-    lambert_point = _first_point(client, point_set_id)
+    lambert_point = first_point(client, point_set_id)
 
-    def get_full_data() -> test_utils.JsonData:
-        return {"id": point_set_id, **UTM}
+    full_data: test_utils.JsonData = {"id": point_set_id, **UTM}
 
-    response = client.post(route, json=get_full_data())
+    response = client.post(route, json=full_data)
     assert response.status_code == 200
     # The front rebuilds its local actor from the new light viewable
     assert type(response.get_json()["binary_light_viewable"]) is str
     assert response.get_json()["crs"] == UTM
     response = client.post(active_route, json={"id": point_set_id})
     assert response.get_json() == {"crs_name": "EPSG:32631", "crs_info": UTM}
-    assert _first_point(client, point_set_id) != lambert_point
+    assert first_point(client, point_set_id) != lambert_point
 
     response = client.post(route, json={"id": point_set_id, **LAMBERT})
     assert response.status_code == 200
     response = client.post(active_route, json={"id": point_set_id})
     assert response.get_json()["crs_name"] == "EPSG:2154"
-    assert _first_point(client, point_set_id) == pytest.approx(lambert_point, abs=1e-6)
+    assert first_point(client, point_set_id) == pytest.approx(lambert_point, abs=1e-6)
 
     [brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
     brep_id = brep["id"]
@@ -151,7 +148,7 @@ def test_convert_geographic(client: FlaskClient) -> None:
     response = client.post(active_route, json={"id": brep_id})
     assert response.get_json()["crs_name"] == "EPSG:32631"
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_convert_geographic_errors(client: FlaskClient) -> None:
@@ -174,53 +171,36 @@ SOURCE = [{"x": 0, "y": 0}, {"x": 10, "y": 0}, {"x": 0, "y": 10}]
 TARGET = [{"x": 1000, "y": 2000}, {"x": 1000, "y": 2020}, {"x": 980, "y": 2000}]
 
 
-def _create_point_set(client: FlaskClient, points: list[dict[str, float]] | None = None) -> str:
-    if points is None:
-        points = [
-            {"x": 0, "y": 0, "z": 5},
-            {"x": 10, "y": 0, "z": 5},
-            {"x": 0, "y": 10, "z": 5},
-        ]
-    response = client.post(
-        "/opengeodeweb_back/create/point_set", json={"name": "align", "points": points}
-    )
-    assert response.status_code == 200
-    data_id: str = response.get_json()["id"]
-    return data_id
-
-
 def test_align(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/crs/align"
-    point_set_id = _create_point_set(client)
+    point_set_id = create_point_set(client)
 
-    def get_full_data() -> test_utils.JsonData:
-        # Copies: test_route_wrong_params mutates the returned points
-        return {
-            "id": point_set_id,
-            "source_points": [dict(point) for point in SOURCE],
-            "target_points": [dict(point) for point in TARGET],
-            **LAMBERT,
-        }
+    full_data: test_utils.JsonData = {
+        "id": point_set_id,
+        "source_points": SOURCE,
+        "target_points": TARGET,
+        **LAMBERT,
+    }
 
-    response = client.post(route, json=get_full_data())
+    response = client.post(route, json=full_data)
     assert response.status_code == 200
     assert type(response.get_json()["binary_light_viewable"]) is str
     assert response.get_json()["crs"] == LAMBERT
     response = client.post("/opengeodeweb_back/crs/active", json={"id": point_set_id})
     assert response.get_json() == {"crs_name": "EPSG:2154", "crs_info": LAMBERT}
-    assert _first_point(client, point_set_id) == [1000, 2000, 5]
+    assert first_point(client, point_set_id) == [1000, 2000, 5]
 
     [brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
     brep_id = brep["id"]
-    response = client.post(route, json={**get_full_data(), "id": brep_id})
+    response = client.post(route, json={**full_data, "id": brep_id})
     assert response.status_code == 200
 
-    test_utils.test_route_wrong_params(client, route, get_full_data)
+    test_utils.test_route_wrong_params(client, route, full_data)
 
 
 def test_align_errors(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/crs/align"
-    point_set_id = _create_point_set(client)
+    point_set_id = create_point_set(client)
     colinear = [{"x": 0, "y": 0}, {"x": 1, "y": 1}, {"x": 2, "y": 2}]
 
     response = client.post(
@@ -235,16 +215,12 @@ def test_align_errors(client: FlaskClient) -> None:
     assert response.status_code == 400
 
 
-def _align(client: FlaskClient, data_id: str, **params: object) -> TestResponse:
-    return client.post("/opengeodeweb_back/crs/align", json={"id": data_id, **LAMBERT, **params})
-
-
 def test_align_pair_count(client: FlaskClient) -> None:
-    point_set_id = _create_point_set(client)
+    point_set_id = create_point_set(client)
     # The schema asks for exactly 3 pairs: fewer cannot place the data without guessing
-    response = _align(client, point_set_id, source_points=SOURCE[:2], target_points=TARGET[:2])
+    response = post_align(client, point_set_id, source_points=SOURCE[:2], target_points=TARGET[:2])
     assert response.status_code == 400
-    response = _align(client, point_set_id, source_points=SOURCE, target_points=TARGET[:2])
+    response = post_align(client, point_set_id, source_points=SOURCE, target_points=TARGET[:2])
     assert response.status_code == 400
 
 
@@ -252,17 +228,17 @@ def test_align_2d(client: FlaskClient) -> None:
     # 2D data has no Z: only X and Y move
     [point_set] = test_utils.check_save_viewable_file(client, "PointSet2D", "test.og_pts2d")
     point_set_id = point_set["id"]
-    response = _align(client, point_set_id, source_points=SOURCE, target_points=TARGET)
+    response = post_align(client, point_set_id, source_points=SOURCE, target_points=TARGET)
     assert response.status_code == 200
 
 
 def test_align_linked(client: FlaskClient) -> None:
     # A model and its wells share the local frame: one request aligns both
-    point_set_id = _create_point_set(client)
+    point_set_id = create_point_set(client)
     [brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
     brep_id = brep["id"]
     pairs = {"source_points": SOURCE, "target_points": TARGET}
-    response = _align(client, point_set_id, linked_ids=[brep_id], **pairs)
+    response = post_align(client, point_set_id, linked_ids=[brep_id], **pairs)
     assert response.status_code == 200
     [linked] = response.get_json()["linked"]
     assert linked["id"] == brep_id
@@ -270,13 +246,13 @@ def test_align_linked(client: FlaskClient) -> None:
     assert type(linked["binary_light_viewable"]) is str
     [fresh_brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
     fresh_brep_id = fresh_brep["id"]
-    assert _align(client, fresh_brep_id, **pairs).status_code == 200
-    assert _brep_points(client, brep_id) == pytest.approx(_brep_points(client, fresh_brep_id))
+    assert post_align(client, fresh_brep_id, **pairs).status_code == 200
+    assert brep_points(client, brep_id) == pytest.approx(brep_points(client, fresh_brep_id))
 
     # Re-aligning both from points picked on the aligned data restarts from the originals
     picked = [{**point, "picked": True} for point in TARGET]
     other_target = [{"x": 500, "y": 700}, {"x": 500, "y": 720}, {"x": 480, "y": 700}]
-    response = _align(
+    response = post_align(
         client,
         point_set_id,
         linked_ids=[brep_id],
@@ -285,18 +261,20 @@ def test_align_linked(client: FlaskClient) -> None:
     )
     assert response.status_code == 200
     assert (
-        _align(client, fresh_brep_id, source_points=SOURCE, target_points=other_target).status_code
+        post_align(
+            client, fresh_brep_id, source_points=SOURCE, target_points=other_target
+        ).status_code
         == 200
     )
-    assert _brep_points(client, brep_id) == pytest.approx(_brep_points(client, fresh_brep_id))
+    assert brep_points(client, brep_id) == pytest.approx(brep_points(client, fresh_brep_id))
 
 
 def test_align_linked_2d(client: FlaskClient) -> None:
     # 2D and 3D data each get the CRS of their own dimension
-    point_set_id = _create_point_set(client)
+    point_set_id = create_point_set(client)
     [point_set_2d] = test_utils.check_save_viewable_file(client, "PointSet2D", "test.og_pts2d")
     point_set_2d_id = point_set_2d["id"]
-    response = _align(
+    response = post_align(
         client,
         point_set_id,
         linked_ids=[point_set_2d_id],
@@ -308,116 +286,113 @@ def test_align_linked_2d(client: FlaskClient) -> None:
 
 
 def test_align_linked_errors(client: FlaskClient) -> None:
-    point_set_id = _create_point_set(client)
+    point_set_id = create_point_set(client)
     pairs = {"source_points": SOURCE, "target_points": TARGET}
     # Every data is checked before any is written: the main one stays untouched
-    response = _align(client, point_set_id, linked_ids=["0" * 32], **pairs)
+    response = post_align(client, point_set_id, linked_ids=["0" * 32], **pairs)
     assert response.status_code == 404
-    assert _first_point(client, point_set_id) == pytest.approx([0, 0, 5])
-    response = _align(client, point_set_id, linked_ids=[point_set_id], **pairs)
+    assert first_point(client, point_set_id) == pytest.approx([0, 0, 5])
+    response = post_align(client, point_set_id, linked_ids=[point_set_id], **pairs)
     assert response.status_code == 400
 
 
-def _crs_names(client: FlaskClient, data_id: str) -> list[str]:
-    with client.application.app_context():
-        geode_object = geode_functions.load_geode_object(data_id)
-    assert isinstance(geode_object, GeodePointSet3D)
-    return sorted(geode_object.crs_manager().coordinate_reference_system_names())
-
-
 def test_realign(client: FlaskClient) -> None:
-    route = "/opengeodeweb_back/crs/align"
     shifted_target = [{"x": 500, "y": 2000}, {"x": 500, "y": 2020}, {"x": 480, "y": 2000}]
 
-    def align(data_id: str, source: list[dict[str, Any]], target: list[dict[str, int]]) -> int:
-        response = client.post(
-            route,
-            json={
-                "id": data_id,
-                "source_points": source,
-                "target_points": target,
-                **LAMBERT,
-            },
-        )
-        return response.status_code
-
-    point_set_id = _create_point_set(client)
-    assert align(point_set_id, SOURCE, TARGET) == 200
+    point_set_id = create_point_set(client)
+    assert (
+        post_align(client, point_set_id, source_points=SOURCE, target_points=TARGET).status_code
+        == 200
+    )
     # The points are picked again on the aligned data, where SOURCE now lies at TARGET
     picked = [{**point, "picked": True} for point in TARGET]
-    assert align(point_set_id, picked, shifted_target) == 200
-    fresh_id = _create_point_set(client)
-    assert align(fresh_id, SOURCE, shifted_target) == 200
+    assert (
+        post_align(
+            client, point_set_id, source_points=picked, target_points=shifted_target
+        ).status_code
+        == 200
+    )
+    fresh_id = create_point_set(client)
+    assert (
+        post_align(client, fresh_id, source_points=SOURCE, target_points=shifted_target).status_code
+        == 200
+    )
     # Re-aligning restarts from the original coordinates, not from the first alignment
-    assert _first_point(client, point_set_id) == pytest.approx(_first_point(client, fresh_id))
-    assert _crs_names(client, point_set_id) == ["EPSG:2154", "points"]
-    assert _attribute_count(client, point_set_id) == _attribute_count(client, fresh_id)
+    assert first_point(client, point_set_id) == pytest.approx(first_point(client, fresh_id))
+    assert crs_names(client, point_set_id) == ["EPSG:2154", "points"]
+    assert vertex_attribute_count(client, point_set_id) == vertex_attribute_count(client, fresh_id)
 
     [brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
     brep_id = brep["id"]
-    assert align(brep_id, SOURCE, TARGET) == 200
-    assert align(brep_id, picked, shifted_target) == 200
-
-
-def _brep_points(client: FlaskClient, data_id: str) -> list[float]:
-    with client.application.app_context():
-        brep = geode_functions.load_geode_object(data_id)
-    assert isinstance(brep, GeodeBRep)
-    return [
-        mesh.point(vertex).value(axis)
-        for mesh in brep.crs_meshes()
-        for vertex in range(mesh.nb_vertices())
-        for axis in range(3)
-    ]
+    assert (
+        post_align(client, brep_id, source_points=SOURCE, target_points=TARGET).status_code == 200
+    )
+    assert (
+        post_align(client, brep_id, source_points=picked, target_points=shifted_target).status_code
+        == 200
+    )
 
 
 def test_align_after_assign(client: FlaskClient) -> None:
-    route = "/opengeodeweb_back/crs/align"
     assign_route = "/opengeodeweb_back/crs/assign_geographic"
 
-    def align(
-        data_id: str, source: list[dict[str, Any]], target: list[dict[str, int]] = TARGET
-    ) -> int:
-        response = client.post(
-            route,
-            json={
-                "id": data_id,
-                "source_points": source,
-                "target_points": target,
-                **LAMBERT,
-            },
-        )
-        return response.status_code
-
     # Assigning keeps the original coordinates: re-aligning always restarts from them
-    point_set_id = _create_point_set(client)
+    point_set_id = create_point_set(client)
     client.post(assign_route, json={"id": point_set_id, **LAMBERT})
-    assert _crs_names(client, point_set_id) == ["EPSG:2154", "points"]
-    assert align(point_set_id, SOURCE) == 200
-    fresh_id = _create_point_set(client)
-    assert align(fresh_id, SOURCE) == 200
-    assert _first_point(client, point_set_id) == pytest.approx(_first_point(client, fresh_id))
-    attribute_count = _attribute_count(client, point_set_id)
+    assert crs_names(client, point_set_id) == ["EPSG:2154", "points"]
+    assert (
+        post_align(client, point_set_id, source_points=SOURCE, target_points=TARGET).status_code
+        == 200
+    )
+    fresh_id = create_point_set(client)
+    assert (
+        post_align(client, fresh_id, source_points=SOURCE, target_points=TARGET).status_code == 200
+    )
+    assert first_point(client, point_set_id) == pytest.approx(first_point(client, fresh_id))
+    attribute_count = vertex_attribute_count(client, point_set_id)
     # The points are picked again on the aligned data, where SOURCE now lies at TARGET
-    assert align(point_set_id, [{**point, "picked": True} for point in TARGET]) == 200
-    assert _first_point(client, point_set_id) == pytest.approx(_first_point(client, fresh_id))
-    assert _crs_names(client, point_set_id) == ["EPSG:2154", "points"]
-    assert _attribute_count(client, point_set_id) == attribute_count
+    assert (
+        post_align(
+            client,
+            point_set_id,
+            source_points=[{**point, "picked": True} for point in TARGET],
+            target_points=TARGET,
+        ).status_code
+        == 200
+    )
+    assert first_point(client, point_set_id) == pytest.approx(first_point(client, fresh_id))
+    assert crs_names(client, point_set_id) == ["EPSG:2154", "points"]
+    assert vertex_attribute_count(client, point_set_id) == attribute_count
     # Typed points are original coordinates: they are not mapped back
     other_target = [{"x": 500, "y": 700}, {"x": 500, "y": 720}, {"x": 480, "y": 700}]
-    assert align(point_set_id, SOURCE, other_target) == 200
-    other_fresh_id = _create_point_set(client)
-    assert align(other_fresh_id, SOURCE, other_target) == 200
-    assert _first_point(client, point_set_id) == pytest.approx(_first_point(client, other_fresh_id))
+    assert (
+        post_align(
+            client, point_set_id, source_points=SOURCE, target_points=other_target
+        ).status_code
+        == 200
+    )
+    other_fresh_id = create_point_set(client)
+    assert (
+        post_align(
+            client, other_fresh_id, source_points=SOURCE, target_points=other_target
+        ).status_code
+        == 200
+    )
+    assert first_point(client, point_set_id) == pytest.approx(first_point(client, other_fresh_id))
 
     [brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
     brep_id = brep["id"]
     client.post(assign_route, json={"id": brep_id, **LAMBERT})
-    assert align(brep_id, SOURCE) == 200
+    assert (
+        post_align(client, brep_id, source_points=SOURCE, target_points=TARGET).status_code == 200
+    )
     [fresh_brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
     fresh_brep_id = fresh_brep["id"]
-    assert align(fresh_brep_id, SOURCE) == 200
-    assert _brep_points(client, brep_id) == pytest.approx(_brep_points(client, fresh_brep_id))
+    assert (
+        post_align(client, fresh_brep_id, source_points=SOURCE, target_points=TARGET).status_code
+        == 200
+    )
+    assert brep_points(client, brep_id) == pytest.approx(brep_points(client, fresh_brep_id))
     with client.application.app_context():
         brep = geode_functions.load_geode_object(brep_id)
     assert isinstance(brep, GeodeBRep)
@@ -438,7 +413,7 @@ def test_reassign_after_convert(client: FlaskClient) -> None:
     point_set_id = point_set["id"]
     client.post(assign_route, json={"id": point_set_id, **LAMBERT})
     client.post(convert_route, json={"id": point_set_id, **UTM})
-    stale_utm_point = _first_point(client, point_set_id)
+    stale_utm_point = first_point(client, point_set_id)
 
     # EPSG:2154 is still registered (inactive) after the conversion
     response = client.post(assign_route, json={"id": point_set_id, **LAMBERT})
@@ -450,7 +425,7 @@ def test_reassign_after_convert(client: FlaskClient) -> None:
     client.post(assign_route, json={"id": point_set_id, **PSEUDO_MERCATOR})
     response = client.post(convert_route, json={"id": point_set_id, **UTM})
     assert response.status_code == 200
-    assert _first_point(client, point_set_id) != pytest.approx(stale_utm_point)
+    assert first_point(client, point_set_id) != pytest.approx(stale_utm_point)
 
 
 def test_convert_out_of_domain(client: FlaskClient) -> None:
@@ -470,9 +445,6 @@ def test_convert_out_of_domain(client: FlaskClient) -> None:
 
 
 def test_colinear_points_whatever_their_scale() -> None:
-    def frame(*xy: tuple[float, float]) -> list[og.Point2D]:
-        return [og.Point2D([x, y]) for x, y in xy]
-
     # Lambert-93 coordinates: the check is relative to the size of the triangle
     assert crs_alignment.colinear(frame((700000, 6600000), (700010, 6600010), (700020, 6600020)))
     assert not crs_alignment.colinear(
@@ -507,13 +479,6 @@ def test_saved_native_file_keeps_its_crs(client: FlaskClient) -> None:
     assert not upload_path.exists()
 
 
-def _attribute_count(client: FlaskClient, data_id: str) -> int:
-    with client.application.app_context():
-        geode_object = geode_functions.load_geode_object(data_id)
-    assert isinstance(geode_object, GeodePointSet3D)
-    return len(geode_object.point_set.vertex_attribute_manager().attribute_ids())
-
-
 def test_round_trips_do_not_grow_the_native_file(client: FlaskClient) -> None:
     convert_route = "/opengeodeweb_back/crs/convert_geographic"
     [point_set] = test_utils.check_save_viewable_file(client, "PointSet3D", "test.og_pts3d")
@@ -521,12 +486,12 @@ def test_round_trips_do_not_grow_the_native_file(client: FlaskClient) -> None:
     client.post("/opengeodeweb_back/crs/assign_geographic", json={"id": point_set_id, **LAMBERT})
     client.post(convert_route, json={"id": point_set_id, **UTM})
     client.post(convert_route, json={"id": point_set_id, **LAMBERT})
-    attribute_count = _attribute_count(client, point_set_id)
+    attribute_count = vertex_attribute_count(client, point_set_id)
 
     for _ in range(2):
         client.post(convert_route, json={"id": point_set_id, **UTM})
         client.post(convert_route, json={"id": point_set_id, **LAMBERT})
-    assert _attribute_count(client, point_set_id) == attribute_count
+    assert vertex_attribute_count(client, point_set_id) == attribute_count
 
 
 def test_unknown_crs(client: FlaskClient) -> None:
@@ -541,7 +506,7 @@ def test_unknown_crs(client: FlaskClient) -> None:
     response = client.post(
         "/opengeodeweb_back/crs/align",
         json={
-            "id": _create_point_set(client),
+            "id": create_point_set(client),
             "source_points": SOURCE,
             "target_points": TARGET,
             **unknown,
@@ -595,11 +560,7 @@ def test_assign_only_rewrites_the_native_file(client: FlaskClient) -> None:
 
 
 def test_unreadable_crs_does_not_fail_the_data_response(monkeypatch: pytest.MonkeyPatch) -> None:
-    def unreadable(*_args: object) -> None:
-        msg = "unreadable CRS"
-        raise RuntimeError(msg)
-
-    monkeypatch.setattr(crs_functions, "geographic_info", unreadable)
+    monkeypatch.setattr(crs_functions, "geographic_info", raise_unreadable_crs)
     assert crs_functions.active_crs(GeodePointSet3D()) is None
 
 
@@ -611,7 +572,7 @@ def test_proj_finds_its_database() -> None:
 def test_assign_crs_without_area_of_use(client: FlaskClient) -> None:
     # proj.db gives some CRS an extent without bounds: the check must not fail on them
     sad69 = {"authority": "EPSG", "code": "29118", "name": "SAD69 / UTM zone 18N"}
-    point_set_id = _create_point_set(client, [{"x": 500000, "y": 100000, "z": 0}])
+    point_set_id = create_point_set(client, [{"x": 500000, "y": 100000, "z": 0}])
     response = client.post(
         "/opengeodeweb_back/crs/assign_geographic", json={"id": point_set_id, **sad69}
     )
@@ -629,7 +590,7 @@ def test_assign_geographic_plausibility(client: FlaskClient) -> None:
         # Lands on the Earth, but far from France where Lambert-93 is used
         ({"x": 1000, "y": 1000, "z": 0}, True),
     ):
-        point_set_id = _create_point_set(client, [point])
+        point_set_id = create_point_set(client, [point])
         response = client.post(route, json={"id": point_set_id, **LAMBERT})
         # A warning only: the CRS is assigned anyway
         assert response.status_code == 200
@@ -637,19 +598,11 @@ def test_assign_geographic_plausibility(client: FlaskClient) -> None:
         assert response.get_json()["implausible"] is implausible
 
 
-def _active_crs(client: FlaskClient, data_id: str) -> dict[str, str] | None:
-    return (
-        client.post("/opengeodeweb_back/crs/active", json={"id": data_id})
-        .get_json()
-        .get("crs_info")
-    )
-
-
 def test_assign_only_plausible(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/crs/assign_geographic"
     # Local coordinates: implausible in Lambert-93
-    local_id = _create_point_set(client, [{"x": 1000, "y": 1000, "z": 0}])
-    plausible_id = _create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
+    local_id = create_point_set(client, [{"x": 1000, "y": 1000, "z": 0}])
+    plausible_id = create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
     response = client.post(
         route,
         json={"id": local_id, "linked_ids": [plausible_id], "only_plausible": True, **LAMBERT},
@@ -661,8 +614,8 @@ def test_assign_only_plausible(client: FlaskClient) -> None:
     [linked] = body["linked"]
     assert linked == {"id": plausible_id, "crs": LAMBERT, "implausible": False}
     # The refused data was not written
-    assert _active_crs(client, local_id) is None
-    assert _active_crs(client, plausible_id) == LAMBERT
+    assert active_crs(client, local_id) is None
+    assert active_crs(client, plausible_id) == LAMBERT
 
 
 def test_convert_geographic_model_returns_bounding_box(client: FlaskClient) -> None:
@@ -684,12 +637,12 @@ def test_assign_geographic_model_without_block_meshes(client: FlaskClient) -> No
     response = client.post(route, json={"id": brep["id"], **LAMBERT})
     assert response.status_code == 200
     assert response.get_json()["crs"] == LAMBERT
-    assert _active_crs(client, brep["id"]) == LAMBERT
+    assert active_crs(client, brep["id"]) == LAMBERT
 
 
 def test_assign_linked(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/crs/assign_geographic"
-    point_set_id = _create_point_set(client)
+    point_set_id = create_point_set(client)
     [brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
     brep_id = brep["id"]
     response = client.post(route, json={"id": point_set_id, "linked_ids": [brep_id], **LAMBERT})
@@ -698,8 +651,8 @@ def test_assign_linked(client: FlaskClient) -> None:
     assert linked["id"] == brep_id
     assert linked["crs"] == LAMBERT
     assert isinstance(linked["implausible"], bool)
-    assert _active_crs(client, brep_id) == LAMBERT
-    assert _active_crs(client, point_set_id) == LAMBERT
+    assert active_crs(client, brep_id) == LAMBERT
+    assert active_crs(client, point_set_id) == LAMBERT
 
 
 def test_convert_linked(client: FlaskClient) -> None:
@@ -716,45 +669,45 @@ def test_convert_linked(client: FlaskClient) -> None:
     assert linked["id"] == second_id
     assert linked["crs"] == UTM
     assert type(linked["binary_light_viewable"]) is str
-    assert _first_point(client, second_id) == pytest.approx(_first_point(client, first_id))
+    assert first_point(client, second_id) == pytest.approx(first_point(client, first_id))
 
 
 def test_assign_and_convert_linked_errors(client: FlaskClient) -> None:
     assign_route = "/opengeodeweb_back/crs/assign_geographic"
     convert_route = "/opengeodeweb_back/crs/convert_geographic"
-    point_set_id = _create_point_set(client)
+    point_set_id = create_point_set(client)
     # Every data is checked before any is written: the main one stays untouched
     response = client.post(
         assign_route, json={"id": point_set_id, "linked_ids": ["0" * 32], **LAMBERT}
     )
     assert response.status_code == 404
-    assert _active_crs(client, point_set_id) is None
+    assert active_crs(client, point_set_id) is None
     response = client.post(
         assign_route, json={"id": point_set_id, "linked_ids": [point_set_id], **LAMBERT}
     )
     assert response.status_code == 400
     # A linked data without CRS cannot be converted: nothing is converted
-    other_id = _create_point_set(client)
+    other_id = create_point_set(client)
     client.post(assign_route, json={"id": point_set_id, **LAMBERT})
     response = client.post(
         convert_route, json={"id": point_set_id, "linked_ids": [other_id], **UTM}
     )
     assert response.status_code == 400
-    assert _active_crs(client, point_set_id) == LAMBERT
+    assert active_crs(client, point_set_id) == LAMBERT
 
 
 def test_assign_linked_skips_data_without_crs_support(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/crs/assign_geographic"
-    point_set_id = _create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
+    point_set_id = create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
     # A grid cannot hold a CRS: a batch of mixed data is assigned without it
     [grid] = test_utils.check_save_viewable_file(client, "LightRegularGrid3D", "test.og_lrgd3d")
     response = client.post(route, json={"id": point_set_id, "linked_ids": [grid["id"]], **LAMBERT})
     assert response.status_code == 200
     assert response.get_json()["crs"] == LAMBERT
     assert response.get_json()["linked"] == [{"id": grid["id"], "unsupported": True}]
-    assert _active_crs(client, point_set_id) == LAMBERT
+    assert active_crs(client, point_set_id) == LAMBERT
     # Whichever comes first: the grid as the main data does not keep the others out
-    other_id = _create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
+    other_id = create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
     response = client.post(route, json={"id": grid["id"], "linked_ids": [other_id], **LAMBERT})
     assert response.get_json()["unsupported"] is True
     assert response.get_json()["linked"] == [{"id": other_id, "crs": LAMBERT, "implausible": False}]

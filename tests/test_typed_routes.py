@@ -13,6 +13,7 @@ from opengeodeweb_microservice.schemas import ERROR_SCHEMA_PATH
 from opengeodeweb_back import geode_functions
 from opengeodeweb_back.typed_route import TYPED_ROUTE_MARKER
 from tests.conftest import app
+from tests.typed_routes_helpers import failing_upload_file_path
 
 if TYPE_CHECKING:
     import pytest
@@ -49,11 +50,7 @@ def test_http_exception_error_response(client: FlaskClient) -> None:
 def test_unexpected_exception_error_response(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(_filename: str) -> str:
-        msg = "unexpected failure"
-        raise RuntimeError(msg)
-
-    monkeypatch.setattr(geode_functions, "upload_file_path", fail)
+    monkeypatch.setattr(geode_functions, "upload_file_path", failing_upload_file_path)
     response = client.post("/opengeodeweb_back/allowed_objects", json={"filename": "corbi.og_brep"})
     assert response.status_code == 500
     error = response.get_json()
