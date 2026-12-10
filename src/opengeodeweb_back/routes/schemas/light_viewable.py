@@ -2,7 +2,6 @@ from opengeodeweb_microservice.schema_types import DataId, GeodeId
 from opengeodeweb_back.schema_types import ComponentLightViewable
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
-from typing import List
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
@@ -22,7 +21,7 @@ class LightViewableResponse(DataClassJsonMixin):
         print_dataclass(self)
 
     binary_light_viewable: str | None = None
-    mesh_components: List[ComponentLightViewable] | None = None
+    mesh_components: list[ComponentLightViewable] | None = None
 
 
 light_viewable_route = Route(

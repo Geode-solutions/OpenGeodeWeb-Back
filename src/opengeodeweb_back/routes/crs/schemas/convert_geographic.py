@@ -2,11 +2,9 @@ from opengeodeweb_microservice.schema_types import DataId
 from opengeodeweb_back.schema_types import CRS
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
-from typing import List
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
-from typing import List, Optional
 
 
 @dataclass
@@ -18,7 +16,7 @@ class ConvertGeographic(DataClassJsonMixin):
     code: str
     id: DataId
     name: str
-    linked_ids: List[DataId] | None = None
+    linked_ids: list[DataId] | None = None
 
 
 @dataclass
@@ -38,7 +36,7 @@ class ConvertGeographicResponse(DataClassJsonMixin):
 
     binary_light_viewable: str | None = None
     crs: CRS | None = None
-    linked: List[Linked] | None = None
+    linked: list[Linked] | None = None
 
 
 convert_geographic_route = Route(

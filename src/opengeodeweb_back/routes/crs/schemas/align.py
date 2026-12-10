@@ -5,7 +5,6 @@ from opengeodeweb_microservice.schemas import Route, load_schema
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
-from typing import List
 
 
 @dataclass
@@ -36,9 +35,9 @@ class Align(DataClassJsonMixin):
     code: str
     id: DataId
     name: str
-    source_points: List[SourcePoint]
-    target_points: List[TargetPoint]
-    linked_ids: List[DataId] | None = None
+    source_points: list[SourcePoint]
+    target_points: list[TargetPoint]
+    linked_ids: list[DataId] | None = None
 
 
 @dataclass
@@ -58,7 +57,7 @@ class AlignResponse(DataClassJsonMixin):
 
     binary_light_viewable: str | None = None
     crs: CRS | None = None
-    linked: List[Linked] | None = None
+    linked: list[Linked] | None = None
 
 
 align_route = Route(
