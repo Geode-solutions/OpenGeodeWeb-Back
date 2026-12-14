@@ -10,9 +10,9 @@ import flask
 # Local application imports
 from opengeodeweb_back import geode_functions, utils_functions
 from opengeodeweb_back.crs import crs_alignment, crs_assignment
+from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import (
     CRS_GEODE_OBJECTS,
-    CrsError,
     geographic_coordinate_systems,
     geographic_info,
     known_info,

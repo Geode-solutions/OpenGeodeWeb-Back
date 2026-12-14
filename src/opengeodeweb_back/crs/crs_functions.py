@@ -17,6 +17,7 @@ import opengeode_geosciences as og_geosciences
 # Local application imports
 from opengeodeweb_back import geode_functions
 from opengeodeweb_back.background_save import wait_saved
+from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_edged_curve2d import GeodeEdgedCurve2D
 from opengeodeweb_back.geode_objects.geode_edged_curve3d import GeodeEdgedCurve3D
@@ -26,6 +27,8 @@ from opengeodeweb_back.geode_objects.geode_section import GeodeSection
 from opengeodeweb_back.geode_objects.geode_solid_mesh3d import GeodeSolidMesh3D
 from opengeodeweb_back.geode_objects.geode_surface_mesh2d import GeodeSurfaceMesh2D
 from opengeodeweb_back.geode_objects.geode_surface_mesh3d import GeodeSurfaceMesh3D
+from opengeodeweb_back.geode_objects.geode_well import GeodeWell
+from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 if TYPE_CHECKING:
     from opengeodeweb_microservice.database.data import Data
@@ -34,10 +37,6 @@ if TYPE_CHECKING:
     from opengeodeweb_back.geode_objects.geode_object import GeodeObject
 
 logger = logging.getLogger(__name__)
-
-
-class CrsError(Exception):
-    """A CRS request the data cannot follow: reported to the user, the data is unchanged."""
 
 
 ORIGINAL_CRS = "points"
@@ -64,6 +63,8 @@ CRS_GEODE_OBJECTS = (
     GeodeSurfaceMesh2D,
     GeodeSurfaceMesh3D,
     GeodeSolidMesh3D,
+    GeodeWire,
+    GeodeWell,
 )
 
 # Objects with a Z axis: alignment without distortion scales it too
@@ -73,6 +74,8 @@ CRS_GEODE_OBJECTS_3D = (
     GeodeEdgedCurve3D,
     GeodeSurfaceMesh3D,
     GeodeSolidMesh3D,
+    GeodeWire,
+    GeodeWell,
 )
 
 CrsGeodeObject = (
@@ -85,6 +88,8 @@ CrsGeodeObject = (
     | GeodeSurfaceMesh2D
     | GeodeSurfaceMesh3D
     | GeodeSolidMesh3D
+    | GeodeWire
+    | GeodeWell
 )
 
 
@@ -314,6 +319,9 @@ def original_coordinates(
     An alignment is affine: three vertices known in both CRS invert it (approximately when the
     data was converted since). None when no mesh has three non-colinear vertices.
     """
+    # Wires are never aligned: their 1D meshes have no XY frame
+    if isinstance(geode_object, GeodeWire):
+        return None
     for mesh in geode_object.crs_meshes():
         frames = _frames(mesh)
         if frames is not None:

@@ -12,9 +12,9 @@ import opengeode as og
 # Local application imports
 from opengeodeweb_back import geode_functions
 from opengeodeweb_back.background_save import wait_saved, write_native
+from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import (
     ORIGINAL_CRS,
-    CrsError,
     active_crs,
     coordinate_system,
     coordinates_implausible,

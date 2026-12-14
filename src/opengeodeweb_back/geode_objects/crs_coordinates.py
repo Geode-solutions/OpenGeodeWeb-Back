@@ -14,6 +14,13 @@ Mesh = (
     | og.SurfaceMesh3D
     | og.SolidMesh3D
 )
+# Wire meshes are 1D: their 3D position lives in their 3D CRS manager
+WireMesh = og.PointSet1D | og.EdgedCurve1D
+CrsManager = (
+    og.CoordinateReferenceSystemManager1D
+    | og.CoordinateReferenceSystemManager2D
+    | og.CoordinateReferenceSystemManager3D
+)
 CrsBuilder = (
     og.CoordinateReferenceSystemManagerBuilder2D | og.CoordinateReferenceSystemManagerBuilder3D
 )
@@ -24,7 +31,11 @@ MeshBuilder3D = (
 
 
 def _coordinates_name(
-    crs: og.CoordinateReferenceSystem2D | og.CoordinateReferenceSystem3D,
+    crs: (
+        og.CoordinateReferenceSystem1D
+        | og.CoordinateReferenceSystem2D
+        | og.CoordinateReferenceSystem3D
+    ),
 ) -> str | None:
     # A geographic CRS stores its coordinates in a vertex attribute named after the CRS
     if isinstance(
@@ -35,9 +46,19 @@ def _coordinates_name(
     return None
 
 
-def delete_crs_with_coordinates(mesh: Mesh, crs_builder: CrsBuilder, crs_name: str) -> None:
-    """Delete an inactive CRS and its coordinates: each conversion stores new ones."""
-    crs_manager = mesh.main_coordinate_reference_system_manager()
+def delete_crs_with_coordinates(
+    mesh: Mesh | WireMesh,
+    crs_builder: CrsBuilder,
+    crs_name: str,
+    *,
+    crs_manager: CrsManager | None = None,
+) -> None:
+    """Delete an inactive CRS and its coordinates: each conversion stores new ones.
+
+    crs_manager defaults to the main one of the mesh, and must match crs_builder.
+    """
+    if crs_manager is None:
+        crs_manager = mesh.main_coordinate_reference_system_manager()
     # Model components may not all hold the same CRS
     if not crs_manager.coordinate_reference_system_exists(crs_name):
         return

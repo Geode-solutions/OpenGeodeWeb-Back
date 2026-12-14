@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING, Protocol
 import opengeode as og
 
 # Local application imports
+from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import (
     ORIGINAL_CRS,
-    CrsError,
     coordinate_system,
     geographic_info,
     original_coordinates,
