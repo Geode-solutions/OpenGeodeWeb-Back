@@ -3384,6 +3384,59 @@
         "additionalProperties": false
       }
     },
+    "light_viewable": {
+      "$id": "opengeodeweb_back/light_viewable",
+      "route": "/light_viewable",
+      "methods": [
+        "POST"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "DataId",
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 32
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "response": {
+        "type": "object",
+        "properties": {
+          "binary_light_viewable": {
+            "type": "string"
+          },
+          "mesh_components": {
+            "type": "array",
+            "items": {
+              "title": "ComponentLightViewable",
+              "type": "object",
+              "properties": {
+                "geode_id": {
+                  "title": "GeodeId",
+                  "type": "string",
+                  "minLength": 36,
+                  "maxLength": 36
+                },
+                "binary_light_viewable": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "geode_id",
+                "binary_light_viewable"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
     "kill": {
       "$id": "opengeodeweb_back/kill",
       "route": "/kill",

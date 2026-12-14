@@ -12,7 +12,7 @@ import typing
 import zipfile
 from pathlib import Path
 from threading import Timer
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
 
 # Third party imports
 import flask
@@ -21,7 +21,7 @@ import opengeode_geosciencesio as og_geosciencesio  # noqa: F401 (registers IO p
 import opengeode_io as og_io  # noqa: F401 (registers IO plugins)
 import werkzeug
 from opengeodeweb_microservice.database import connection
-from opengeodeweb_microservice.database.background_task import BackgroundTask
+from opengeodeweb_microservice.database.background_task import BackgroundTask, BackgroundTaskKind
 from opengeodeweb_microservice.database.connection import get_session
 from opengeodeweb_microservice.database.data import Data
 from opengeodeweb_microservice.database.data_types import geode_object_type
@@ -30,7 +30,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 # Local application imports
-from opengeodeweb_back import geode_functions, native_save, utils_functions
+from opengeodeweb_back import background_save, geode_functions, utils_functions
 from opengeodeweb_back.basemap import basemap_tiles
 from opengeodeweb_back.geode_objects import geode_objects
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
@@ -279,6 +279,12 @@ def geode_objects_and_output_extensions(
     )
 
 
+@typed_route(routes, schemas.light_viewable_route)
+def light_viewable(params: schemas.LightViewable) -> schemas.LightViewableResponse:
+    data = geode_functions.get_data_info(params.id)
+    return schemas.LightViewableResponse.from_dict(utils_functions.light_viewable_response(data))
+
+
 @typed_route(routes, schemas.save_viewable_file_route)
 def save_viewable_file(
     params: schemas.SaveViewableFile,
@@ -301,7 +307,7 @@ def apply_time_series(
     _check_time_series_extension(params.filename)
     if data.geode_object_type != GeodeBRep.geode_object_type():
         flask.abort(400, f"{data.geode_object_type} is not a BRep: time series cannot be applied")
-    native_save.wait_native_saved(params.id)
+    background_save.wait_saved("save_native", params.id)
     geode_object = GeodeBRep.load_one(geode_functions.data_file_path(params.id, data.native_file))
     # Applied in memory first: if OpenGeode fails, nothing is written.
     geode_object.load_time_series(geode_functions.upload_file_path(params.filename))
@@ -926,13 +932,13 @@ def ping(_params: schemas.Ping) -> schemas.PingResponse:
 def kill(_params: schemas.Kill) -> schemas.KillResponse:
     logger.info("Manual server kill, shutting down...")
     utils_functions.teardown_request(flask.current_app)
-    Timer(0.5, _exit_once_native_saves_recorded).start()
+    Timer(0.5, _exit_once_saves_recorded).start()
     return schemas.KillResponse(message="Flask server is dead")
 
 
-def _exit_once_native_saves_recorded() -> None:
+def _exit_once_saves_recorded() -> None:
     # Unrecorded outcomes would leave other processes waiting for tasks that never end
-    native_save.drain_native_save_records()
+    background_save.drain_save_records()
     os._exit(0)
 
 
@@ -947,26 +953,26 @@ def _database_copy_transaction(database: Path) -> Generator[Session]:
         engine.dispose()
 
 
-def _copy_database(source: Path, destination: Path) -> tuple[list[str], dict[str, str]]:
+def _copy_database(
+    source: Path, destination: Path
+) -> tuple[list[str], list[tuple[str, BackgroundTaskKind, str]]]:
     """Consistent copy of the project database, even while it is in use.
 
-    Returns its data ids and its native save tasks (task id: data id). The tasks are deleted
-    from the copy: runtime state of this session.
+    Returns its data ids and its save tasks (id, kind, data id). The tasks are deleted from the
+    copy: runtime state of this session.
     """
     with (
         contextlib.closing(sqlite3.connect(source)) as source_connection,
         contextlib.closing(sqlite3.connect(destination)) as destination_connection,
     ):
         source_connection.backup(destination_connection)
-    tasks: dict[str, str] = {}
+    tasks: list[tuple[str, BackgroundTaskKind, str]] = []
     with _database_copy_transaction(destination) as session:
         data_ids = list(session.scalars(select(Data.id)))
         # Absent from the database of an older project
         if inspect(session.connection()).has_table(BackgroundTask.__tablename__):
-            query = select(BackgroundTask.id, BackgroundTask.data_id).where(
-                BackgroundTask.kind == "save_native"
-            )
-            tasks = dict(session.execute(query).tuples().all())
+            query = select(BackgroundTask.id, BackgroundTask.kind, BackgroundTask.data_id)
+            tasks = list(session.execute(query).tuples().all())
             session.execute(delete(BackgroundTask))
     return data_ids, tasks
 
@@ -993,19 +999,26 @@ def export_project() -> flask.Response:
     with tempfile.TemporaryDirectory() as folder:
         exported_database = Path(folder) / "project.db"
         data_ids: list[str] = []
-        tasks: dict[str, str] = {}
+        tasks: list[tuple[str, BackgroundTaskKind, str]] = []
         if database_root_path.is_file():
-            # One snapshot: data committed after the copy is not exported, and the native saves
-            # waited for are the ones of the copy
+            # One snapshot: data committed after the copy is not exported, and the saves waited
+            # for are the ones of the copy
             data_ids, tasks = _copy_database(database_root_path, exported_database)
         # Basemaps are rebuilt from the project style: neither their rows nor their tiles
         # are exported
         basemap_ids = {data_id for data_id in data_ids if basemap_tiles.is_basemap(data_id)}
         exported_ids = [data_id for data_id in data_ids if data_id not in basemap_ids]
-        native_save.wait_native_saves_of(
-            exported_ids,
-            {task_id: data_id for task_id, data_id in tasks.items() if data_id in exported_ids},
-        )
+        # The native files and the light viewables are in the data folders: exported once saved
+        for kind in get_args(BackgroundTaskKind):
+            background_save.wait_saves_of(
+                kind,
+                exported_ids,
+                {
+                    task_id: data_id
+                    for task_id, task_kind, data_id in tasks
+                    if task_kind == kind and data_id in exported_ids
+                },
+            )
 
         with zipfile.ZipFile(export_vease_path, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
             if exported_database.is_file():
@@ -1017,7 +1030,7 @@ def export_project() -> flask.Response:
                 if base_dir.is_dir():
                     for file_path in base_dir.rglob("*"):
                         # A native file being written, or left by a save that crashed
-                        if file_path.name.startswith(native_save.NATIVE_TEMP_FILE_PREFIX):
+                        if file_path.name.startswith(background_save.NATIVE_TEMP_FILE_PREFIX):
                             continue
                         if file_path.is_file():
                             relative_path = file_path.relative_to(base_dir)
@@ -1048,7 +1061,7 @@ def _reset_data_folder(data_folder_path: Path) -> None:
         if data_folder_path.exists():
             for item in data_folder_path.iterdir():
                 # Not data: the owner locks of the running microservices
-                if item.name == native_save.OWNERS_FOLDER:
+                if item.name == background_save.OWNERS_FOLDER:
                     continue
                 if item.is_dir() and not item.is_symlink():
                     utils_functions.remove_data_folder(item.name, item)
@@ -1131,7 +1144,7 @@ def import_project() -> flask.Response:
     data_folder_path = Path(flask.current_app.config["DATA_FOLDER_PATH"])
     # Recorded meanwhile, the outcome of a save could reopen the database being replaced:
     # it is recorded after, in the imported one
-    with native_save.native_save_records_paused():
+    with background_save.save_records_paused():
         _reset_data_folder(data_folder_path)
 
         zip_file.stream.seek(0)

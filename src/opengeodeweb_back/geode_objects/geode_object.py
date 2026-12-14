@@ -105,6 +105,9 @@ class GeodeObject(ABC):
     def save_light_viewable(self, filename_without_extension: str) -> str: ...
 
     @abstractmethod
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str: ...
+
+    @abstractmethod
     def inspect(self) -> object: ...
 
     @abstractmethod

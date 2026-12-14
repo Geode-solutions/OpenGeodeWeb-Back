@@ -42,3 +42,8 @@ export interface CollectionComponent {
     name:      string;
     type:      string;
 }
+
+export interface ComponentLightViewable {
+    binary_light_viewable: string;
+    geode_id:              GeodeId;
+}

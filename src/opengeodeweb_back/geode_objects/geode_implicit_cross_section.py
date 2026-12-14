@@ -98,3 +98,9 @@ class GeodeImplicitCrossSection(GeodeCrossSection):
         return viewables.save_light_viewable_implicit_cross_section(
             self.implicit_cross_section, filename_without_extension
         )
+
+    @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_implicit_cross_section(
+            self.implicit_cross_section, filename_without_extension
+        )

@@ -3,7 +3,6 @@ from opengeodeweb_microservice.schema_types import DataId, GeodeId
 from opengeodeweb_microservice.database.data_types import GeodeObjectType, ViewerObjectType
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
-from typing import List, Optional
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
@@ -30,12 +29,12 @@ class SaveViewableFileItem(DataClassJsonMixin):
     name: str
     native_file: str
     viewer_object_type: ViewerObjectType
-    binary_light_viewable: Optional[str] = None
-    collection_components: Optional[List[CollectionComponent]] = None
-    crs: Optional[CRS] = None
-    mesh_components: Optional[List[MeshComponent]] = None
-    nb_vertices: Optional[int] = None
-    viewable_file: Optional[str] = None
+    binary_light_viewable: str | None = None
+    collection_components: list[CollectionComponent] | None = None
+    crs: CRS | None = None
+    mesh_components: list[MeshComponent] | None = None
+    nb_vertices: int | None = None
+    viewable_file: str | None = None
 
 
 @dataclass
@@ -43,7 +42,7 @@ class SaveViewableFileResponse(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
-    data: List[SaveViewableFileItem]
+    data: list[SaveViewableFileItem]
 
 
 save_viewable_file_route = Route(

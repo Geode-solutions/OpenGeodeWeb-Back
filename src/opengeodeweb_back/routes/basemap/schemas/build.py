@@ -7,7 +7,6 @@ from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
 from enum import Enum
-from typing import List, Optional
 
 
 @dataclass
@@ -35,10 +34,10 @@ class Build(DataClassJsonMixin):
 
     bounds: Bounds
     crs: CRS
-    maps: List[Map]
+    maps: list[Map]
     z: float
-    margin: Optional[bool] = None
-    max_pixels: Optional[int] = None
+    margin: bool | None = None
+    max_pixels: int | None = None
 
 
 @dataclass
@@ -58,7 +57,7 @@ class MapElement(DataClassJsonMixin):
         print_dataclass(self)
 
     map: str
-    sources: List[str]
+    sources: list[str]
 
 
 @dataclass
@@ -73,16 +72,16 @@ class BuildResponse(DataClassJsonMixin):
     geode_object_type: GeodeObjectType
     id: DataId
     is_viewable: bool
-    maps: List[MapElement]
+    maps: list[MapElement]
     name: str
     native_file: str
     rows: int
     viewer_object_type: ViewerObjectType
     zoom: int
-    binary_light_viewable: Optional[str] = None
-    crs: Optional[CRS] = None
-    nb_vertices: Optional[int] = None
-    viewable_file: Optional[str] = None
+    binary_light_viewable: str | None = None
+    crs: CRS | None = None
+    nb_vertices: int | None = None
+    viewable_file: str | None = None
 
 
 build_route = Route(

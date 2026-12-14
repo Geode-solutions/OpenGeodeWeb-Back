@@ -88,6 +88,12 @@ class GeodeCrossSection(GeodeSection):
             self.cross_section, filename_without_extension
         )
 
+    @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_cross_section(
+            self.cross_section, filename_without_extension
+        )
+
     def component_name(self, component_id: og.uuid) -> str | None:
         return self.cross_section.cross_section_component(component_id).name()
 

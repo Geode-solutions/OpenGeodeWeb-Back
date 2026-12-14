@@ -14,12 +14,11 @@ from typing import TYPE_CHECKING
 # Third party imports
 import flask
 import pytest
-from opengeodeweb_microservice.database.connection import get_session
 from opengeodeweb_microservice.database.data import Data
 from werkzeug.exceptions import HTTPException
 
 # Local application imports
-from opengeodeweb_back import geode_functions, native_save, utils_functions
+from opengeodeweb_back import background_save, geode_functions, utils_functions
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_hybrid_solid3d import GeodeHybridSolid3D
 from opengeodeweb_back.geode_objects.geode_image import GeodeImage
@@ -35,13 +34,13 @@ from opengeodeweb_back.geode_objects.geode_tetrahedral_solid3d import (
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
+from tests.utils_functions_helpers import data_count, data_folders, failing_second_save
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from flask.testing import FlaskClient
 
-    from opengeodeweb_back.geode_objects.geode_object import GeodeObject
 
 base_dir = Path(__file__).resolve().parent
 data_dir = base_dir / "data"
@@ -196,6 +195,45 @@ def test_save_all_viewables_and_return_info(client: FlaskClient) -> None:
         assert expected_data_path.exists()
 
 
+def test_save_all_viewables_returns_bounding_box(client: FlaskClient) -> None:
+    app = client.application
+    with app.app_context():
+        geode_object = GeodeBRep.load_one(str(data_dir / "cube.og_brep"))
+        geode_object.builder().set_name("cube")
+
+        result = utils_functions.generate_files_from_object(geode_object)
+
+        bounding_box = base64.b64decode(result["binary_light_viewable"], validate=True)
+        assert b'type="PolyData"' in bounding_box
+        for component in result["mesh_components"]:
+            assert "binary_light_viewable" not in component
+        background_save.wait_saved("save_light_viewable", result["id"])
+        data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
+        assert (data_path / "simplified_viewable.vtm").is_file()
+        assert (data_path / "simplified_viewable").is_dir()
+        data = Data.get(result["id"])
+        assert data is not None
+        assert data.light_viewable_file == "simplified_viewable.vtm"
+
+
+def test_save_all_viewables_saves_mesh_light_viewable(client: FlaskClient) -> None:
+    app = client.application
+    with app.app_context():
+        geode_object = GeodePolygonalSurface3D.load_one(str(data_dir / "test.og_psf3d"))
+        geode_object.builder().set_name("surface")
+
+        result = utils_functions.generate_files_from_object(geode_object)
+
+        bounding_box = base64.b64decode(result["binary_light_viewable"], validate=True)
+        assert b'type="PolyData"' in bounding_box
+        background_save.wait_saved("save_light_viewable", result["id"])
+        data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
+        assert (data_path / "simplified_viewable.vtp").is_file()
+        data = Data.get(result["id"])
+        assert data is not None
+        assert data.light_viewable_file == "simplified_viewable.vtp"
+
+
 def test_save_all_viewables_commits_to_db(client: FlaskClient) -> None:
     app = client.application
     with app.app_context():
@@ -238,20 +276,20 @@ def test_generate_files_from_object(
         assert isinstance(result["binary_light_viewable"], str)
         light_viewable_bytes = base64.b64decode(result["binary_light_viewable"], validate=True)
         assert light_viewable_bytes.startswith(b'<?xml version="1.0"?>')
-        assert b'<AppendedData encoding="raw">' in light_viewable_bytes
+        assert b'type="PolyData"' in light_viewable_bytes
 
         data = Data.get(result["id"])
         assert data is not None
         assert data.light_viewable_file is not None
-        assert data.light_viewable_file.endswith(".vtp")
+        assert data.light_viewable_file.endswith(".vtm")
 
         data_path = Path(app.config["DATA_FOLDER_PATH"]) / result["id"]
         # The native file is saved in background
-        native_save.wait_native_saved(result["id"])
+        background_save.wait_saved("save_native", result["id"])
         assert (data_path / result["native_file"]).exists()
         assert (data_path / result["viewable_file"]).exists()
+        background_save.wait_saved("save_light_viewable", result["id"])
         assert (data_path / data.light_viewable_file).exists()
-        assert (data_path / data.light_viewable_file).read_bytes() == light_viewable_bytes
 
 
 def test_generate_files_from_file(
@@ -366,7 +404,7 @@ def test_generate_files_from_non_native_file_twice_shares_geode_id(
         # An unnamed single object takes the file stem
         assert first["name"] == "hat"
         # The native file is saved in background
-        native_save.wait_native_saved(first["id"])
+        background_save.wait_saved("save_native", first["id"])
         native_path = geode_functions.data_file_path(first["id"], first["native_file"])
         reloaded = GeodePolygonalSurface3D.load_one(native_path)
         assert reloaded.identifier.id().string() == first["geode_id"]
@@ -431,7 +469,7 @@ def test_generate_files_from_multi_object_file(client: FlaskClient) -> None:
             assert data is not None
             assert data.geode_id == item["geode_id"]
             # The native file is saved in background
-            native_save.wait_native_saved(item["id"])
+            background_save.wait_saved("save_native", item["id"])
             native_path = geode_functions.data_file_path(item["id"], item["native_file"])
             reloaded = GeodeTriangulatedSurface3D.load_one(native_path)
             assert reloaded.identifier.id().string() == item["geode_id"]
@@ -452,30 +490,22 @@ def test_generate_files_from_multi_object_file_names_unnamed_objects(
     ]
 
 
-def _data_count() -> int:
-    return get_session().query(Data).count()
-
-
-def _data_folders(app: flask.Flask) -> set[str]:
-    return {path.name for path in Path(app.config["DATA_FOLDER_PATH"]).iterdir()}
-
-
 def test_generate_files_from_empty_file_aborts(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(GeodeTriangulatedSurface3D, "load", staticmethod(lambda _filename: []))
     app = client.application
     with app.app_context():
-        nb_data = _data_count()
-        folders = _data_folders(app)
+        nb_data = data_count()
+        folders = data_folders(app)
         with pytest.raises(HTTPException) as error:
             utils_functions.generate_files_from_file(
                 GeodeTriangulatedSurface3D.geode_object_type(), "two_surfaces.ts"
             )
         assert error.value.code == 400
         assert "two_surfaces.ts" in str(error.value.description)
-        assert _data_count() == nb_data
-        assert _data_folders(app) == folders
+        assert data_count() == nb_data
+        assert data_folders(app) == folders
 
 
 def test_generate_files_from_file_rolls_back_on_failure(
@@ -483,26 +513,21 @@ def test_generate_files_from_file_rolls_back_on_failure(
 ) -> None:
     save_all = utils_functions.save_all_viewables_and_return_info
     calls: list[str] = []
-
-    def failing_save(geode_object: GeodeObject, data: Data, data_path: str) -> dict[str, object]:
-        calls.append(data.id)
-        if len(calls) == 2:
-            flask.abort(500, "Save failed")
-        return save_all(geode_object, data, data_path)
-
-    monkeypatch.setattr(utils_functions, "save_all_viewables_and_return_info", failing_save)
+    monkeypatch.setattr(
+        utils_functions, "save_all_viewables_and_return_info", failing_second_save(calls, save_all)
+    )
     app = client.application
     with app.app_context():
-        nb_data = _data_count()
-        folders = _data_folders(app)
+        nb_data = data_count()
+        folders = data_folders(app)
         with pytest.raises(HTTPException):
             utils_functions.generate_files_from_file(
                 GeodeTriangulatedSurface3D.geode_object_type(), "two_surfaces.ts"
             )
         assert len(calls) == 2
         assert Data.get(calls[0]) is None
-        assert _data_count() == nb_data
-        assert _data_folders(app) == folders
+        assert data_count() == nb_data
+        assert data_folders(app) == folders
 
 
 def test_generate_files_from_object_returns_geode_id(client: FlaskClient) -> None:

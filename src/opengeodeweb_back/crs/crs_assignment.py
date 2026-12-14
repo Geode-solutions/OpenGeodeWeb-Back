@@ -11,6 +11,7 @@ import opengeode as og
 
 # Local application imports
 from opengeodeweb_back import geode_functions
+from opengeodeweb_back.background_save import wait_saved, write_native
 from opengeodeweb_back.crs.crs_functions import (
     ORIGINAL_CRS,
     CrsError,
@@ -20,7 +21,6 @@ from opengeodeweb_back.crs.crs_functions import (
     geographic_info,
     known_info,
 )
-from opengeodeweb_back.native_save import wait_native_saved, write_native
 
 if TYPE_CHECKING:
     import opengeode_geosciences as og_geosciences
@@ -93,7 +93,7 @@ def assign_all(
     for target_id, target_data, target_object in targets:
         if target_id in assigned:
             # A background save of the same data, started meanwhile, must not write with it
-            wait_native_saved(target_id)
+            wait_saved("save_native", target_id)
             write_native(
                 target_object, geode_functions.data_file_path(target_id, target_data.native_file)
             )

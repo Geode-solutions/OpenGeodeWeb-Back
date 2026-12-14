@@ -101,3 +101,9 @@ class GeodeImplicitStructuralModel(GeodeStructuralModel):
         return viewables.save_light_viewable_implicit_structural_model(
             self.implicit_structural_model, filename_without_extension
         )
+
+    @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_implicit_structural_model(
+            self.implicit_structural_model, filename_without_extension
+        )

@@ -1,0 +1,32 @@
+{
+  "route": "/light_viewable",
+  "methods": [
+    "POST"
+  ],
+  "type": "object",
+  "properties": {
+    "id": {
+      "title": "DataId"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false,
+  "response": {
+    "type": "object",
+    "properties": {
+      "binary_light_viewable": {
+        "type": "string"
+      },
+      "mesh_components": {
+        "type": "array",
+        "items": {
+          "title": "ComponentLightViewable"
+        }
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

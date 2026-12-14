@@ -88,6 +88,12 @@ class GeodeLightRegularGrid2D(GeodeGrid2D):
         )
 
     @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_light_regular_grid2D(
+            self.light_regular_grid, filename_without_extension
+        )
+
+    @override
     def vertex_attribute_manager(self) -> og.AttributeManager:
         return self.light_regular_grid.grid_vertex_attribute_manager()
 

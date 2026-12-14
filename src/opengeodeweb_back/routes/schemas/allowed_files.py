@@ -1,6 +1,5 @@
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
-from typing import List
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
@@ -19,8 +18,8 @@ class AllowedFilesResponse(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
-    data_extensions: List[str]
-    time_series_extensions: List[str]
+    data_extensions: list[str]
+    time_series_extensions: list[str]
 
 
 allowed_files_route = Route(

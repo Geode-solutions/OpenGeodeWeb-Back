@@ -152,5 +152,21 @@
       "is_active"
     ],
     "additionalProperties": false
+  },
+  "ComponentLightViewable": {
+    "type": "object",
+    "properties": {
+      "geode_id": {
+        "title": "GeodeId"
+      },
+      "binary_light_viewable": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "geode_id",
+      "binary_light_viewable"
+    ],
+    "additionalProperties": false
   }
 }

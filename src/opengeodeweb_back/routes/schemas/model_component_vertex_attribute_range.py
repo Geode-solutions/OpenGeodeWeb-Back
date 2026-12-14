@@ -5,7 +5,6 @@ from opengeodeweb_microservice.schemas import Route, load_schema
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
-from typing import List
 
 
 @dataclass
@@ -14,7 +13,7 @@ class ModelComponentVertexAttributeRange(DataClassJsonMixin):
         print_dataclass(self)
 
     attribute_name: AttributeName
-    component_ids: List[GeodeId]
+    component_ids: list[GeodeId]
     id: DataId
 
 
@@ -23,8 +22,8 @@ class ModelComponentVertexAttributeRangeResponse(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
-    max_values: List[float]
-    min_values: List[float]
+    max_values: list[float]
+    min_values: list[float]
     no_data: bool
 
 

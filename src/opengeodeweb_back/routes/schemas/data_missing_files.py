@@ -2,7 +2,6 @@ from opengeodeweb_back.schema_types import Filename
 from opengeodeweb_microservice.database.data_types import GeodeObjectType
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
-from typing import List
 from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schemas import print_dataclass
 from dataclasses import dataclass
@@ -22,9 +21,9 @@ class DataMissingFilesResponse(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
-    additional_files: List[str]
+    additional_files: list[str]
     has_missing_files: bool
-    mandatory_files: List[str]
+    mandatory_files: list[str]
 
 
 data_missing_files_route = Route(

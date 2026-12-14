@@ -88,3 +88,9 @@ class GeodeTetrahedralSolid3D(GeodeSolidMesh3D):
         return viewables.save_light_viewable_tetrahedral_solid3D(
             self.tetrahedral_solid, filename_without_extension
         )
+
+    @override
+    def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
+        return viewables.save_bounding_box_viewable_tetrahedral_solid3D(
+            self.tetrahedral_solid, filename_without_extension
+        )
