@@ -1,0 +1,78 @@
+{
+  "route": "/set_active",
+  "methods": [
+    "POST"
+  ],
+  "type": "object",
+  "properties": {
+    "id": {
+      "title": "DataId"
+    },
+    "dimension": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "crs_name": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "id",
+    "dimension",
+    "crs_name"
+  ],
+  "additionalProperties": false,
+  "response": {
+    "type": "object",
+    "properties": {
+      "crs_list": {
+        "type": "array",
+        "items": {
+          "title": "CRSListEntry",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "dimension": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "crs_info": {
+              "title": "CRS"
+            }
+          },
+          "required": [
+            "name",
+            "dimension",
+            "active"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "default": {
+        "title": "DefaultCRS"
+      },
+      "binary_light_viewable": {
+        "type": "string"
+      },
+      "crs": {
+        "title": "CRS"
+      },
+      "default_crs": {
+        "title": "DefaultCRS"
+      }
+    },
+    "required": [
+      "crs_list"
+    ],
+    "additionalProperties": false
+  }
+}

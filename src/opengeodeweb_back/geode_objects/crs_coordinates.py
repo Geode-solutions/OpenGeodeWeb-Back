@@ -1,6 +1,8 @@
 # Standard library imports
 from __future__ import annotations
 
+from typing import Protocol
+
 # Third party imports
 import opengeode as og
 import opengeode_geosciences as og_geosciences
@@ -24,10 +26,57 @@ CrsManager = (
 CrsBuilder = (
     og.CoordinateReferenceSystemManagerBuilder2D | og.CoordinateReferenceSystemManagerBuilder3D
 )
+Mesh2D = og.PointSet2D | og.EdgedCurve2D | og.SurfaceMesh2D
+MeshBuilder2D = og.PointSetBuilder2D | og.EdgedCurveBuilder2D | og.SurfaceMeshBuilder2D
 Mesh3D = og.PointSet3D | og.EdgedCurve3D | og.SurfaceMesh3D | og.SolidMesh3D
 MeshBuilder3D = (
     og.PointSetBuilder3D | og.EdgedCurveBuilder3D | og.SurfaceMeshBuilder3D | og.SolidMeshBuilder3D
 )
+
+
+class CrsMeshBuilder(Protocol):
+    """Any mesh builder: it builds the CRS managers of the three dimensions."""
+
+    def coordinate_reference_system_manager_builder1D(  # noqa: N802 named by the bindings
+        self,
+    ) -> og.CoordinateReferenceSystemManagerBuilder1D: ...
+
+    def coordinate_reference_system_manager_builder2D(  # noqa: N802 named by the bindings
+        self,
+    ) -> og.CoordinateReferenceSystemManagerBuilder2D: ...
+
+    def coordinate_reference_system_manager_builder3D(  # noqa: N802 named by the bindings
+        self,
+    ) -> og.CoordinateReferenceSystemManagerBuilder3D: ...
+
+
+def crs_manager_of_dimension(mesh: Mesh | WireMesh, dimension: int) -> CrsManager:
+    """The CRS manager of a dimension, whatever the dimension of the mesh."""
+    if dimension == 1:
+        return mesh.coordinate_reference_system_manager1D()
+    if dimension == 2:  # noqa: PLR2004 a dimension
+        return mesh.coordinate_reference_system_manager2D()
+    return mesh.coordinate_reference_system_manager3D()
+
+
+def set_active_crs_of_dimension(
+    mesh: Mesh | WireMesh, mesh_builder: CrsMeshBuilder, crs_name: str, dimension: int
+) -> None:
+    """Make crs_name the active CRS of its dimension: meshes lacking it are left as they are."""
+    if not crs_manager_of_dimension(mesh, dimension).coordinate_reference_system_exists(crs_name):
+        return
+    crs_builder: (
+        og.CoordinateReferenceSystemManagerBuilder1D
+        | og.CoordinateReferenceSystemManagerBuilder2D
+        | og.CoordinateReferenceSystemManagerBuilder3D
+    )
+    if dimension == 1:
+        crs_builder = mesh_builder.coordinate_reference_system_manager_builder1D()
+    elif dimension == 2:  # noqa: PLR2004 a dimension
+        crs_builder = mesh_builder.coordinate_reference_system_manager_builder2D()
+    else:
+        crs_builder = mesh_builder.coordinate_reference_system_manager_builder3D()
+    crs_builder.set_active_coordinate_reference_system(crs_name)
 
 
 def _coordinates_name(

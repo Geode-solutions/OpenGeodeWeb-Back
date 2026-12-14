@@ -227,6 +227,26 @@
               ],
               "additionalProperties": false
             },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            },
             "columns": {
               "type": "integer",
               "minimum": 1
@@ -562,6 +582,26 @@
                 "name"
               ],
               "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -815,6 +855,26 @@
                 "name"
               ],
               "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -1057,6 +1117,26 @@
                 "authority",
                 "code",
                 "name"
+              ],
+              "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
               ],
               "additionalProperties": false
             }
@@ -1325,6 +1405,26 @@
                 "name"
               ],
               "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -1341,6 +1441,164 @@
       }
     },
     "crs": {
+      "set_active": {
+        "$id": "opengeodeweb_back/crs/set_active",
+        "route": "/set_active",
+        "methods": [
+          "POST"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "title": "DataId",
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 32
+          },
+          "dimension": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "crs_name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "dimension",
+          "crs_name"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "properties": {
+            "crs_list": {
+              "type": "array",
+              "items": {
+                "title": "CRSListEntry",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "dimension": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  },
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "crs_info": {
+                    "title": "CRS",
+                    "type": "object",
+                    "properties": {
+                      "authority": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "code": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "authority",
+                      "code",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "name",
+                  "dimension",
+                  "active"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "default": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            },
+            "binary_light_viewable": {
+              "type": "string"
+            },
+            "crs": {
+              "title": "CRS",
+              "type": "object",
+              "properties": {
+                "authority": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "authority",
+                "code",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "crs_list"
+          ],
+          "additionalProperties": false
+        }
+      },
       "geographic_list": {
         "$id": "opengeodeweb_back/crs/geographic_list",
         "route": "/geographic_list",
@@ -1425,6 +1683,106 @@
           "additionalProperties": false
         }
       },
+      "crs_list": {
+        "$id": "opengeodeweb_back/crs/list",
+        "route": "/list",
+        "methods": [
+          "POST"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "title": "DataId",
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "properties": {
+            "crs_list": {
+              "type": "array",
+              "items": {
+                "title": "CRSListEntry",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "dimension": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  },
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "crs_info": {
+                    "title": "CRS",
+                    "type": "object",
+                    "properties": {
+                      "authority": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "code": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "authority",
+                      "code",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "name",
+                  "dimension",
+                  "active"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "default": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "crs_list"
+          ],
+          "additionalProperties": false
+        }
+      },
       "convert_geographic": {
         "$id": "opengeodeweb_back/crs/convert_geographic",
         "route": "/convert_geographic",
@@ -1499,6 +1857,26 @@
               ],
               "additionalProperties": false
             },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            },
             "linked": {
               "type": "array",
               "items": {
@@ -1531,6 +1909,26 @@
                       "authority",
                       "code",
                       "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "default_crs": {
+                    "title": "DefaultCRS",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dimension": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "dimension"
                     ],
                     "additionalProperties": false
                   },
@@ -1623,6 +2021,26 @@
               ],
               "additionalProperties": false
             },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            },
             "implausible": {
               "type": "boolean"
             },
@@ -1661,6 +2079,26 @@
                       "authority",
                       "code",
                       "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "default_crs": {
+                    "title": "DefaultCRS",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dimension": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "dimension"
                     ],
                     "additionalProperties": false
                   },
@@ -1804,6 +2242,26 @@
               ],
               "additionalProperties": false
             },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            },
             "linked": {
               "type": "array",
               "items": {
@@ -1839,6 +2297,26 @@
                       "authority",
                       "code",
                       "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "default_crs": {
+                    "title": "DefaultCRS",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dimension": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "dimension"
                     ],
                     "additionalProperties": false
                   }
@@ -2464,6 +2942,26 @@
                     "authority",
                     "code",
                     "name"
+                  ],
+                  "additionalProperties": false
+                },
+                "default_crs": {
+                  "title": "DefaultCRS",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dimension": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 3
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "dimension"
                   ],
                   "additionalProperties": false
                 }

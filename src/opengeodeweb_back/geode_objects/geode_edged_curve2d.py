@@ -11,7 +11,7 @@ import opengeode_geosciences as og_geosciences
 import opengeode_inspector as og_inspector
 
 # Local application imports
-from .crs_coordinates import delete_crs_with_coordinates
+from .crs_coordinates import delete_crs_with_coordinates, set_active_crs_of_dimension
 from .geode_graph import GeodeGraph
 
 if TYPE_CHECKING:
@@ -124,6 +124,9 @@ class GeodeEdgedCurve2D(GeodeGraph):
     def set_active_crs(self, crs_name: str) -> None:
         crs_builder = self.builder().main_coordinate_reference_system_manager_builder()
         crs_builder.set_active_coordinate_reference_system(crs_name)
+
+    def set_active_crs_of_dimension(self, crs_name: str, dimension: int) -> None:
+        set_active_crs_of_dimension(self.edged_curve, self.builder(), crs_name, dimension)
 
     def crs_meshes(self) -> list[Mesh]:
         return [self.edged_curve]

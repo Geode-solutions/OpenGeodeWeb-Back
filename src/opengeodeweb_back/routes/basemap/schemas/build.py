@@ -1,6 +1,6 @@
 from opengeodeweb_microservice.schema_types import DataId, GeodeId
 from opengeodeweb_microservice.database.data_types import GeodeObjectType, ViewerObjectType
-from opengeodeweb_back.schema_types import CRS
+from opengeodeweb_back.schema_types import CRS, DefaultCRS
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
 from dataclasses_json import DataClassJsonMixin
@@ -80,6 +80,7 @@ class BuildResponse(DataClassJsonMixin):
     zoom: int
     binary_light_viewable: str | None = None
     crs: CRS | None = None
+    default_crs: DefaultCRS | None = None
     nb_vertices: int | None = None
     viewable_file: str | None = None
 

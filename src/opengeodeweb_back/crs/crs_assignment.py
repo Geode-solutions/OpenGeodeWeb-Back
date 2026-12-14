@@ -21,6 +21,7 @@ from opengeodeweb_back.crs.crs_functions import (
     geographic_info,
     known_info,
 )
+from opengeodeweb_back.crs.crs_listing import default_crs
 
 if TYPE_CHECKING:
     import opengeode_geosciences as og_geosciences
@@ -92,18 +93,23 @@ def assign_all(
     # Assigning only relabels the coordinates: the viewables are unchanged
     for target_id, target_data, target_object in targets:
         if target_id in assigned:
-            # A background save of the same data, started meanwhile, must not write with it
-            wait_saved("save_native", target_id)
-            write_native(
-                target_object, geode_functions.data_file_path(target_id, target_data.native_file)
-            )
+            save_native(target_id, target_data, target_object)
     entries: dict[str, dict[str, Any]] = {}
     for target_id, _, target_object in targets:
         entry: dict[str, Any] = {"implausible": implausible[target_id]}
         if target_id in assigned:
             entry["crs"] = active_crs(target_object)
+            # Assigning renames the active CRS
+            entry["default_crs"] = default_crs(target_object)
         entries[target_id] = entry
     return entries
+
+
+def save_native(data_id: str, data: Data, geode_object: CrsGeodeObject) -> None:
+    """Write the native file only, for CRS changes that leave the viewables unchanged."""
+    # A background save of the same data, started meanwhile, must not write with it
+    wait_saved("save_native", data_id)
+    write_native(geode_object, geode_functions.data_file_path(data_id, data.native_file))
 
 
 def convert(geode_object: CrsGeodeObject, authority: str, code: str) -> None:

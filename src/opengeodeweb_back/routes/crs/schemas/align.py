@@ -1,5 +1,5 @@
 from opengeodeweb_microservice.schema_types import DataId
-from opengeodeweb_back.schema_types import CRS
+from opengeodeweb_back.schema_types import CRS, DefaultCRS
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
 from dataclasses_json import DataClassJsonMixin
@@ -48,6 +48,7 @@ class Linked(DataClassJsonMixin):
     id: DataId
     binary_light_viewable: str | None = None
     crs: CRS | None = None
+    default_crs: DefaultCRS | None = None
 
 
 @dataclass
@@ -57,6 +58,7 @@ class AlignResponse(DataClassJsonMixin):
 
     binary_light_viewable: str | None = None
     crs: CRS | None = None
+    default_crs: DefaultCRS | None = None
     linked: list[Linked] | None = None
 
 

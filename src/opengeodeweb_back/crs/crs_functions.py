@@ -118,7 +118,15 @@ def known_geographic_info(
 def geographic_info(
     crs_manager: (og.CoordinateReferenceSystemManager2D | og.CoordinateReferenceSystemManager3D),
 ) -> og_geosciences.GeographicCoordinateSystemInfo | None:
-    crs = crs_manager.active_coordinate_reference_system()
+    return crs_geographic_info(crs_manager.active_coordinate_reference_system())
+
+
+def crs_geographic_info(
+    crs: og.CoordinateReferenceSystem1D
+    | og.CoordinateReferenceSystem2D
+    | og.CoordinateReferenceSystem3D,
+) -> og_geosciences.GeographicCoordinateSystemInfo | None:
+    """The geographic info of any CRS, None when it is not geographic."""
     if isinstance(
         crs,
         og_geosciences.GeographicCoordinateSystem2D | og_geosciences.GeographicCoordinateSystem3D,

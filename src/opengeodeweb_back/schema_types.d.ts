@@ -25,6 +25,11 @@ export interface CRS {
     name:      string;
 }
 
+export interface DefaultCRS {
+    dimension: number;
+    name:      string;
+}
+
 export interface MeshComponent {
     boundaries: GeodeId[];
     geode_id:   GeodeId;

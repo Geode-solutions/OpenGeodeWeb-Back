@@ -9,7 +9,7 @@ import flask
 
 # Local application imports
 from opengeodeweb_back import geode_functions, utils_functions
-from opengeodeweb_back.crs import crs_alignment, crs_assignment
+from opengeodeweb_back.crs import crs_alignment, crs_assignment, crs_listing
 from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import (
     CRS_GEODE_OBJECTS,
@@ -47,7 +47,9 @@ def _bad_request() -> Generator[None]:
 
 def _crs_response(saved: dict[str, Any]) -> dict[str, Any]:
     # Only the fields the front refreshes after a CRS change
-    return {key: saved[key] for key in ("crs", "binary_light_viewable") if key in saved}
+    return {
+        key: saved[key] for key in ("crs", "default_crs", "binary_light_viewable") if key in saved
+    }
 
 
 def _saved_response(data_id: str, data: Data, geode_object: CrsGeodeObject) -> dict[str, Any]:
@@ -83,6 +85,35 @@ def active(params: schemas.Active) -> schemas.ActiveResponse:
         crs_name=crs_manager.active_coordinate_reference_system_name(),
         crs_info=crs_info,
     )
+
+
+def _crs_list_response(geode_object: CrsGeodeObject) -> dict[str, Any]:
+    response: dict[str, Any] = {"crs_list": crs_listing.crs_entries(geode_object)}
+    default = crs_listing.default_crs(geode_object)
+    if default is not None:
+        response["default"] = default
+    return response
+
+
+@typed_route(routes, schemas.crs_list_route)
+def list_crs(params: schemas.CRSList) -> schemas.CRSListResponse:
+    with _bad_request():
+        _, geode_object = load_crs_object(params.id)
+    return schemas.CRSListResponse.from_dict(_crs_list_response(geode_object))
+
+
+@typed_route(routes, schemas.set_active_route)
+def set_active(params: schemas.SetActive) -> schemas.SetActiveResponse:
+    with _bad_request():
+        data, geode_object = load_crs_object(params.id)
+        crs_listing.set_active(geode_object, params.dimension, params.crs_name)
+    # The displayed points are read in the active CRS of that dimension: the viewables follow
+    if params.dimension == crs_listing.displayed_dimension(geode_object):
+        response = _saved_response(params.id, data, geode_object)
+    else:
+        crs_assignment.save_native(params.id, data, geode_object)
+        response = {}
+    return schemas.SetActiveResponse.from_dict(response | _crs_list_response(geode_object))
 
 
 @typed_route(routes, schemas.assign_geographic_route)

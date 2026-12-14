@@ -37,6 +37,7 @@ from .background_save import (
     wait_saved,
 )
 from .crs.crs_functions import active_crs
+from .crs.crs_listing import default_crs
 from .geode_objects import geode_objects
 from .geode_objects.geode_model import GeodeModel
 from .geode_objects.geode_vertex_set import GeodeVertexSet
@@ -443,6 +444,9 @@ def save_all_viewables_and_return_info(
         crs = active_crs(geode_object)
         if crs is not None:
             response["crs"] = crs
+        displayed_crs = default_crs(geode_object)
+        if displayed_crs is not None:
+            response["default_crs"] = displayed_crs
         save_native_in_background(geode_object, data.id, str(Path(data_path) / data.native_file))
         if geode_object.is_viewable():
             save_light_viewable_in_background(

@@ -11,15 +11,15 @@ import opengeode_geosciences as og_geosciences
 import opengeode_inspector as og_inspector
 
 # Local application imports
-from .crs_coordinates import delete_crs_with_coordinates
+from .crs_coordinates import delete_crs_with_coordinates, set_active_crs_of_dimension
 from .geode_model import ComponentRegistry, GeodeModel
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     from opengeodeweb_microservice.database.data_types import GeodeModelType
 
-    from .crs_coordinates import Mesh
+    from .crs_coordinates import Mesh, Mesh2D, MeshBuilder2D
 
 
 class GeodeSection(GeodeModel):
@@ -148,43 +148,29 @@ class GeodeSection(GeodeModel):
         msg = "Section has no mesh component"
         raise ValueError(msg)
 
-    def delete_crs(self, crs_name: str) -> None:
-        # Models have no CRS manager of their own: the CRS lives on every component mesh
+    def _mesh_builders(self) -> Iterator[tuple[Mesh2D, MeshBuilder2D]]:
+        # Models have no CRS manager of their own: CRS live on every component mesh
         builder = self.builder()
         for corner in self.section.corners():
-            crs_builder = builder.corner_mesh_builder(
-                corner
-            ).main_coordinate_reference_system_manager_builder()
-            delete_crs_with_coordinates(corner.mesh(), crs_builder, crs_name)
+            yield corner.mesh(), builder.corner_mesh_builder(corner)
         for line in self.section.lines():
-            crs_builder = builder.line_mesh_builder(
-                line
-            ).main_coordinate_reference_system_manager_builder()
-            delete_crs_with_coordinates(line.mesh(), crs_builder, crs_name)
+            yield line.mesh(), builder.line_mesh_builder(line)
         for surface in self.section.surfaces():
-            crs_builder = builder.surface_mesh_builder(
-                surface
-            ).main_coordinate_reference_system_manager_builder()
-            delete_crs_with_coordinates(surface.mesh(), crs_builder, crs_name)
+            yield surface.mesh(), builder.surface_mesh_builder(surface)
+
+    def delete_crs(self, crs_name: str) -> None:
+        for mesh, mesh_builder in self._mesh_builders():
+            crs_builder = mesh_builder.main_coordinate_reference_system_manager_builder()
+            delete_crs_with_coordinates(mesh, crs_builder, crs_name)
 
     def set_active_crs(self, crs_name: str) -> None:
-        # Models have no CRS manager of their own: activate the CRS on every component mesh
-        builder = self.builder()
-        for corner in self.section.corners():
-            crs_builder = builder.corner_mesh_builder(
-                corner
-            ).main_coordinate_reference_system_manager_builder()
+        for _, mesh_builder in self._mesh_builders():
+            crs_builder = mesh_builder.main_coordinate_reference_system_manager_builder()
             crs_builder.set_active_coordinate_reference_system(crs_name)
-        for line in self.section.lines():
-            crs_builder = builder.line_mesh_builder(
-                line
-            ).main_coordinate_reference_system_manager_builder()
-            crs_builder.set_active_coordinate_reference_system(crs_name)
-        for surface in self.section.surfaces():
-            crs_builder = builder.surface_mesh_builder(
-                surface
-            ).main_coordinate_reference_system_manager_builder()
-            crs_builder.set_active_coordinate_reference_system(crs_name)
+
+    def set_active_crs_of_dimension(self, crs_name: str, dimension: int) -> None:
+        for mesh, mesh_builder in self._mesh_builders():
+            set_active_crs_of_dimension(mesh, mesh_builder, crs_name, dimension)
 
     def crs_meshes(self) -> list[Mesh]:
         # Models have no CRS manager of their own: CRS live on every component mesh

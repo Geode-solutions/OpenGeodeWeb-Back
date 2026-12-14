@@ -45,6 +45,15 @@ class CRS(DataClassJsonMixin):
 
 
 @dataclass
+class DefaultCRS(DataClassJsonMixin):
+    def __post_init__(self) -> None:
+        print_dataclass(self)
+
+    dimension: int
+    name: str
+
+
+@dataclass
 class MeshComponent(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
@@ -85,6 +94,7 @@ __all__ = [
     "AttributeName",
     "CollectionComponent",
     "ComponentLightViewable",
+    "DefaultCRS",
     "Filename",
     "MeshComponent",
     "Point3D",

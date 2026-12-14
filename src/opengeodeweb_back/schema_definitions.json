@@ -116,6 +116,25 @@
     "minLength": 32,
     "maxLength": 32
   },
+  "DefaultCRS": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "dimension": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 3
+      }
+    },
+    "required": [
+      "name",
+      "dimension"
+    ],
+    "additionalProperties": false
+  },
   "Filename": {
     "type": "string",
     "minLength": 1

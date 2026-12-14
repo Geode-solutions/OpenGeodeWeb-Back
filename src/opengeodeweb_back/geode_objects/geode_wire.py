@@ -12,7 +12,7 @@ import opengeode_inspector as og_inspector
 # Local application imports
 from opengeodeweb_back.crs.crs_error import CrsError
 
-from .crs_coordinates import delete_crs_with_coordinates
+from .crs_coordinates import delete_crs_with_coordinates, set_active_crs_of_dimension
 from .geode_model import ComponentRegistry, GeodeModel
 
 if TYPE_CHECKING:
@@ -136,22 +136,16 @@ class GeodeWire(GeodeModel):
     def validate(self) -> og_inspector.ObjectValidity:
         return og_inspector.is_wire_valid(self.wire)
 
-    def _crs_targets(
+    def _mesh_builders(
         self,
-    ) -> Iterator[tuple[WireMesh, og.CoordinateReferenceSystemManagerBuilder3D]]:
+    ) -> Iterator[tuple[WireMesh, og.PointSetBuilder1D | og.EdgedCurveBuilder1D]]:
         # Wire meshes are 1D: their 3D position lives in the 3D CRS manager, not the main one.
         # Pass the components to the builder, not their uuid
         builder = self.builder()
         for corner in self.wire.corners():
-            yield (
-                corner.mesh(),
-                builder.corner_mesh_builder(corner).coordinate_reference_system_manager_builder3D(),
-            )
+            yield corner.mesh(), builder.corner_mesh_builder(corner)
         for line in self.wire.lines():
-            yield (
-                line.mesh(),
-                builder.line_mesh_builder(line).coordinate_reference_system_manager_builder3D(),
-            )
+            yield line.mesh(), builder.line_mesh_builder(line)
 
     def crs_manager(self) -> og.CoordinateReferenceSystemManager3D:
         # Models have no CRS manager of their own: CRS are assigned to every component mesh
@@ -168,14 +162,19 @@ class GeodeWire(GeodeModel):
         return meshes
 
     def set_active_crs(self, crs_name: str) -> None:
-        for _, crs_builder in self._crs_targets():
+        for _, mesh_builder in self._mesh_builders():
+            crs_builder = mesh_builder.coordinate_reference_system_manager_builder3D()
             crs_builder.set_active_coordinate_reference_system(crs_name)
 
+    def set_active_crs_of_dimension(self, crs_name: str, dimension: int) -> None:
+        for mesh, mesh_builder in self._mesh_builders():
+            set_active_crs_of_dimension(mesh, mesh_builder, crs_name, dimension)
+
     def delete_crs(self, crs_name: str) -> None:
-        for mesh, crs_builder in self._crs_targets():
+        for mesh, mesh_builder in self._mesh_builders():
             delete_crs_with_coordinates(
                 mesh,
-                crs_builder,
+                mesh_builder.coordinate_reference_system_manager_builder3D(),
                 crs_name,
                 crs_manager=mesh.coordinate_reference_system_manager3D(),
             )
