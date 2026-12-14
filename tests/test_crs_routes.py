@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Third party imports
+import geode_viewables
 import pytest
 
 # Local application imports
@@ -711,3 +712,41 @@ def test_assign_linked_skips_data_without_crs_support(client: FlaskClient) -> No
     response = client.post(route, json={"id": grid["id"], "linked_ids": [other_id], **LAMBERT})
     assert response.get_json()["unsupported"] is True
     assert response.get_json()["linked"] == [{"id": other_id, "crs": LAMBERT, "implausible": False}]
+
+
+needs_wire_viewables = pytest.mark.skipif(
+    not hasattr(geode_viewables, "save_viewable_wire"),
+    reason="the viewables library does not support Wire yet",
+)
+
+
+@needs_wire_viewables
+def test_assign_and_convert_refused_on_well(client: FlaskClient) -> None:
+    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    for route, crs in (("assign_geographic", LAMBERT), ("convert_geographic", UTM)):
+        response = client.post(f"/opengeodeweb_back/crs/{route}", json={"id": well["id"], **crs})
+        assert response.status_code == 400
+        assert "not supported on wires and wells yet" in response.get_json()["description"]
+
+
+@needs_wire_viewables
+def test_align_refused_on_well(client: FlaskClient) -> None:
+    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    response = client.post(
+        "/opengeodeweb_back/crs/align",
+        json={"id": well["id"], "source_points": SOURCE, "target_points": TARGET, **LAMBERT},
+    )
+    assert response.status_code == 400
+    assert "Align is not supported on wires and wells yet" in response.get_json()["description"]
+
+
+@needs_wire_viewables
+def test_assign_linked_skips_well(client: FlaskClient) -> None:
+    point_set_id = create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
+    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    response = client.post(
+        "/opengeodeweb_back/crs/assign_geographic",
+        json={"id": point_set_id, "linked_ids": [well["id"]], **LAMBERT},
+    )
+    assert response.status_code == 200
+    assert response.get_json()["linked"] == [{"id": well["id"], "unsupported": True}]

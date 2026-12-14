@@ -6,6 +6,8 @@ import pytest
 
 # Local application imports
 from opengeodeweb_back.crs.crs_error import CrsError
+from opengeodeweb_back.crs.crs_functions import supports_geographic_change
+from opengeodeweb_back.geode_objects.geode_point_set3d import GeodePointSet3D
 from opengeodeweb_back.geode_objects.geode_well import GeodeWell
 from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
@@ -23,3 +25,10 @@ def test_assign_and_convert_not_supported() -> None:
         with pytest.raises(CrsError, match="not supported on wires and wells yet"):
             change_crs("EPSG:2154", LAMBERT)
     assert well.crs_manager().active_coordinate_reference_system_name() == "position_3D"
+
+
+def test_supports_geographic_change() -> None:
+    assert not supports_geographic_change(GeodeWire.load_one("tests/data/test.og_wire"))
+    assert not supports_geographic_change(GeodeWell.load_one("tests/data/test.og_well"))
+    assert not supports_geographic_change(GeodeWell)
+    assert supports_geographic_change(GeodePointSet3D)

@@ -355,6 +355,35 @@ def supports_crs(data_id: str) -> bool:
     )
 
 
+def supports_geographic_change(geode_object: object) -> bool:
+    """Whether assign, convert and align can run on it: not on wires and wells yet.
+
+    Takes a geode object or its class, so a data type can be checked without loading the data.
+    """
+    geode_class = geode_object if isinstance(geode_object, type) else type(geode_object)
+    return not issubclass(geode_class, GeodeWire)
+
+
+def supports_geographic_change_of(data_id: str) -> bool:
+    """Same as `supports_geographic_change`, read from the data type without loading it."""
+    data = geode_functions.get_data_info(data_id)
+    return supports_geographic_change(
+        geode_functions.geode_object_from_string(data.geode_object_type)
+    )
+
+
+def refuse_geographic_change(geode_object: object, *, align: bool = False) -> None:
+    """Stops wires and wells before any shared CRS code reads their 1D meshes."""
+    if supports_geographic_change(geode_object):
+        return
+    msg = (
+        "Align is not supported on wires and wells yet"
+        if align
+        else "Assigning or converting a CRS is not supported on wires and wells yet"
+    )
+    raise CrsError(msg)
+
+
 def linked_objects(
     data_id: str, linked_ids: list[str] | None
 ) -> list[tuple[str, Data, CrsGeodeObject]]:

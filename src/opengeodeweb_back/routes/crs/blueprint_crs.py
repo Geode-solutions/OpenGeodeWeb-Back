@@ -18,7 +18,9 @@ from opengeodeweb_back.crs.crs_functions import (
     known_info,
     linked_objects,
     load_crs_object,
+    refuse_geographic_change,
     supports_crs,
+    supports_geographic_change_of,
 )
 from opengeodeweb_back.routes.crs import schemas
 from opengeodeweb_back.schema_types import CRS
@@ -92,6 +94,18 @@ def assign_geographic(params: schemas.AssignGeographic) -> schemas.AssignGeograp
             raise CrsError(msg)
         # Data that cannot hold a CRS, like grids, are left as they are instead of failing the batch
         unsupported = {data_id for data_id in [params.id, *linked_ids] if not supports_crs(data_id)}
+        # Wires and wells cannot change CRS yet: refused before any CRS code reads them
+        if params.id not in unsupported and not supports_geographic_change_of(params.id):
+            refuse_geographic_change(
+                geode_functions.geode_object_from_string(
+                    geode_functions.get_data_info(params.id).geode_object_type
+                )
+            )
+        unsupported |= {
+            data_id
+            for data_id in linked_ids
+            if data_id not in unsupported and not supports_geographic_change_of(data_id)
+        }
         targets = [
             (data_id, *load_crs_object(data_id))
             for data_id in [params.id, *linked_ids]
@@ -115,7 +129,10 @@ def assign_geographic(params: schemas.AssignGeographic) -> schemas.AssignGeograp
 def convert_geographic(params: schemas.ConvertGeographic) -> schemas.ConvertGeographicResponse:
     with _bad_request():
         data, geode_object = load_crs_object(params.id)
+        refuse_geographic_change(geode_object)
         linked = linked_objects(params.id, params.linked_ids)
+        for _, _, linked_object in linked:
+            refuse_geographic_change(linked_object)
         # Every data is converted in memory before any file is written
         crs_assignment.convert(geode_object, params.authority, params.code)
         for _, _, linked_object in linked:
@@ -133,9 +150,12 @@ def convert_geographic(params: schemas.ConvertGeographic) -> schemas.ConvertGeog
 def align(params: schemas.Align) -> schemas.AlignResponse:
     with _bad_request():
         data, geode_object = load_crs_object(params.id)
+        refuse_geographic_change(geode_object, align=True)
         info = known_info(geode_object, params.authority, params.code)
         # Linked data share the local frame of the aligned one
         linked = linked_objects(params.id, params.linked_ids)
+        for _, _, linked_object in linked:
+            refuse_geographic_change(linked_object, align=True)
         source, target = crs_alignment.coordinate_systems(
             crs_alignment.source_points_in_original_coordinates(geode_object, params.source_points),
             crs_alignment.points(params.target_points),
