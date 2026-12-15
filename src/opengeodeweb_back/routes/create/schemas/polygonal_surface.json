@@ -26,6 +26,9 @@
         "minItems": 3
       },
       "minItems": 1
+    },
+    "crs": {
+      "title": "CRS"
     }
   },
   "required": [

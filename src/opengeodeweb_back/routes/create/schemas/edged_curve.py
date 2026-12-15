@@ -16,6 +16,7 @@ class EdgedCurve(DataClassJsonMixin):
     edges: list[list[int]]
     name: str
     points: list[Point3D]
+    crs: CRS | None = None
 
 
 @dataclass
@@ -44,4 +45,4 @@ edged_curve_route = Route(
     response=EdgedCurveResponse,
 )
 
-__all__ = ["Point3D", "EdgedCurve", "EdgedCurveResponse", "edged_curve_route"]
+__all__ = ["CRS", "Point3D", "EdgedCurve", "EdgedCurveResponse", "edged_curve_route"]

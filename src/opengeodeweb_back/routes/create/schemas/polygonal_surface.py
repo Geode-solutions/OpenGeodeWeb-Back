@@ -16,6 +16,7 @@ class PolygonalSurface(DataClassJsonMixin):
     name: str
     points: list[Point3D]
     polygons: list[list[int]]
+    crs: CRS | None = None
 
 
 @dataclass
@@ -44,4 +45,4 @@ polygonal_surface_route = Route(
     response=PolygonalSurfaceResponse,
 )
 
-__all__ = ["Point3D", "PolygonalSurface", "PolygonalSurfaceResponse", "polygonal_surface_route"]
+__all__ = ["CRS", "Point3D", "PolygonalSurface", "PolygonalSurfaceResponse", "polygonal_surface_route"]

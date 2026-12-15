@@ -356,6 +356,30 @@
               "minItems": 3
             },
             "minItems": 1
+          },
+          "crs": {
+            "title": "CRS",
+            "type": "object",
+            "properties": {
+              "authority": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "authority",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -608,6 +632,30 @@
               "additionalProperties": false
             },
             "minItems": 1
+          },
+          "crs": {
+            "title": "CRS",
+            "type": "object",
+            "properties": {
+              "authority": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "authority",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -1113,6 +1161,30 @@
               "maxItems": 2
             },
             "minItems": 1
+          },
+          "crs": {
+            "title": "CRS",
+            "type": "object",
+            "properties": {
+              "authority": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "authority",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
