@@ -18,26 +18,13 @@ class SetActive(DataClassJsonMixin):
 
 
 @dataclass
-class CRSListEntry(DataClassJsonMixin):
-    def __post_init__(self) -> None:
-        print_dataclass(self)
-
-    active: bool
-    dimension: int
-    name: str
-    crs_info: CRS | None = None
-
-
-@dataclass
 class SetActiveResponse(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
-    crs_list: list[CRSListEntry]
+    default_crs: DefaultCRS
     binary_light_viewable: str | None = None
     crs: CRS | None = None
-    default: DefaultCRS | None = None
-    default_crs: DefaultCRS | None = None
 
 
 set_active_route = Route(

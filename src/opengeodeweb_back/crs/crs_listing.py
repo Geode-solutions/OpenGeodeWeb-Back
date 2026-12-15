@@ -6,13 +6,11 @@ from __future__ import annotations
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
-# Third party imports
-import opengeode as og
-
 # Local application imports
 from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import CRS_GEODE_OBJECTS, crs_geographic_info
 from opengeodeweb_back.geode_objects.crs_coordinates import crs_manager_of_dimension
+from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -23,11 +21,6 @@ if TYPE_CHECKING:
 
 # Listed from the dimension of the scene down to the native coordinates of 1D meshes
 DIMENSIONS = (3, 2, 1)
-MANAGER_DIMENSIONS = {
-    og.CoordinateReferenceSystemManager1D: 1,
-    og.CoordinateReferenceSystemManager2D: 2,
-    og.CoordinateReferenceSystemManager3D: 3,
-}
 
 
 def crs_entries(geode_object: CrsGeodeObject) -> list[dict[str, Any]]:
@@ -68,18 +61,6 @@ def _active_name(meshes: Sequence[Mesh | WireMesh], dimension: int) -> str | Non
     return names.most_common(1)[0][0] if names else None
 
 
-def _manager_dimension(
-    manager: og.CoordinateReferenceSystemManager1D
-    | og.CoordinateReferenceSystemManager2D
-    | og.CoordinateReferenceSystemManager3D,
-) -> int:
-    # Subclasses of the managers too: this runs on every data response, so it never raises
-    for manager_type, dimension in MANAGER_DIMENSIONS.items():
-        if isinstance(manager, manager_type):
-            return dimension
-    return 3
-
-
 def default_crs(geode_object: GeodeObject) -> dict[str, Any] | None:
     """The CRS the data is shown in: the active 3D one if any, else the active main one."""
     if not isinstance(geode_object, CRS_GEODE_OBJECTS):
@@ -87,7 +68,8 @@ def default_crs(geode_object: GeodeObject) -> dict[str, Any] | None:
     meshes = geode_object.crs_meshes()
     if not meshes:
         return None
-    main_dimension = _manager_dimension(meshes[0].main_coordinate_reference_system_manager())
+    # The points of wires and wells are 1D, even if they are displayed in 3D
+    main_dimension = 1 if isinstance(geode_object, GeodeWire) else displayed_dimension(geode_object)
     for dimension in dict.fromkeys((3, main_dimension)):
         name = _active_name(meshes, dimension)
         if name is not None:

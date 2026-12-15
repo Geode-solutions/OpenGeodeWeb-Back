@@ -164,16 +164,7 @@ export interface CRSSetActiveParams {
 export interface CRSSetActiveResponse {
     binary_light_viewable?: string;
     crs?:                   CRS;
-    crs_list:               CRSSetActiveResponseCRSList[];
-    default?:               DefaultCRS;
-    default_crs?:           DefaultCRS;
-}
-
-export interface CRSSetActiveResponseCRSList {
-    active:    boolean;
-    crs_info?: CRS;
-    dimension: number;
-    name:      string;
+    default_crs:            DefaultCRS;
 }
 
 export interface CRSGeographicListParams {
@@ -189,11 +180,11 @@ export interface CRSCRSListParams {
 }
 
 export interface CRSCRSListResponse {
-    crs_list: CRSCRSListResponseCRSList[];
-    default?: DefaultCRS;
+    crs_list:     CRSListEntry[];
+    default_crs?: DefaultCRS;
 }
 
-export interface CRSCRSListResponseCRSList {
+export interface CRSListEntry {
     active:    boolean;
     crs_info?: CRS;
     dimension: number;

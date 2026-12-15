@@ -87,19 +87,16 @@ def active(params: schemas.Active) -> schemas.ActiveResponse:
     )
 
 
-def _crs_list_response(geode_object: CrsGeodeObject) -> dict[str, Any]:
-    response: dict[str, Any] = {"crs_list": crs_listing.crs_entries(geode_object)}
-    default = crs_listing.default_crs(geode_object)
-    if default is not None:
-        response["default"] = default
-    return response
-
-
 @typed_route(routes, schemas.crs_list_route)
 def list_crs(params: schemas.CRSList) -> schemas.CRSListResponse:
     with _bad_request():
         _, geode_object = load_crs_object(params.id)
-    return schemas.CRSListResponse.from_dict(_crs_list_response(geode_object))
+    return schemas.CRSListResponse.from_dict(
+        {
+            "crs_list": crs_listing.crs_entries(geode_object),
+            "default_crs": crs_listing.default_crs(geode_object),
+        }
+    )
 
 
 @typed_route(routes, schemas.set_active_route)
@@ -112,8 +109,8 @@ def set_active(params: schemas.SetActive) -> schemas.SetActiveResponse:
         response = _saved_response(params.id, data, geode_object)
     else:
         crs_assignment.save_native(params.id, data, geode_object)
-        response = {}
-    return schemas.SetActiveResponse.from_dict(response | _crs_list_response(geode_object))
+        response = {"default_crs": crs_listing.default_crs(geode_object)}
+    return schemas.SetActiveResponse.from_dict(response)
 
 
 @typed_route(routes, schemas.assign_geographic_route)

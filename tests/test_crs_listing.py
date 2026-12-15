@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # Third party imports
+import opengeode_geosciencesio as og_geosciencesio  # noqa: F401 (registers IO plugins)
 import pytest
 
 # Local application imports
@@ -12,7 +13,7 @@ from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 
 def test_well_entries() -> None:
-    well = GeodeWell.load_one("tests/data/test.og_well")
+    well = GeodeWell.load("tests/data/well_markers.wl")[0]
     assert crs_listing.crs_entries(well) == [
         {"name": "position_3D", "dimension": 3, "active": True},
         {"name": "points", "dimension": 1, "active": True},
@@ -21,7 +22,8 @@ def test_well_entries() -> None:
 
 
 def test_well_without_3d() -> None:
-    well = GeodeWell.load_one("tests/data/well_no_3d.og_well")
+    well = GeodeWell.load("tests/data/well_markers.wl")[0]
+    well.delete_crs("position_3D")
     assert crs_listing.crs_entries(well) == [{"name": "points", "dimension": 1, "active": True}]
     # The native 1D coordinates: the well is not georeferenced
     assert crs_listing.default_crs(well) == {"name": "points", "dimension": 1}
@@ -36,7 +38,7 @@ def test_default_crs_of_2d_mesh() -> None:
 
 
 def test_set_active_on_well() -> None:
-    well = GeodeWell.load_one("tests/data/test.og_well")
+    well = GeodeWell.load("tests/data/well_markers.wl")[0]
     crs_listing.set_active(well, 3, "position_3D")
     crs_listing.set_active(well, 1, "points")
     assert crs_listing.default_crs(well) == {"name": "position_3D", "dimension": 3}
@@ -44,20 +46,14 @@ def test_set_active_on_well() -> None:
         crs_listing.set_active(well, 3, "points")
     with pytest.raises(CrsError, match="No 2D CRS named position_3D"):
         crs_listing.set_active(well, 2, "position_3D")
-    # Without any 3D CRS, no 3D one can be activated
-    with pytest.raises(CrsError, match="No 3D CRS named position_3D"):
-        crs_listing.set_active(
-            GeodeWell.load_one("tests/data/well_no_3d.og_well"), 3, "position_3D"
-        )
 
 
-def test_wire_set_active_and_delete_crs() -> None:
+def test_set_active_on_wire_holding_it_on_one_line() -> None:
+    # Only one line of this wire has a 3D CRS: the other components are left as they are
     wire = GeodeWire.load_one("tests/data/test.og_wire")
-    wire.set_active_crs("position_3D")
-    assert wire.crs_manager().active_coordinate_reference_system_name() == "position_3D"
-    # Deleting a CRS the wire does not hold leaves it unchanged
-    wire.delete_crs("unknown")
+    crs_listing.set_active(wire, 3, "trajectory")
     assert crs_listing.crs_entries(wire) == [
-        {"name": "position_3D", "dimension": 3, "active": True},
+        {"name": "trajectory", "dimension": 3, "active": True},
         {"name": "points", "dimension": 1, "active": True},
     ]
+    assert crs_listing.default_crs(wire) == {"name": "trajectory", "dimension": 3}

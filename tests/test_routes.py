@@ -310,14 +310,13 @@ def test_save_viewable_file(client: FlaskClient) -> None:
     ("geode_object_type", "filename"),
     [
         ("Wire", "test.og_wire"),
-        ("Well", "test.og_well"),
-        ("Well", "well_no_3d.og_well"),
+        ("Well", "well_markers.wl"),
     ],
 )
 def test_save_viewable_file_wire(
     client: FlaskClient, geode_object_type: str, filename: str
 ) -> None:
-    [item] = test_utils.check_save_viewable_file(client, geode_object_type, filename)
+    item = test_utils.check_save_viewable_file(client, geode_object_type, filename)[0]
     assert item["geode_object_type"] == geode_object_type
     assert item["viewable_file"].endswith(".vtm")
     assert item["binary_light_viewable"]

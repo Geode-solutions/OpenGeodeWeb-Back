@@ -32,7 +32,7 @@ class CRSListResponse(DataClassJsonMixin):
         print_dataclass(self)
 
     crs_list: list[CRSListEntry]
-    default: DefaultCRS | None = None
+    default_crs: DefaultCRS | None = None
 
 
 crs_list_route = Route(

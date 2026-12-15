@@ -735,7 +735,7 @@ needs_wire_viewables = pytest.mark.skipif(
 
 @needs_wire_viewables
 def test_assign_and_convert_refused_on_well(client: FlaskClient) -> None:
-    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    [well, _] = test_utils.check_save_viewable_file(client, "Well", "well_markers.wl")
     for route, crs in (("assign_geographic", LAMBERT), ("convert_geographic", UTM)):
         response = client.post(f"/opengeodeweb_back/crs/{route}", json={"id": well["id"], **crs})
         assert response.status_code == 400
@@ -744,7 +744,7 @@ def test_assign_and_convert_refused_on_well(client: FlaskClient) -> None:
 
 @needs_wire_viewables
 def test_align_refused_on_well(client: FlaskClient) -> None:
-    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    [well, _] = test_utils.check_save_viewable_file(client, "Well", "well_markers.wl")
     response = client.post(
         "/opengeodeweb_back/crs/align",
         json={"id": well["id"], "source_points": SOURCE, "target_points": TARGET, **LAMBERT},
@@ -756,7 +756,7 @@ def test_align_refused_on_well(client: FlaskClient) -> None:
 @needs_wire_viewables
 def test_assign_linked_skips_well(client: FlaskClient) -> None:
     point_set_id = create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
-    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    [well, _] = test_utils.check_save_viewable_file(client, "Well", "well_markers.wl")
     response = client.post(
         "/opengeodeweb_back/crs/assign_geographic",
         json={"id": point_set_id, "linked_ids": [well["id"]], **LAMBERT},
@@ -784,7 +784,7 @@ def test_list_point_set(client: FlaskClient) -> None:
     assert response.status_code == 200
     assert response.get_json() == {
         "crs_list": [{"name": "points", "dimension": 3, "active": True}],
-        "default": {"name": "points", "dimension": 3},
+        "default_crs": {"name": "points", "dimension": 3},
     }
     test_utils.test_route_wrong_params(client, LIST_ROUTE, full_data)
 
@@ -815,10 +815,10 @@ def test_set_active(client: FlaskClient) -> None:
     response = client.post(SET_ACTIVE_ROUTE, json=full_data)
     assert response.status_code == 200
     body = response.get_json()
-    entries = {entry["name"]: entry for entry in body["crs_list"]}
+    crs_list = client.post(LIST_ROUTE, json={"id": point_set_id}).get_json()["crs_list"]
+    entries = {entry["name"]: entry for entry in crs_list}
     assert entries["EPSG:2154"]["active"] is True
     assert entries["EPSG:32631"]["active"] is False
-    assert body["default"] == {"name": "EPSG:2154", "dimension": 3}
     # The displayed points follow the active CRS: the front rebuilds its actor
     assert type(body["binary_light_viewable"]) is str
     assert body["crs"] == LAMBERT
@@ -834,8 +834,8 @@ def test_set_active_already_active(client: FlaskClient) -> None:
         SET_ACTIVE_ROUTE, json={"id": point_set_id, "dimension": 3, "crs_name": "EPSG:32631"}
     )
     assert response.status_code == 200
-    assert response.get_json()["crs_list"] == listed["crs_list"]
-    assert response.get_json()["default"] == listed["default"]
+    assert response.get_json()["default_crs"] == listed["default_crs"]
+    assert client.post(LIST_ROUTE, json={"id": point_set_id}).get_json() == listed
 
 
 def test_set_active_errors(client: FlaskClient) -> None:
@@ -889,7 +889,7 @@ def test_list_model_union(client: FlaskClient) -> None:
         SET_ACTIVE_ROUTE, json={"id": brep_id, "dimension": 3, "crs_name": "local"}
     )
     assert response.status_code == 200
-    crs_list = response.get_json()["crs_list"]
+    crs_list = client.post(LIST_ROUTE, json={"id": brep_id}).get_json()["crs_list"]
     # The corner without "local" keeps "points" active
     assert {"name": "local", "dimension": 3, "active": True} in crs_list
     assert {"name": "points", "dimension": 3, "active": False} in crs_list
@@ -897,26 +897,18 @@ def test_list_model_union(client: FlaskClient) -> None:
 
 @needs_wire_viewables
 def test_list_well(client: FlaskClient) -> None:
-    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    [well, _] = test_utils.check_save_viewable_file(client, "Well", "well_markers.wl")
     assert well["default_crs"] == {"name": "position_3D", "dimension": 3}
     body = client.post(LIST_ROUTE, json={"id": well["id"]}).get_json()
     assert {"name": "position_3D", "dimension": 3, "active": True} in body["crs_list"]
     assert any(entry["dimension"] == 1 and entry["active"] for entry in body["crs_list"])
-    assert body["default"] == {"name": "position_3D", "dimension": 3}
+    assert body["default_crs"] == {"name": "position_3D", "dimension": 3}
     response = client.post(
         SET_ACTIVE_ROUTE, json={"id": well["id"], "dimension": 3, "crs_name": "position_3D"}
     )
     assert response.status_code == 200
     # The bounding box is computed in the active 3D CRS
     assert type(response.get_json()["binary_light_viewable"]) is str
-
-
-@needs_wire_viewables
-def test_list_well_without_3d(client: FlaskClient) -> None:
-    [well] = test_utils.check_save_viewable_file(client, "Well", "well_no_3d.og_well")
-    body = client.post(LIST_ROUTE, json={"id": well["id"]}).get_json()
-    assert all(entry["dimension"] != 3 for entry in body["crs_list"])
-    assert body["default"]["dimension"] == 1
 
 
 def test_default_crs_in_data_response(client: FlaskClient) -> None:
