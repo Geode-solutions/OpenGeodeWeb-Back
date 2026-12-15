@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Third party imports
-import geode_viewables
 import opengeode as og
 import pytest
 from opengeodeweb_microservice.database import connection
@@ -302,21 +301,17 @@ def test_save_viewable_file(client: FlaskClient) -> None:
     assert "crs" not in item
 
 
-@pytest.mark.skipif(
-    not hasattr(geode_viewables, "save_viewable_wire"),
-    reason="the viewables library does not support Wire yet",
-)
 @pytest.mark.parametrize(
     ("geode_object_type", "filename"),
     [
         ("Wire", "test.og_wire"),
-        ("Well", "well_markers.wl"),
+        ("Well", "test.og_well"),
     ],
 )
 def test_save_viewable_file_wire(
     client: FlaskClient, geode_object_type: str, filename: str
 ) -> None:
-    item = test_utils.check_save_viewable_file(client, geode_object_type, filename)[0]
+    [item] = test_utils.check_save_viewable_file(client, geode_object_type, filename)
     assert item["geode_object_type"] == geode_object_type
     assert item["viewable_file"].endswith(".vtm")
     assert item["binary_light_viewable"]

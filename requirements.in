@@ -1,11 +1,11 @@
-opengeode-core==20.7.0
-opengeode-io==8.6.0
-opengeode-geosciences==10.4.0
-opengeode-geosciencesio==6.4.0
+opengeode-core==20.7.1rc2
+opengeode-io==8.7.0rc1
+opengeode-geosciences==10.4.1rc2
+opengeode-geosciencesio==6.5.0rc1
 opengeode-inspector==6.22.1
 opengeode-inspector-geosciences==1.6.0
-geode-common==33.35.7
-geode-viewables==3.9.4
+geode-common==33.35.8rc1
+geode-viewables==3.10.0rc1
 flask[async]==3.1.2
 flask-cors==6.0.2
 werkzeug==3.1.8

@@ -94,15 +94,15 @@ class GeodeWire(GeodeModel):
 
     @override
     def save_viewable(self, filename_without_extension: str) -> str:
-        return viewables.save_viewable_wire(self.wire, filename_without_extension)  # type: ignore[attr-defined,no-any-return]
+        return viewables.save_viewable_wire(self.wire, filename_without_extension)
 
     @override
     def save_light_viewable(self, filename_without_extension: str) -> str:
-        return viewables.save_light_viewable_wire(self.wire, filename_without_extension)  # type: ignore[attr-defined,no-any-return]
+        return viewables.save_light_viewable_wire(self.wire, filename_without_extension)
 
     @override
     def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
-        return viewables.save_bounding_box_viewable_wire(self.wire, filename_without_extension)  # type: ignore[attr-defined,no-any-return]
+        return viewables.save_bounding_box_viewable_wire(self.wire, filename_without_extension)
 
     @override
     def mesh_components(self) -> ComponentRegistry:

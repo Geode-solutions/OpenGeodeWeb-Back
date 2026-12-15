@@ -80,15 +80,15 @@ class GeodeWell(GeodeWire):
 
     @override
     def save_viewable(self, filename_without_extension: str) -> str:
-        return viewables.save_viewable_well(self.well, filename_without_extension)  # type: ignore[attr-defined,no-any-return]
+        return viewables.save_viewable_well(self.well, filename_without_extension)
 
     @override
     def save_light_viewable(self, filename_without_extension: str) -> str:
-        return viewables.save_light_viewable_well(self.well, filename_without_extension)  # type: ignore[attr-defined,no-any-return]
+        return viewables.save_light_viewable_well(self.well, filename_without_extension)
 
     @override
     def save_bounding_box_viewable(self, filename_without_extension: str) -> str:
-        return viewables.save_bounding_box_viewable_well(self.well, filename_without_extension)  # type: ignore[attr-defined,no-any-return]
+        return viewables.save_bounding_box_viewable_well(self.well, filename_without_extension)
 
     @override
     def component(self, component_id: og.uuid) -> og.Component1D:

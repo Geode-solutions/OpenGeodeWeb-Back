@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 # Third party imports
-import opengeode_geosciencesio as og_geosciencesio  # noqa: F401 (registers IO plugins)
 import pytest
 
 # Local application imports
@@ -13,7 +12,7 @@ from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 
 def test_well_entries() -> None:
-    well = GeodeWell.load("tests/data/well_markers.wl")[0]
+    well = GeodeWell.load_one("tests/data/test.og_well")
     assert crs_listing.crs_entries(well) == [
         {"name": "position_3D", "dimension": 3, "active": True},
         {"name": "points", "dimension": 1, "active": True},
@@ -22,7 +21,7 @@ def test_well_entries() -> None:
 
 
 def test_well_without_3d() -> None:
-    well = GeodeWell.load("tests/data/well_markers.wl")[0]
+    well = GeodeWell.load_one("tests/data/test.og_well")
     well.delete_crs("position_3D")
     assert crs_listing.crs_entries(well) == [{"name": "points", "dimension": 1, "active": True}]
     # The native 1D coordinates: the well is not georeferenced
@@ -38,7 +37,7 @@ def test_default_crs_of_2d_mesh() -> None:
 
 
 def test_set_active_on_well() -> None:
-    well = GeodeWell.load("tests/data/well_markers.wl")[0]
+    well = GeodeWell.load_one("tests/data/test.og_well")
     crs_listing.set_active(well, 3, "position_3D")
     crs_listing.set_active(well, 1, "points")
     assert crs_listing.default_crs(well) == {"name": "position_3D", "dimension": 3}
