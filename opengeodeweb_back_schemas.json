@@ -1370,6 +1370,16 @@
               "ImplicitCrossSection",
               "HorizonStack3D"
             ]
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "title": "DataId",
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 32
+            },
+            "uniqueItems": true
           }
         },
         "required": [
@@ -1382,7 +1392,6 @@
             "crs_list": {
               "type": "array",
               "items": {
-                "title": "CRS",
                 "type": "object",
                 "properties": {
                   "authority": {
@@ -1396,6 +1405,9 @@
                   "name": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "fits": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

@@ -2,641 +2,657 @@
 import type json from "./opengeodeweb_back_schemas.json";
 
 import type { DataId, GeodeId } from "@geode/opengeodeweb-microservice/schema_types";
-import type { AttributeInfo, AttributeName, CRS, CollectionComponent, ComponentLightViewable, Filename, MeshComponent, Point3D, ViewerId } from "@geode/opengeodeweb-back/schema_types";
-import type { GeodeObjectType, ViewerObjectType } from "@geode/opengeodeweb-microservice/data_types";
+import type {
+  AttributeInfo,
+  AttributeName,
+  CRS,
+  CollectionComponent,
+  ComponentLightViewable,
+  Filename,
+  MeshComponent,
+  Point3D,
+  ViewerId,
+} from "@geode/opengeodeweb-back/schema_types";
+import type {
+  GeodeObjectType,
+  ViewerObjectType,
+} from "@geode/opengeodeweb-microservice/data_types";
 
 export interface BasemapDeleteParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface BasemapDeleteResponse {
-    id: DataId;
+  id: DataId;
 }
 
 export interface BasemapBuildParams {
-    bounds:      Bounds;
-    crs:         CRS;
-    maps:        Map[];
-    margin?:     boolean;
-    max_pixels?: number;
-    z:           number;
+  bounds: Bounds;
+  crs: CRS;
+  maps: Map[];
+  margin?: boolean;
+  max_pixels?: number;
+  z: number;
 }
 
 export interface Bounds {
-    x_max: number;
-    x_min: number;
-    y_max: number;
-    y_min: number;
+  x_max: number;
+  x_min: number;
+  y_max: number;
+  y_min: number;
 }
 
 export type Map = "satellite" | "plan" | "geology" | "routes";
 
 export interface BasemapBuildResponse {
-    attribution:            string;
-    binary_light_viewable?: string;
-    bounds:                 MeshBounds;
-    columns:                number;
-    crs?:                   CRS;
-    geode_id:               GeodeId;
-    geode_object_type:      GeodeObjectType;
-    id:                     DataId;
-    is_viewable:            boolean;
-    maps:                   MapElement[];
-    name:                   string;
-    native_file:            string;
-    nb_vertices?:           number;
-    rows:                   number;
-    viewable_file?:         string;
-    viewer_object_type:     ViewerObjectType;
-    zoom:                   number;
+  attribution: string;
+  binary_light_viewable?: string;
+  bounds: MeshBounds;
+  columns: number;
+  crs?: CRS;
+  geode_id: GeodeId;
+  geode_object_type: GeodeObjectType;
+  id: DataId;
+  is_viewable: boolean;
+  maps: MapElement[];
+  name: string;
+  native_file: string;
+  nb_vertices?: number;
+  rows: number;
+  viewable_file?: string;
+  viewer_object_type: ViewerObjectType;
+  zoom: number;
 }
 
 export interface MeshBounds {
-    x_max: number;
-    x_min: number;
-    y_max: number;
-    y_min: number;
+  x_max: number;
+  x_min: number;
+  y_max: number;
+  y_min: number;
 }
 
 export interface MapElement {
-    map:     string;
-    sources: string[];
+  map: string;
+  sources: string[];
 }
 
 export interface CreatePolygonalSurfaceParams {
-    name:     string;
-    points:   Point3D[];
-    polygons: Array<number[]>;
+  name: string;
+  points: Point3D[];
+  polygons: Array<number[]>;
 }
 
 export interface CreatePolygonalSurfaceResponse {
-    binary_light_viewable?: string;
-    collection_components?: CollectionComponent[];
-    crs?:                   CRS;
-    geode_id:               GeodeId;
-    geode_object_type:      GeodeObjectType;
-    id:                     DataId;
-    is_viewable:            boolean;
-    mesh_components?:       MeshComponent[];
-    name:                   string;
-    native_file:            string;
-    nb_vertices?:           number;
-    viewable_file?:         string;
-    viewer_object_type:     ViewerObjectType;
+  binary_light_viewable?: string;
+  collection_components?: CollectionComponent[];
+  crs?: CRS;
+  geode_id: GeodeId;
+  geode_object_type: GeodeObjectType;
+  id: DataId;
+  is_viewable: boolean;
+  mesh_components?: MeshComponent[];
+  name: string;
+  native_file: string;
+  nb_vertices?: number;
+  viewable_file?: string;
+  viewer_object_type: ViewerObjectType;
 }
 
 export interface CreatePointSetParams {
-    name:   string;
-    points: Point3D[];
+  name: string;
+  points: Point3D[];
 }
 
 export interface CreatePointSetResponse {
-    binary_light_viewable?: string;
-    collection_components?: CollectionComponent[];
-    crs?:                   CRS;
-    geode_id:               GeodeId;
-    geode_object_type:      GeodeObjectType;
-    id:                     DataId;
-    is_viewable:            boolean;
-    mesh_components?:       MeshComponent[];
-    name:                   string;
-    native_file:            string;
-    nb_vertices?:           number;
-    viewable_file?:         string;
-    viewer_object_type:     ViewerObjectType;
+  binary_light_viewable?: string;
+  collection_components?: CollectionComponent[];
+  crs?: CRS;
+  geode_id: GeodeId;
+  geode_object_type: GeodeObjectType;
+  id: DataId;
+  is_viewable: boolean;
+  mesh_components?: MeshComponent[];
+  name: string;
+  native_file: string;
+  nb_vertices?: number;
+  viewable_file?: string;
+  viewer_object_type: ViewerObjectType;
 }
 
 export interface CreateHorizonStackParams {
-    horizons:   string[];
-    name:       string;
-    unit_names: string[];
+  horizons: string[];
+  name: string;
+  unit_names: string[];
 }
 
 export interface CreateHorizonStackResponse {
-    binary_light_viewable?: string;
-    collection_components?: CollectionComponent[];
-    crs?:                   CRS;
-    geode_id:               GeodeId;
-    geode_object_type:      GeodeObjectType;
-    id:                     DataId;
-    is_viewable:            boolean;
-    mesh_components?:       MeshComponent[];
-    name:                   string;
-    native_file:            string;
-    nb_vertices?:           number;
-    viewable_file?:         string;
-    viewer_object_type:     ViewerObjectType;
+  binary_light_viewable?: string;
+  collection_components?: CollectionComponent[];
+  crs?: CRS;
+  geode_id: GeodeId;
+  geode_object_type: GeodeObjectType;
+  id: DataId;
+  is_viewable: boolean;
+  mesh_components?: MeshComponent[];
+  name: string;
+  native_file: string;
+  nb_vertices?: number;
+  viewable_file?: string;
+  viewer_object_type: ViewerObjectType;
 }
 
 export interface CreateEdgedCurveParams {
-    edges:  Array<number[]>;
-    name:   string;
-    points: Point3D[];
+  edges: Array<number[]>;
+  name: string;
+  points: Point3D[];
 }
 
 export interface CreateEdgedCurveResponse {
-    binary_light_viewable?: string;
-    collection_components?: CollectionComponent[];
-    crs?:                   CRS;
-    geode_id:               GeodeId;
-    geode_object_type:      GeodeObjectType;
-    id:                     DataId;
-    is_viewable:            boolean;
-    mesh_components?:       MeshComponent[];
-    name:                   string;
-    native_file:            string;
-    nb_vertices?:           number;
-    viewable_file?:         string;
-    viewer_object_type:     ViewerObjectType;
+  binary_light_viewable?: string;
+  collection_components?: CollectionComponent[];
+  crs?: CRS;
+  geode_id: GeodeId;
+  geode_object_type: GeodeObjectType;
+  id: DataId;
+  is_viewable: boolean;
+  mesh_components?: MeshComponent[];
+  name: string;
+  native_file: string;
+  nb_vertices?: number;
+  viewable_file?: string;
+  viewer_object_type: ViewerObjectType;
 }
 
 export interface CRSGeographicListParams {
-    geode_object_type: GeodeObjectType;
+  geode_object_type: GeodeObjectType;
+  ids?: DataId[];
 }
 
 export interface CRSGeographicListResponse {
-    crs_list: CRS[];
+  crs_list: CRSList[];
+}
+
+export interface CRSList {
+  authority: string;
+  code: string;
+  fits?: boolean;
+  name: string;
 }
 
 export interface CRSConvertGeographicParams {
-    authority:   string;
-    code:        string;
-    id:          DataId;
-    linked_ids?: DataId[];
-    name:        string;
+  authority: string;
+  code: string;
+  id: DataId;
+  linked_ids?: DataId[];
+  name: string;
 }
 
 export interface CRSConvertGeographicResponse {
-    binary_light_viewable?: string;
-    crs?:                   CRS;
-    linked?:                CRSConvertGeographicResponseLinked[];
+  binary_light_viewable?: string;
+  crs?: CRS;
+  linked?: CRSConvertGeographicResponseLinked[];
 }
 
 export interface CRSConvertGeographicResponseLinked {
-    binary_light_viewable?: string;
-    crs?:                   CRS;
-    id:                     DataId;
+  binary_light_viewable?: string;
+  crs?: CRS;
+  id: DataId;
 }
 
 export interface CRSAssignGeographicParams {
-    authority:       string;
-    code:            string;
-    id:              DataId;
-    linked_ids?:     DataId[];
-    name:            string;
-    only_plausible?: boolean;
+  authority: string;
+  code: string;
+  id: DataId;
+  linked_ids?: DataId[];
+  name: string;
+  only_plausible?: boolean;
 }
 
 export interface CRSAssignGeographicResponse {
-    crs?:         CRS;
-    implausible?: boolean;
-    linked?:      CRSAssignGeographicResponseLinked[];
-    unsupported?: boolean;
+  crs?: CRS;
+  implausible?: boolean;
+  linked?: CRSAssignGeographicResponseLinked[];
+  unsupported?: boolean;
 }
 
 export interface CRSAssignGeographicResponseLinked {
-    crs?:         CRS;
-    id:           DataId;
-    implausible?: boolean;
-    unsupported?: boolean;
+  crs?: CRS;
+  id: DataId;
+  implausible?: boolean;
+  unsupported?: boolean;
 }
 
 export interface CRSAlignParams {
-    authority:     string;
-    code:          string;
-    id:            DataId;
-    linked_ids?:   DataId[];
-    name:          string;
-    source_points: SourcePoint[];
-    target_points: TargetPoint[];
+  authority: string;
+  code: string;
+  id: DataId;
+  linked_ids?: DataId[];
+  name: string;
+  source_points: SourcePoint[];
+  target_points: TargetPoint[];
 }
 
 export interface SourcePoint {
-    picked?: boolean;
-    x:       number;
-    y:       number;
+  picked?: boolean;
+  x: number;
+  y: number;
 }
 
 export interface TargetPoint {
-    x: number;
-    y: number;
+  x: number;
+  y: number;
 }
 
 export interface CRSAlignResponse {
-    binary_light_viewable?: string;
-    crs?:                   CRS;
-    linked?:                CRSAlignResponseLinked[];
+  binary_light_viewable?: string;
+  crs?: CRS;
+  linked?: CRSAlignResponseLinked[];
 }
 
 export interface CRSAlignResponseLinked {
-    binary_light_viewable?: string;
-    crs?:                   CRS;
-    id:                     DataId;
+  binary_light_viewable?: string;
+  crs?: CRS;
+  id: DataId;
 }
 
 export interface CRSActiveParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface CRSActiveResponse {
-    crs_info?: CRS;
-    crs_name:  string;
+  crs_info?: CRS;
+  crs_name: string;
 }
 
 export interface VertexAttributeRangeParams {
-    attribute_name: AttributeName;
-    id:             DataId;
+  attribute_name: AttributeName;
+  id: DataId;
 }
 
 export interface VertexAttributeRangeResponse {
-    max_values: number[];
-    min_values: number[];
-    no_data:    boolean;
+  max_values: number[];
+  min_values: number[];
+  no_data: boolean;
 }
 
 export interface VertexAttributeNamesParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface VertexAttributeNamesResponse {
-    attributes: AttributeInfo[];
+  attributes: AttributeInfo[];
 }
 
 export interface ValidateParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface ValidateResponse {
-    is_valid:  boolean;
-    issues:    string[];
-    nb_issues: number;
+  is_valid: boolean;
+  issues: string[];
+  nb_issues: number;
 }
 
 export interface UploadFileParams {
-    filename?: Filename;
+  filename?: Filename;
 }
 
 export interface UploadFileResponse {
-    message: string;
+  message: string;
 }
 
 export interface TimeSeriesMissingFilesParams {
-    filename: Filename;
+  filename: Filename;
 }
 
 export interface TimeSeriesMissingFilesResponse {
-    additional_files:  string[];
-    has_missing_files: boolean;
-    mandatory_files:   string[];
+  additional_files: string[];
+  has_missing_files: boolean;
+  mandatory_files: string[];
 }
 
 export interface TimeSeriesAllowedObjectsParams {
-    filename: Filename;
+  filename: Filename;
 }
 
 export interface TimeSeriesAllowedObjectsResponse {
-    allowed_objects: string[];
+  allowed_objects: string[];
 }
 
 export interface TextureCoordinatesParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface TextureCoordinatesResponse {
-    texture_coordinates: string[];
+  texture_coordinates: string[];
 }
 
 export interface SaveViewableFileParams {
-    filename:          Filename;
-    geode_object_type: GeodeObjectType;
+  filename: Filename;
+  geode_object_type: GeodeObjectType;
 }
 
 export interface SaveViewableFileResponse {
-    data: SaveViewableFileItem[];
+  data: SaveViewableFileItem[];
 }
 
 export interface SaveViewableFileItem {
-    binary_light_viewable?: string;
-    collection_components?: CollectionComponent[];
-    crs?:                   CRS;
-    geode_id:               GeodeId;
-    geode_object_type:      GeodeObjectType;
-    id:                     DataId;
-    is_viewable:            boolean;
-    mesh_components?:       MeshComponent[];
-    name:                   string;
-    native_file:            string;
-    nb_vertices?:           number;
-    viewable_file?:         string;
-    viewer_object_type:     ViewerObjectType;
+  binary_light_viewable?: string;
+  collection_components?: CollectionComponent[];
+  crs?: CRS;
+  geode_id: GeodeId;
+  geode_object_type: GeodeObjectType;
+  id: DataId;
+  is_viewable: boolean;
+  mesh_components?: MeshComponent[];
+  name: string;
+  native_file: string;
+  nb_vertices?: number;
+  viewable_file?: string;
+  viewer_object_type: ViewerObjectType;
 }
 
 export interface PolyhedronAttributeRangeParams {
-    attribute_name: AttributeName;
-    id:             DataId;
+  attribute_name: AttributeName;
+  id: DataId;
 }
 
 export interface PolyhedronAttributeRangeResponse {
-    max_values: number[];
-    min_values: number[];
-    no_data:    boolean;
+  max_values: number[];
+  min_values: number[];
+  no_data: boolean;
 }
 
 export interface PolyhedronAttributeNamesParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface PolyhedronAttributeNamesResponse {
-    attributes: AttributeInfo[];
+  attributes: AttributeInfo[];
 }
 
 export interface PolygonAttributeRangeParams {
-    attribute_name: AttributeName;
-    id:             DataId;
+  attribute_name: AttributeName;
+  id: DataId;
 }
 
 export interface PolygonAttributeRangeResponse {
-    max_values: number[];
-    min_values: number[];
-    no_data:    boolean;
+  max_values: number[];
+  min_values: number[];
+  no_data: boolean;
 }
 
 export interface PolygonAttributeNamesParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface PolygonAttributeNamesResponse {
-    attributes: AttributeInfo[];
+  attributes: AttributeInfo[];
 }
 
-export interface PingParams {
-}
+export interface PingParams {}
 
 export interface PingResponse {
-    message: string;
+  message: string;
 }
 
 export interface ModelPhysicalPropertiesParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface ModelPhysicalPropertiesResponse {
-    physical_properties: PhysicalProperty[];
+  physical_properties: PhysicalProperty[];
 }
 
 export interface PhysicalProperty {
-    attribute_id:   string;
-    attribute_name: string;
-    component_type: ComponentType;
-    components:     PhysicalPropertyComponent[];
-    element_type:   ElementType;
-    name:           string;
-    nb_items:       number;
+  attribute_id: string;
+  attribute_name: string;
+  component_type: ComponentType;
+  components: PhysicalPropertyComponent[];
+  element_type: ElementType;
+  name: string;
+  nb_items: number;
 }
 
 export type ComponentType = "Corner" | "Line" | "Surface" | "Block";
 
 export interface PhysicalPropertyComponent {
-    geode_id:   GeodeId;
-    max_values: Array<number | null>;
-    min_values: Array<number | null>;
+  geode_id: GeodeId;
+  max_values: Array<number | null>;
+  min_values: Array<number | null>;
 }
 
 export type ElementType = "vertex" | "edge" | "polygon" | "polyhedron";
 
 export interface ModelComponentVertexAttributeRangeParams {
-    attribute_name: AttributeName;
-    component_ids:  GeodeId[];
-    id:             DataId;
+  attribute_name: AttributeName;
+  component_ids: GeodeId[];
+  id: DataId;
 }
 
 export interface ModelComponentVertexAttributeRangeResponse {
-    max_values: number[];
-    min_values: number[];
-    no_data:    boolean;
+  max_values: number[];
+  min_values: number[];
+  no_data: boolean;
 }
 
 export interface ModelComponentVertexAttributeNamesParams {
-    component_ids: GeodeId[];
-    id:            DataId;
+  component_ids: GeodeId[];
+  id: DataId;
 }
 
 export interface ModelComponentVertexAttributeNamesResponse {
-    attributes: AttributeInfo[];
+  attributes: AttributeInfo[];
 }
 
 export interface ModelComponentPolyhedronAttributeRangeParams {
-    attribute_name: AttributeName;
-    component_ids:  GeodeId[];
-    id:             DataId;
+  attribute_name: AttributeName;
+  component_ids: GeodeId[];
+  id: DataId;
 }
 
 export interface ModelComponentPolyhedronAttributeRangeResponse {
-    max_values: number[];
-    min_values: number[];
-    no_data:    boolean;
+  max_values: number[];
+  min_values: number[];
+  no_data: boolean;
 }
 
 export interface ModelComponentPolyhedronAttributeNamesParams {
-    component_ids: GeodeId[];
-    id:            DataId;
+  component_ids: GeodeId[];
+  id: DataId;
 }
 
 export interface ModelComponentPolyhedronAttributeNamesResponse {
-    attributes: AttributeInfo[];
+  attributes: AttributeInfo[];
 }
 
 export interface ModelComponentPolygonAttributeRangeParams {
-    attribute_name: AttributeName;
-    component_ids:  GeodeId[];
-    id:             DataId;
+  attribute_name: AttributeName;
+  component_ids: GeodeId[];
+  id: DataId;
 }
 
 export interface ModelComponentPolygonAttributeRangeResponse {
-    max_values: number[];
-    min_values: number[];
-    no_data:    boolean;
+  max_values: number[];
+  min_values: number[];
+  no_data: boolean;
 }
 
 export interface ModelComponentPolygonAttributeNamesParams {
-    component_ids: GeodeId[];
-    id:            DataId;
+  component_ids: GeodeId[];
+  id: DataId;
 }
 
 export interface ModelComponentPolygonAttributeNamesResponse {
-    attributes: AttributeInfo[];
+  attributes: AttributeInfo[];
 }
 
 export interface ModelComponentEdgeAttributeRangeParams {
-    attribute_name: AttributeName;
-    component_ids:  GeodeId[];
-    id:             DataId;
+  attribute_name: AttributeName;
+  component_ids: GeodeId[];
+  id: DataId;
 }
 
 export interface ModelComponentEdgeAttributeRangeResponse {
-    max_values: number[];
-    min_values: number[];
-    no_data:    boolean;
+  max_values: number[];
+  min_values: number[];
+  no_data: boolean;
 }
 
 export interface ModelComponentEdgeAttributeNamesParams {
-    component_ids: GeodeId[];
-    id:            DataId;
+  component_ids: GeodeId[];
+  id: DataId;
 }
 
 export interface ModelComponentEdgeAttributeNamesResponse {
-    attributes: AttributeInfo[];
+  attributes: AttributeInfo[];
 }
 
 export interface LightViewableParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface LightViewableResponse {
-    binary_light_viewable?: string;
-    mesh_components?:       ComponentLightViewable[];
+  binary_light_viewable?: string;
+  mesh_components?: ComponentLightViewable[];
 }
 
-export interface KillParams {
-}
+export interface KillParams {}
 
 export interface KillResponse {
-    message: string;
+  message: string;
 }
 
-export interface ImportProjectParams {
-}
+export interface ImportProjectParams {}
 
 export interface ImportProjectResponse {
-    snapshot: { [key: string]: any };
+  snapshot: { [key: string]: any };
 }
 
 export interface HorizonStackInfoParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface HorizonStackInfoResponse {
-    horizons: Horizon[];
-    units:    Unit[];
+  horizons: Horizon[];
+  units: Unit[];
 }
 
 export interface Horizon {
-    id:   GeodeId;
-    name: string;
+  id: GeodeId;
+  name: string;
 }
 
 export interface Unit {
-    id:   GeodeId;
-    name: string;
+  id: GeodeId;
+  name: string;
 }
 
 export interface GeodeObjectsAndOutputExtensionsParams {
-    filename:          Filename;
-    geode_object_type: GeodeObjectType;
+  filename: Filename;
+  geode_object_type: GeodeObjectType;
 }
 
 export interface GeodeObjectsAndOutputExtensionsResponse {
-    geode_objects_and_output_extensions: { [key: string]: { [key: string]: boolean } };
+  geode_objects_and_output_extensions: { [key: string]: { [key: string]: boolean } };
 }
 
 export interface GeodeObjectInheritanceParams {
-    geode_object_type: GeodeObjectType;
+  geode_object_type: GeodeObjectType;
 }
 
 export interface GeodeObjectInheritanceResponse {
-    children: GeodeObjectType[];
-    parents:  GeodeObjectType[];
+  children: GeodeObjectType[];
+  parents: GeodeObjectType[];
 }
 
 export interface ExportProjectParams {
-    filename: Filename;
-    snapshot: { [key: string]: any };
+  filename: Filename;
+  snapshot: { [key: string]: any };
 }
 
 export interface EdgeAttributeRangeParams {
-    attribute_name: AttributeName;
-    id:             DataId;
+  attribute_name: AttributeName;
+  id: DataId;
 }
 
 export interface EdgeAttributeRangeResponse {
-    max_values: number[];
-    min_values: number[];
-    no_data:    boolean;
+  max_values: number[];
+  min_values: number[];
+  no_data: boolean;
 }
 
 export interface EdgeAttributeNamesParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface EdgeAttributeNamesResponse {
-    attributes: AttributeInfo[];
+  attributes: AttributeInfo[];
 }
 
 export interface DataMissingFilesParams {
-    filename:          Filename;
-    geode_object_type: GeodeObjectType;
+  filename: Filename;
+  geode_object_type: GeodeObjectType;
 }
 
 export interface DataMissingFilesResponse {
-    additional_files:  string[];
-    has_missing_files: boolean;
-    mandatory_files:   string[];
+  additional_files: string[];
+  has_missing_files: boolean;
+  mandatory_files: string[];
 }
 
 export interface CellAttributeRangeParams {
-    attribute_name: AttributeName;
-    id:             DataId;
+  attribute_name: AttributeName;
+  id: DataId;
 }
 
 export interface CellAttributeRangeResponse {
-    max_values: number[];
-    min_values: number[];
-    no_data:    boolean;
+  max_values: number[];
+  min_values: number[];
+  no_data: boolean;
 }
 
 export interface CellAttributeNamesParams {
-    id: DataId;
+  id: DataId;
 }
 
 export interface CellAttributeNamesResponse {
-    attributes: AttributeInfo[];
+  attributes: AttributeInfo[];
 }
 
 export interface ApplyTimeSeriesParams {
-    filename: Filename;
-    id:       DataId;
+  filename: Filename;
+  id: DataId;
 }
 
-export interface ApplyTimeSeriesResponse {
-}
+export interface ApplyTimeSeriesResponse {}
 
 export interface AllowedObjectsParams {
-    filename: Filename;
+  filename: Filename;
 }
 
 export interface AllowedObjectsResponse {
-    allowed_objects: { [key: string]: AllowedObject };
-    objects_to_load: GeodeObjectType[];
+  allowed_objects: { [key: string]: AllowedObject };
+  objects_to_load: GeodeObjectType[];
 }
 
 export interface AllowedObject {
-    is_loadable:     number;
-    loadable_family: string;
-    object_priority: number;
+  is_loadable: number;
+  loadable_family: string;
+  object_priority: number;
 }
 
-export interface AllowedFilesParams {
-}
+export interface AllowedFilesParams {}
 
 export interface AllowedFilesResponse {
-    data_extensions:        string[];
-    time_series_extensions: string[];
+  data_extensions: string[];
+  time_series_extensions: string[];
 }
 
 export interface ErrorResponse {
-    code:        number;
-    description: string;
-    name:        string;
+  code: number;
+  description: string;
+  name: string;
 }
 
 // `__params` and `__response` only exist at type level, to infer request/response types from a schema.
@@ -649,59 +665,125 @@ export type TypedSchema<Params, Response> = {
 export interface Schemas {
   readonly opengeodeweb_back: {
     readonly basemap: {
-      readonly delete: (typeof json)["opengeodeweb_back"]["basemap"]["delete"] & TypedSchema<BasemapDeleteParams, BasemapDeleteResponse>;
-      readonly build: (typeof json)["opengeodeweb_back"]["basemap"]["build"] & TypedSchema<BasemapBuildParams, BasemapBuildResponse>;
+      readonly delete: (typeof json)["opengeodeweb_back"]["basemap"]["delete"] &
+        TypedSchema<BasemapDeleteParams, BasemapDeleteResponse>;
+      readonly build: (typeof json)["opengeodeweb_back"]["basemap"]["build"] &
+        TypedSchema<BasemapBuildParams, BasemapBuildResponse>;
     };
     readonly create: {
-      readonly polygonal_surface: (typeof json)["opengeodeweb_back"]["create"]["polygonal_surface"] & TypedSchema<CreatePolygonalSurfaceParams, CreatePolygonalSurfaceResponse>;
-      readonly point_set: (typeof json)["opengeodeweb_back"]["create"]["point_set"] & TypedSchema<CreatePointSetParams, CreatePointSetResponse>;
-      readonly horizon_stack: (typeof json)["opengeodeweb_back"]["create"]["horizon_stack"] & TypedSchema<CreateHorizonStackParams, CreateHorizonStackResponse>;
-      readonly edged_curve: (typeof json)["opengeodeweb_back"]["create"]["edged_curve"] & TypedSchema<CreateEdgedCurveParams, CreateEdgedCurveResponse>;
+      readonly polygonal_surface: (typeof json)["opengeodeweb_back"]["create"]["polygonal_surface"] &
+        TypedSchema<CreatePolygonalSurfaceParams, CreatePolygonalSurfaceResponse>;
+      readonly point_set: (typeof json)["opengeodeweb_back"]["create"]["point_set"] &
+        TypedSchema<CreatePointSetParams, CreatePointSetResponse>;
+      readonly horizon_stack: (typeof json)["opengeodeweb_back"]["create"]["horizon_stack"] &
+        TypedSchema<CreateHorizonStackParams, CreateHorizonStackResponse>;
+      readonly edged_curve: (typeof json)["opengeodeweb_back"]["create"]["edged_curve"] &
+        TypedSchema<CreateEdgedCurveParams, CreateEdgedCurveResponse>;
     };
     readonly crs: {
-      readonly geographic_list: (typeof json)["opengeodeweb_back"]["crs"]["geographic_list"] & TypedSchema<CRSGeographicListParams, CRSGeographicListResponse>;
-      readonly convert_geographic: (typeof json)["opengeodeweb_back"]["crs"]["convert_geographic"] & TypedSchema<CRSConvertGeographicParams, CRSConvertGeographicResponse>;
-      readonly assign_geographic: (typeof json)["opengeodeweb_back"]["crs"]["assign_geographic"] & TypedSchema<CRSAssignGeographicParams, CRSAssignGeographicResponse>;
-      readonly align: (typeof json)["opengeodeweb_back"]["crs"]["align"] & TypedSchema<CRSAlignParams, CRSAlignResponse>;
-      readonly active: (typeof json)["opengeodeweb_back"]["crs"]["active"] & TypedSchema<CRSActiveParams, CRSActiveResponse>;
+      readonly geographic_list: (typeof json)["opengeodeweb_back"]["crs"]["geographic_list"] &
+        TypedSchema<CRSGeographicListParams, CRSGeographicListResponse>;
+      readonly convert_geographic: (typeof json)["opengeodeweb_back"]["crs"]["convert_geographic"] &
+        TypedSchema<CRSConvertGeographicParams, CRSConvertGeographicResponse>;
+      readonly assign_geographic: (typeof json)["opengeodeweb_back"]["crs"]["assign_geographic"] &
+        TypedSchema<CRSAssignGeographicParams, CRSAssignGeographicResponse>;
+      readonly align: (typeof json)["opengeodeweb_back"]["crs"]["align"] &
+        TypedSchema<CRSAlignParams, CRSAlignResponse>;
+      readonly active: (typeof json)["opengeodeweb_back"]["crs"]["active"] &
+        TypedSchema<CRSActiveParams, CRSActiveResponse>;
     };
-    readonly vertex_attribute_range: (typeof json)["opengeodeweb_back"]["vertex_attribute_range"] & TypedSchema<VertexAttributeRangeParams, VertexAttributeRangeResponse>;
-    readonly vertex_attribute_names: (typeof json)["opengeodeweb_back"]["vertex_attribute_names"] & TypedSchema<VertexAttributeNamesParams, VertexAttributeNamesResponse>;
-    readonly validate: (typeof json)["opengeodeweb_back"]["validate"] & TypedSchema<ValidateParams, ValidateResponse>;
-    readonly upload_file: (typeof json)["opengeodeweb_back"]["upload_file"] & TypedSchema<UploadFileParams, UploadFileResponse>;
-    readonly time_series_missing_files: (typeof json)["opengeodeweb_back"]["time_series_missing_files"] & TypedSchema<TimeSeriesMissingFilesParams, TimeSeriesMissingFilesResponse>;
-    readonly time_series_allowed_objects: (typeof json)["opengeodeweb_back"]["time_series_allowed_objects"] & TypedSchema<TimeSeriesAllowedObjectsParams, TimeSeriesAllowedObjectsResponse>;
-    readonly texture_coordinates: (typeof json)["opengeodeweb_back"]["texture_coordinates"] & TypedSchema<TextureCoordinatesParams, TextureCoordinatesResponse>;
-    readonly save_viewable_file: (typeof json)["opengeodeweb_back"]["save_viewable_file"] & TypedSchema<SaveViewableFileParams, SaveViewableFileResponse>;
-    readonly polyhedron_attribute_range: (typeof json)["opengeodeweb_back"]["polyhedron_attribute_range"] & TypedSchema<PolyhedronAttributeRangeParams, PolyhedronAttributeRangeResponse>;
-    readonly polyhedron_attribute_names: (typeof json)["opengeodeweb_back"]["polyhedron_attribute_names"] & TypedSchema<PolyhedronAttributeNamesParams, PolyhedronAttributeNamesResponse>;
-    readonly polygon_attribute_range: (typeof json)["opengeodeweb_back"]["polygon_attribute_range"] & TypedSchema<PolygonAttributeRangeParams, PolygonAttributeRangeResponse>;
-    readonly polygon_attribute_names: (typeof json)["opengeodeweb_back"]["polygon_attribute_names"] & TypedSchema<PolygonAttributeNamesParams, PolygonAttributeNamesResponse>;
-    readonly ping: (typeof json)["opengeodeweb_back"]["ping"] & TypedSchema<PingParams, PingResponse>;
-    readonly model_physical_properties: (typeof json)["opengeodeweb_back"]["model_physical_properties"] & TypedSchema<ModelPhysicalPropertiesParams, ModelPhysicalPropertiesResponse>;
-    readonly model_component_vertex_attribute_range: (typeof json)["opengeodeweb_back"]["model_component_vertex_attribute_range"] & TypedSchema<ModelComponentVertexAttributeRangeParams, ModelComponentVertexAttributeRangeResponse>;
-    readonly model_component_vertex_attribute_names: (typeof json)["opengeodeweb_back"]["model_component_vertex_attribute_names"] & TypedSchema<ModelComponentVertexAttributeNamesParams, ModelComponentVertexAttributeNamesResponse>;
-    readonly model_component_polyhedron_attribute_range: (typeof json)["opengeodeweb_back"]["model_component_polyhedron_attribute_range"] & TypedSchema<ModelComponentPolyhedronAttributeRangeParams, ModelComponentPolyhedronAttributeRangeResponse>;
-    readonly model_component_polyhedron_attribute_names: (typeof json)["opengeodeweb_back"]["model_component_polyhedron_attribute_names"] & TypedSchema<ModelComponentPolyhedronAttributeNamesParams, ModelComponentPolyhedronAttributeNamesResponse>;
-    readonly model_component_polygon_attribute_range: (typeof json)["opengeodeweb_back"]["model_component_polygon_attribute_range"] & TypedSchema<ModelComponentPolygonAttributeRangeParams, ModelComponentPolygonAttributeRangeResponse>;
-    readonly model_component_polygon_attribute_names: (typeof json)["opengeodeweb_back"]["model_component_polygon_attribute_names"] & TypedSchema<ModelComponentPolygonAttributeNamesParams, ModelComponentPolygonAttributeNamesResponse>;
-    readonly model_component_edge_attribute_range: (typeof json)["opengeodeweb_back"]["model_component_edge_attribute_range"] & TypedSchema<ModelComponentEdgeAttributeRangeParams, ModelComponentEdgeAttributeRangeResponse>;
-    readonly model_component_edge_attribute_names: (typeof json)["opengeodeweb_back"]["model_component_edge_attribute_names"] & TypedSchema<ModelComponentEdgeAttributeNamesParams, ModelComponentEdgeAttributeNamesResponse>;
-    readonly light_viewable: (typeof json)["opengeodeweb_back"]["light_viewable"] & TypedSchema<LightViewableParams, LightViewableResponse>;
-    readonly kill: (typeof json)["opengeodeweb_back"]["kill"] & TypedSchema<KillParams, KillResponse>;
-    readonly import_project: (typeof json)["opengeodeweb_back"]["import_project"] & TypedSchema<ImportProjectParams, ImportProjectResponse>;
-    readonly horizon_stack_info: (typeof json)["opengeodeweb_back"]["horizon_stack_info"] & TypedSchema<HorizonStackInfoParams, HorizonStackInfoResponse>;
-    readonly geode_objects_and_output_extensions: (typeof json)["opengeodeweb_back"]["geode_objects_and_output_extensions"] & TypedSchema<GeodeObjectsAndOutputExtensionsParams, GeodeObjectsAndOutputExtensionsResponse>;
-    readonly geode_object_inheritance: (typeof json)["opengeodeweb_back"]["geode_object_inheritance"] & TypedSchema<GeodeObjectInheritanceParams, GeodeObjectInheritanceResponse>;
-    readonly export_project: (typeof json)["opengeodeweb_back"]["export_project"] & TypedSchema<ExportProjectParams, Blob>;
-    readonly edge_attribute_range: (typeof json)["opengeodeweb_back"]["edge_attribute_range"] & TypedSchema<EdgeAttributeRangeParams, EdgeAttributeRangeResponse>;
-    readonly edge_attribute_names: (typeof json)["opengeodeweb_back"]["edge_attribute_names"] & TypedSchema<EdgeAttributeNamesParams, EdgeAttributeNamesResponse>;
-    readonly data_missing_files: (typeof json)["opengeodeweb_back"]["data_missing_files"] & TypedSchema<DataMissingFilesParams, DataMissingFilesResponse>;
-    readonly cell_attribute_range: (typeof json)["opengeodeweb_back"]["cell_attribute_range"] & TypedSchema<CellAttributeRangeParams, CellAttributeRangeResponse>;
-    readonly cell_attribute_names: (typeof json)["opengeodeweb_back"]["cell_attribute_names"] & TypedSchema<CellAttributeNamesParams, CellAttributeNamesResponse>;
-    readonly apply_time_series: (typeof json)["opengeodeweb_back"]["apply_time_series"] & TypedSchema<ApplyTimeSeriesParams, ApplyTimeSeriesResponse>;
-    readonly allowed_objects: (typeof json)["opengeodeweb_back"]["allowed_objects"] & TypedSchema<AllowedObjectsParams, AllowedObjectsResponse>;
-    readonly allowed_files: (typeof json)["opengeodeweb_back"]["allowed_files"] & TypedSchema<AllowedFilesParams, AllowedFilesResponse>;
+    readonly vertex_attribute_range: (typeof json)["opengeodeweb_back"]["vertex_attribute_range"] &
+      TypedSchema<VertexAttributeRangeParams, VertexAttributeRangeResponse>;
+    readonly vertex_attribute_names: (typeof json)["opengeodeweb_back"]["vertex_attribute_names"] &
+      TypedSchema<VertexAttributeNamesParams, VertexAttributeNamesResponse>;
+    readonly validate: (typeof json)["opengeodeweb_back"]["validate"] &
+      TypedSchema<ValidateParams, ValidateResponse>;
+    readonly upload_file: (typeof json)["opengeodeweb_back"]["upload_file"] &
+      TypedSchema<UploadFileParams, UploadFileResponse>;
+    readonly time_series_missing_files: (typeof json)["opengeodeweb_back"]["time_series_missing_files"] &
+      TypedSchema<TimeSeriesMissingFilesParams, TimeSeriesMissingFilesResponse>;
+    readonly time_series_allowed_objects: (typeof json)["opengeodeweb_back"]["time_series_allowed_objects"] &
+      TypedSchema<TimeSeriesAllowedObjectsParams, TimeSeriesAllowedObjectsResponse>;
+    readonly texture_coordinates: (typeof json)["opengeodeweb_back"]["texture_coordinates"] &
+      TypedSchema<TextureCoordinatesParams, TextureCoordinatesResponse>;
+    readonly save_viewable_file: (typeof json)["opengeodeweb_back"]["save_viewable_file"] &
+      TypedSchema<SaveViewableFileParams, SaveViewableFileResponse>;
+    readonly polyhedron_attribute_range: (typeof json)["opengeodeweb_back"]["polyhedron_attribute_range"] &
+      TypedSchema<PolyhedronAttributeRangeParams, PolyhedronAttributeRangeResponse>;
+    readonly polyhedron_attribute_names: (typeof json)["opengeodeweb_back"]["polyhedron_attribute_names"] &
+      TypedSchema<PolyhedronAttributeNamesParams, PolyhedronAttributeNamesResponse>;
+    readonly polygon_attribute_range: (typeof json)["opengeodeweb_back"]["polygon_attribute_range"] &
+      TypedSchema<PolygonAttributeRangeParams, PolygonAttributeRangeResponse>;
+    readonly polygon_attribute_names: (typeof json)["opengeodeweb_back"]["polygon_attribute_names"] &
+      TypedSchema<PolygonAttributeNamesParams, PolygonAttributeNamesResponse>;
+    readonly ping: (typeof json)["opengeodeweb_back"]["ping"] &
+      TypedSchema<PingParams, PingResponse>;
+    readonly model_physical_properties: (typeof json)["opengeodeweb_back"]["model_physical_properties"] &
+      TypedSchema<ModelPhysicalPropertiesParams, ModelPhysicalPropertiesResponse>;
+    readonly model_component_vertex_attribute_range: (typeof json)["opengeodeweb_back"]["model_component_vertex_attribute_range"] &
+      TypedSchema<
+        ModelComponentVertexAttributeRangeParams,
+        ModelComponentVertexAttributeRangeResponse
+      >;
+    readonly model_component_vertex_attribute_names: (typeof json)["opengeodeweb_back"]["model_component_vertex_attribute_names"] &
+      TypedSchema<
+        ModelComponentVertexAttributeNamesParams,
+        ModelComponentVertexAttributeNamesResponse
+      >;
+    readonly model_component_polyhedron_attribute_range: (typeof json)["opengeodeweb_back"]["model_component_polyhedron_attribute_range"] &
+      TypedSchema<
+        ModelComponentPolyhedronAttributeRangeParams,
+        ModelComponentPolyhedronAttributeRangeResponse
+      >;
+    readonly model_component_polyhedron_attribute_names: (typeof json)["opengeodeweb_back"]["model_component_polyhedron_attribute_names"] &
+      TypedSchema<
+        ModelComponentPolyhedronAttributeNamesParams,
+        ModelComponentPolyhedronAttributeNamesResponse
+      >;
+    readonly model_component_polygon_attribute_range: (typeof json)["opengeodeweb_back"]["model_component_polygon_attribute_range"] &
+      TypedSchema<
+        ModelComponentPolygonAttributeRangeParams,
+        ModelComponentPolygonAttributeRangeResponse
+      >;
+    readonly model_component_polygon_attribute_names: (typeof json)["opengeodeweb_back"]["model_component_polygon_attribute_names"] &
+      TypedSchema<
+        ModelComponentPolygonAttributeNamesParams,
+        ModelComponentPolygonAttributeNamesResponse
+      >;
+    readonly model_component_edge_attribute_range: (typeof json)["opengeodeweb_back"]["model_component_edge_attribute_range"] &
+      TypedSchema<ModelComponentEdgeAttributeRangeParams, ModelComponentEdgeAttributeRangeResponse>;
+    readonly model_component_edge_attribute_names: (typeof json)["opengeodeweb_back"]["model_component_edge_attribute_names"] &
+      TypedSchema<ModelComponentEdgeAttributeNamesParams, ModelComponentEdgeAttributeNamesResponse>;
+    readonly light_viewable: (typeof json)["opengeodeweb_back"]["light_viewable"] &
+      TypedSchema<LightViewableParams, LightViewableResponse>;
+    readonly kill: (typeof json)["opengeodeweb_back"]["kill"] &
+      TypedSchema<KillParams, KillResponse>;
+    readonly import_project: (typeof json)["opengeodeweb_back"]["import_project"] &
+      TypedSchema<ImportProjectParams, ImportProjectResponse>;
+    readonly horizon_stack_info: (typeof json)["opengeodeweb_back"]["horizon_stack_info"] &
+      TypedSchema<HorizonStackInfoParams, HorizonStackInfoResponse>;
+    readonly geode_objects_and_output_extensions: (typeof json)["opengeodeweb_back"]["geode_objects_and_output_extensions"] &
+      TypedSchema<GeodeObjectsAndOutputExtensionsParams, GeodeObjectsAndOutputExtensionsResponse>;
+    readonly geode_object_inheritance: (typeof json)["opengeodeweb_back"]["geode_object_inheritance"] &
+      TypedSchema<GeodeObjectInheritanceParams, GeodeObjectInheritanceResponse>;
+    readonly export_project: (typeof json)["opengeodeweb_back"]["export_project"] &
+      TypedSchema<ExportProjectParams, Blob>;
+    readonly edge_attribute_range: (typeof json)["opengeodeweb_back"]["edge_attribute_range"] &
+      TypedSchema<EdgeAttributeRangeParams, EdgeAttributeRangeResponse>;
+    readonly edge_attribute_names: (typeof json)["opengeodeweb_back"]["edge_attribute_names"] &
+      TypedSchema<EdgeAttributeNamesParams, EdgeAttributeNamesResponse>;
+    readonly data_missing_files: (typeof json)["opengeodeweb_back"]["data_missing_files"] &
+      TypedSchema<DataMissingFilesParams, DataMissingFilesResponse>;
+    readonly cell_attribute_range: (typeof json)["opengeodeweb_back"]["cell_attribute_range"] &
+      TypedSchema<CellAttributeRangeParams, CellAttributeRangeResponse>;
+    readonly cell_attribute_names: (typeof json)["opengeodeweb_back"]["cell_attribute_names"] &
+      TypedSchema<CellAttributeNamesParams, CellAttributeNamesResponse>;
+    readonly apply_time_series: (typeof json)["opengeodeweb_back"]["apply_time_series"] &
+      TypedSchema<ApplyTimeSeriesParams, ApplyTimeSeriesResponse>;
+    readonly allowed_objects: (typeof json)["opengeodeweb_back"]["allowed_objects"] &
+      TypedSchema<AllowedObjectsParams, AllowedObjectsResponse>;
+    readonly allowed_files: (typeof json)["opengeodeweb_back"]["allowed_files"] &
+      TypedSchema<AllowedFilesParams, AllowedFilesResponse>;
   };
 }
 

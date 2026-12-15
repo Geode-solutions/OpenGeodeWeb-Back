@@ -7,6 +7,13 @@
   "properties": {
     "geode_object_type": {
       "title": "GeodeObjectType"
+    },
+    "ids": {
+      "type": "array",
+      "items": {
+        "title": "DataId"
+      },
+      "uniqueItems": true
     }
   },
   "required": [
@@ -19,7 +26,30 @@
       "crs_list": {
         "type": "array",
         "items": {
-          "title": "CRS"
+          "type": "object",
+          "properties": {
+            "authority": {
+              "type": "string",
+              "minLength": 1
+            },
+            "code": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fits": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "authority",
+            "code",
+            "name"
+          ],
+          "additionalProperties": false
         }
       }
     },

@@ -10,6 +10,7 @@ import flask
 # Local application imports
 from opengeodeweb_back import geode_functions, utils_functions
 from opengeodeweb_back.crs import crs_alignment, crs_assignment
+from opengeodeweb_back.crs.crs_fitting import fitting_crs
 from opengeodeweb_back.crs.crs_functions import (
     CRS_GEODE_OBJECTS,
     CrsError,
@@ -21,6 +22,7 @@ from opengeodeweb_back.crs.crs_functions import (
     supports_crs,
 )
 from opengeodeweb_back.routes.crs import schemas
+from opengeodeweb_back.routes.crs.schemas.geographic_list import CRSList
 from opengeodeweb_back.schema_types import CRS
 from opengeodeweb_back.typed_route import typed_route
 
@@ -60,9 +62,28 @@ def _saved_response(data_id: str, data: Data, geode_object: CrsGeodeObject) -> d
 @typed_route(routes, schemas.geographic_list_route)
 def geographic_list(params: schemas.GeographicList) -> schemas.GeographicListResponse:
     geode_object = geode_functions.geode_object_from_string(params.geode_object_type)
+    systems = geographic_coordinate_systems(geode_object.is_3d())
+    with _bad_request():
+        # Data that cannot hold a CRS, like grids, are left out when assigning too
+        geode_objects = [
+            load_crs_object(data_id)[1] for data_id in params.ids or [] if supports_crs(data_id)
+        ]
+    if not geode_objects:
+        crs_list = [
+            CRSList(name=info.name, code=info.code, authority=info.authority)
+            for info in systems.values()
+        ]
+        return schemas.GeographicListResponse(crs_list=crs_list)
+    fitting = dict.fromkeys(code for code in fitting_crs(geode_objects) if code in systems)
     crs_list = [
-        CRS(name=info.name, code=info.code, authority=info.authority)
-        for info in geographic_coordinate_systems(geode_object.is_3d()).values()
+        CRSList(
+            name=systems[code].name,
+            code=systems[code].code,
+            authority=systems[code].authority,
+            fits=code in fitting,
+        )
+        # The fitting CRS first, in their own order
+        for code in fitting | dict.fromkeys(systems)
     ]
     return schemas.GeographicListResponse(crs_list=crs_list)
 
