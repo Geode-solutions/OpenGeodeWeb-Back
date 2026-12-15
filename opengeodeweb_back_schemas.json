@@ -183,9 +183,7 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D",
-                "Wire",
-                "Well"
+                "HorizonStack3D"
               ]
             },
             "viewable_file": {
@@ -442,9 +440,7 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D",
-                "Wire",
-                "Well"
+                "HorizonStack3D"
               ]
             },
             "viewable_file": {
@@ -715,9 +711,7 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D",
-                "Wire",
-                "Well"
+                "HorizonStack3D"
               ]
             },
             "viewable_file": {
@@ -979,9 +973,7 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D",
-                "Wire",
-                "Well"
+                "HorizonStack3D"
               ]
             },
             "viewable_file": {
@@ -1265,9 +1257,7 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D",
-                "Wire",
-                "Well"
+                "HorizonStack3D"
               ]
             },
             "viewable_file": {
@@ -1636,9 +1626,7 @@
               "CrossSection",
               "ImplicitStructuralModel",
               "ImplicitCrossSection",
-              "HorizonStack3D",
-              "Wire",
-              "Well"
+              "HorizonStack3D"
             ]
           }
         },
@@ -2726,9 +2714,7 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D",
-            "Wire",
-            "Well"
+            "HorizonStack3D"
           ]
         },
         "filename": {
@@ -2804,9 +2790,7 @@
                     "CrossSection",
                     "ImplicitStructuralModel",
                     "ImplicitCrossSection",
-                    "HorizonStack3D",
-                    "Wire",
-                    "Well"
+                    "HorizonStack3D"
                   ]
                 },
                 "viewable_file": {
@@ -4108,9 +4092,7 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D",
-            "Wire",
-            "Well"
+            "HorizonStack3D"
           ]
         },
         "filename": {
@@ -4180,9 +4162,7 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D",
-            "Wire",
-            "Well"
+            "HorizonStack3D"
           ]
         }
       },
@@ -4224,9 +4204,7 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D",
-                "Wire",
-                "Well"
+                "HorizonStack3D"
               ]
             }
           },
@@ -4261,9 +4239,7 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D",
-                "Wire",
-                "Well"
+                "HorizonStack3D"
               ]
             }
           }
@@ -4452,9 +4428,7 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D",
-            "Wire",
-            "Well"
+            "HorizonStack3D"
           ]
         },
         "filename": {
@@ -4716,9 +4690,7 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D",
-                "Wire",
-                "Well"
+                "HorizonStack3D"
               ]
             }
           }
