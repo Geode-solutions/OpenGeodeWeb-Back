@@ -14,7 +14,12 @@ from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 def test_well_entries() -> None:
     well = GeodeWell.load_one("tests/data/test.og_well")
     assert crs_listing.crs_entries(well) == [
-        {"name": "position_3D", "dimension": 3, "active": True},
+        {
+            "name": "position_3D",
+            "dimension": 3,
+            "active": True,
+            "crs_info": {"authority": "EPSG", "code": "2154", "name": "RGF93 v1 / Lambert-93"},
+        },
         {"name": "points", "dimension": 1, "active": True},
     ]
     assert crs_listing.default_crs(well) == {"name": "position_3D", "dimension": 3}

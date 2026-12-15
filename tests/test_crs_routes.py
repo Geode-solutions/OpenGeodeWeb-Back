@@ -885,8 +885,8 @@ def test_list_model_union(client: FlaskClient) -> None:
     assert {"name": "points", "dimension": 3, "active": False} in crs_list
 
 
-def test_georeferenced_well(client: FlaskClient) -> None:
-    [well] = test_utils.check_save_viewable_file(client, "Well", "test_lambert93.og_well")
+def test_list_well(client: FlaskClient) -> None:
+    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
     # The project takes this CRS
     assert well["crs"] == LAMBERT
     assert well["default_crs"] == {"name": "position_3D", "dimension": 3}
@@ -895,14 +895,6 @@ def test_georeferenced_well(client: FlaskClient) -> None:
         {"name": "position_3D", "dimension": 3, "active": True, "crs_info": LAMBERT},
         {"name": "points", "dimension": 1, "active": True},
     ]
-
-
-def test_list_well(client: FlaskClient) -> None:
-    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
-    assert well["default_crs"] == {"name": "position_3D", "dimension": 3}
-    body = client.post(LIST_ROUTE, json={"id": well["id"]}).get_json()
-    assert {"name": "position_3D", "dimension": 3, "active": True} in body["crs_list"]
-    assert any(entry["dimension"] == 1 and entry["active"] for entry in body["crs_list"])
     assert body["default_crs"] == {"name": "position_3D", "dimension": 3}
     response = client.post(
         SET_ACTIVE_ROUTE, json={"id": well["id"], "dimension": 3, "crs_name": "position_3D"}
