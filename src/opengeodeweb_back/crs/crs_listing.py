@@ -68,6 +68,18 @@ def _active_name(meshes: Sequence[Mesh | WireMesh], dimension: int) -> str | Non
     return names.most_common(1)[0][0] if names else None
 
 
+def _manager_dimension(
+    manager: og.CoordinateReferenceSystemManager1D
+    | og.CoordinateReferenceSystemManager2D
+    | og.CoordinateReferenceSystemManager3D,
+) -> int:
+    # Subclasses of the managers too: this runs on every data response, so it never raises
+    for manager_type, dimension in MANAGER_DIMENSIONS.items():
+        if isinstance(manager, manager_type):
+            return dimension
+    return 3
+
+
 def default_crs(geode_object: GeodeObject) -> dict[str, Any] | None:
     """The CRS the data is shown in: the active 3D one if any, else the active main one."""
     if not isinstance(geode_object, CRS_GEODE_OBJECTS):
@@ -75,7 +87,7 @@ def default_crs(geode_object: GeodeObject) -> dict[str, Any] | None:
     meshes = geode_object.crs_meshes()
     if not meshes:
         return None
-    main_dimension = MANAGER_DIMENSIONS[type(meshes[0].main_coordinate_reference_system_manager())]
+    main_dimension = _manager_dimension(meshes[0].main_coordinate_reference_system_manager())
     for dimension in dict.fromkeys((3, main_dimension)):
         name = _active_name(meshes, dimension)
         if name is not None:
