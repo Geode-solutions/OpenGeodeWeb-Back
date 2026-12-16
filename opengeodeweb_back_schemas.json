@@ -462,8 +462,8 @@
                 "title": "MeshComponent",
                 "type": "object",
                 "properties": {
-                  "viewer_id": {
-                    "title": "ViewerId",
+                  "block_id": {
+                    "title": "BlockId",
                     "type": "integer"
                   },
                   "geode_id": {
@@ -501,7 +501,7 @@
                   }
                 },
                 "required": [
-                  "viewer_id",
+                  "block_id",
                   "geode_id",
                   "name",
                   "type",
@@ -737,8 +737,8 @@
                 "title": "MeshComponent",
                 "type": "object",
                 "properties": {
-                  "viewer_id": {
-                    "title": "ViewerId",
+                  "block_id": {
+                    "title": "BlockId",
                     "type": "integer"
                   },
                   "geode_id": {
@@ -776,7 +776,7 @@
                   }
                 },
                 "required": [
-                  "viewer_id",
+                  "block_id",
                   "geode_id",
                   "name",
                   "type",
@@ -979,8 +979,8 @@
                 "title": "MeshComponent",
                 "type": "object",
                 "properties": {
-                  "viewer_id": {
-                    "title": "ViewerId",
+                  "block_id": {
+                    "title": "BlockId",
                     "type": "integer"
                   },
                   "geode_id": {
@@ -1018,7 +1018,7 @@
                   }
                 },
                 "required": [
-                  "viewer_id",
+                  "block_id",
                   "geode_id",
                   "name",
                   "type",
@@ -1267,8 +1267,8 @@
                 "title": "MeshComponent",
                 "type": "object",
                 "properties": {
-                  "viewer_id": {
-                    "title": "ViewerId",
+                  "block_id": {
+                    "title": "BlockId",
                     "type": "integer"
                   },
                   "geode_id": {
@@ -1306,7 +1306,7 @@
                   }
                 },
                 "required": [
-                  "viewer_id",
+                  "block_id",
                   "geode_id",
                   "name",
                   "type",
@@ -2402,8 +2402,8 @@
                     "title": "MeshComponent",
                     "type": "object",
                     "properties": {
-                      "viewer_id": {
-                        "title": "ViewerId",
+                      "block_id": {
+                        "title": "BlockId",
                         "type": "integer"
                       },
                       "geode_id": {
@@ -2441,7 +2441,7 @@
                       }
                     },
                     "required": [
-                      "viewer_id",
+                      "block_id",
                       "geode_id",
                       "name",
                       "type",
