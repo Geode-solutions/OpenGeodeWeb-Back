@@ -271,17 +271,26 @@ def test_light_viewable_model(client: FlaskClient) -> None:
     response = client.post("/opengeodeweb_back/light_viewable", json={"id": item["id"]})
     assert response.status_code == 200
     components = response.get_json()["mesh_components"]
-    # 8 corners, 12 lines and 6 surfaces
-    assert len(components) == 26
+    # 8 corners, 12 lines, 6 surfaces and 1 block
+    assert len(components) == 27
     for component in components:
         light_viewable = base64.b64decode(component["binary_light_viewable"], validate=True)
         assert b'type="PolyData"' in light_viewable
-    block_ids = {
+    assert {component["geode_id"] for component in components} == {
+        component["geode_id"] for component in item["mesh_components"]
+    }
+
+
+def test_light_viewable_model_without_block_mesh(client: FlaskClient) -> None:
+    # The viewer draws nothing for these blocks: neither does the light view
+    [item] = test_utils.check_save_viewable_file(client, "BRep", "corbi.og_brep")
+    response = client.post("/opengeodeweb_back/light_viewable", json={"id": item["id"]})
+    assert response.status_code == 200
+    assert {component["geode_id"] for component in response.get_json()["mesh_components"]} == {
         component["geode_id"]
         for component in item["mesh_components"]
-        if component["type"] == "Block"
+        if component["type"] != "Block"
     }
-    assert block_ids.isdisjoint(component["geode_id"] for component in components)
 
 
 def test_light_viewable_missing_file(client: FlaskClient) -> None:
@@ -293,7 +302,7 @@ def test_light_viewable_missing_file(client: FlaskClient) -> None:
     shutil.rmtree(data_path / "simplified_viewable")
     response = client.post("/opengeodeweb_back/light_viewable", json={"id": item["id"]})
     assert response.status_code == 200
-    assert len(response.get_json()["mesh_components"]) == 26
+    assert len(response.get_json()["mesh_components"]) == 27
 
 
 def test_save_viewable_file(client: FlaskClient) -> None:
