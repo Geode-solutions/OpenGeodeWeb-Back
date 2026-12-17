@@ -15,6 +15,7 @@ class PointSet(DataClassJsonMixin):
 
     name: str
     points: list[Point3D]
+    crs: CRS | None = None
 
 
 @dataclass
@@ -43,4 +44,4 @@ point_set_route = Route(
     response=PointSetResponse,
 )
 
-__all__ = ["Point3D", "PointSet", "PointSetResponse", "point_set_route"]
+__all__ = ["CRS", "Point3D", "PointSet", "PointSetResponse", "point_set_route"]
