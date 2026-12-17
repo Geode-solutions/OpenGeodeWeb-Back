@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 # Standard library imports
+from typing import TYPE_CHECKING
 
 # Third party imports
 import flask
@@ -7,6 +10,8 @@ import opengeode_geosciences
 
 # Local application imports
 from opengeodeweb_back import utils_functions
+from opengeodeweb_back.crs import crs_assignment
+from opengeodeweb_back.crs.crs_functions import CrsError
 from opengeodeweb_back.geode_objects.geode_edged_curve3d import GeodeEdgedCurve3D
 from opengeodeweb_back.geode_objects.geode_horizon_stack3d import GeodeHorizonStack3D
 from opengeodeweb_back.geode_objects.geode_point_set3d import GeodePointSet3D
@@ -16,7 +21,21 @@ from opengeodeweb_back.geode_objects.geode_polygonal_surface3d import (
 from opengeodeweb_back.routes.create import schemas
 from opengeodeweb_back.typed_route import typed_route
 
+if TYPE_CHECKING:
+    from opengeodeweb_back.crs.crs_functions import CrsGeodeObject
+    from opengeodeweb_back.schema_types import CRS
+
 routes = flask.Blueprint("create", __name__, url_prefix="/create")
+
+
+def _assign_crs(geode_object: CrsGeodeObject, crs: CRS | None) -> None:
+    # The points are given in this CRS: it is assigned as is, plausible or not
+    if crs is None:
+        return
+    try:
+        crs_assignment.assign(geode_object, crs.authority, crs.code)
+    except CrsError as error:
+        flask.abort(400, str(error))
 
 
 @typed_route(routes, schemas.point_set_route)
@@ -27,6 +46,7 @@ def point_set(params: schemas.PointSet) -> schemas.PointSetResponse:
     builder.set_name(params.name)
     for point in params.points:
         builder.create_point(opengeode.Point3D([point.x, point.y, point.z]))
+    _assign_crs(pointset, params.crs)
 
     return schemas.PointSetResponse.from_dict(utils_functions.generate_files_from_object(pointset))
 
@@ -42,6 +62,8 @@ def edged_curve(params: schemas.EdgedCurve) -> schemas.EdgedCurveResponse:
 
     for edge in params.edges:
         builder.create_edge_with_vertices(edge[0], edge[1])
+
+    _assign_crs(edged_curve_obj, params.crs)
 
     return schemas.EdgedCurveResponse.from_dict(
         utils_functions.generate_files_from_object(edged_curve_obj)
@@ -63,6 +85,8 @@ def polygonal_surface(
         builder.create_polygon(polygon)
 
     builder.compute_polygon_adjacencies()
+
+    _assign_crs(polygonal_surface_obj, params.crs)
 
     return schemas.PolygonalSurfaceResponse.from_dict(
         utils_functions.generate_files_from_object(polygonal_surface_obj)

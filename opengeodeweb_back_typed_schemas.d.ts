@@ -64,6 +64,7 @@ export interface MapElement {
 }
 
 export interface CreatePolygonalSurfaceParams {
+    crs?:     CRS;
     name:     string;
     points:   Point3D[];
     polygons: Array<number[]>;
@@ -86,6 +87,7 @@ export interface CreatePolygonalSurfaceResponse {
 }
 
 export interface CreatePointSetParams {
+    crs?:   CRS;
     name:   string;
     points: Point3D[];
 }
@@ -129,6 +131,7 @@ export interface CreateHorizonStackResponse {
 }
 
 export interface CreateEdgedCurveParams {
+    crs?:   CRS;
     edges:  Array<number[]>;
     name:   string;
     points: Point3D[];
