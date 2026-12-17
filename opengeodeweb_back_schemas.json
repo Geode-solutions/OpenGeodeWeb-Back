@@ -2042,6 +2042,9 @@
               ],
               "additionalProperties": false
             },
+            "binary_light_viewable": {
+              "type": "string"
+            },
             "implausible": {
               "type": "boolean"
             },
@@ -2102,6 +2105,9 @@
                       "dimension"
                     ],
                     "additionalProperties": false
+                  },
+                  "binary_light_viewable": {
+                    "type": "string"
                   },
                   "implausible": {
                     "type": "boolean"

@@ -14,10 +14,13 @@ import opengeode as og
 from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import (
     ORIGINAL_CRS,
+    active_coordinates,
     coordinate_system,
     geographic_info,
     original_coordinates,
 )
+from opengeodeweb_back.crs.crs_listing import crs_entries
+from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -57,6 +60,9 @@ def _crs_names(geode_object: CrsGeodeObject) -> set[str]:
 
 
 def has_original_coordinates(geode_object: CrsGeodeObject) -> bool:
+    # The "points" of a wire are its measured depths: its 3D position is moved in place
+    if isinstance(geode_object, GeodeWire):
+        return False
     # Assigning a geographic CRS renames the "points" CRS: the assigned coordinates are the base
     return all(
         mesh.main_coordinate_reference_system_manager().coordinate_reference_system_exists(
@@ -72,6 +78,12 @@ def _delete_other_crs(geode_object: CrsGeodeObject, *kept: str) -> None:
             geode_object.delete_crs(crs_name)
 
 
+def _restarts_from_original(geode_object: CrsGeodeObject) -> bool:
+    return geographic_info(geode_object.crs_manager()) is not None and has_original_coordinates(
+        geode_object
+    )
+
+
 def source_points_in_original_coordinates(
     geode_object: CrsGeodeObject, source_points: Sequence[SourcePoint]
 ) -> list[og.Point2D]:
@@ -81,9 +93,7 @@ def source_points_in_original_coordinates(
     Typed points are already original coordinates.
     """
     typed = points(source_points)
-    if geographic_info(geode_object.crs_manager()) is None or not has_original_coordinates(
-        geode_object
-    ):
+    if not _restarts_from_original(geode_object):
         return typed
     original_points = original_coordinates(geode_object, typed)
     if original_points is None:
@@ -95,6 +105,31 @@ def source_points_in_original_coordinates(
         original if source.picked else point
         for source, original, point in zip(source_points, original_points, typed, strict=True)
     ]
+
+
+def linked_source_points(
+    geode_object: CrsGeodeObject,
+    linked_object: CrsGeodeObject,
+    source_points: Sequence[SourcePoint],
+) -> list[og.Point2D]:
+    """Source points in the coordinates the alignment of the linked data starts from.
+
+    Re-aligning restarts from the original coordinates, except for data without them, like
+    wires: these start from the displayed ones, which both data share.
+    """
+    frame_points = source_points_in_original_coordinates(geode_object, source_points)
+    restarts = _restarts_from_original(geode_object)
+    if restarts == _restarts_from_original(linked_object):
+        return frame_points
+    mapped = (
+        active_coordinates(geode_object, frame_points)
+        if restarts
+        else original_coordinates(linked_object, frame_points)
+    )
+    if mapped is None:
+        msg = "Data has no three non-colinear vertices to re-align"
+        raise CrsError(msg)
+    return mapped
 
 
 def _restart_alignment(geode_object: CrsGeodeObject) -> bool:
@@ -130,7 +165,26 @@ def coordinate_systems(
     return coordinate_system(source_points), coordinate_system(target_points)
 
 
+def _align_wire(wire: GeodeWire, alignment: Alignment) -> None:
+    crs_name = alignment.info.authority_code()
+    inactive = {
+        entry["name"]
+        for entry in crs_entries(wire)
+        if entry["dimension"] == 3  # noqa: PLR2004
+    } - wire.active_crs_names()
+    if geographic_info(wire.crs_manager()) is None:
+        inactive &= {crs_name}
+    # Geographic CRSs derived from the previous position no longer match the moved one
+    for name in inactive:
+        wire.delete_crs(name)
+    wire.move_active_crs(alignment.source, alignment.target)
+    wire.assign_crs(crs_name, alignment.info)
+
+
 def apply_alignment(geode_object: CrsGeodeObject, alignment: Alignment) -> None:
+    if isinstance(geode_object, GeodeWire):
+        _align_wire(geode_object, alignment)
+        return
     from_active = _restart_alignment(geode_object)
     geode_object.create_crs("aligned", alignment.source, alignment.target)
     if from_active:

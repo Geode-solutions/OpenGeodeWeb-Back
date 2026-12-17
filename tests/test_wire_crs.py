@@ -6,8 +6,7 @@ import pytest
 
 # Local application imports
 from opengeodeweb_back.crs.crs_error import CrsError
-from opengeodeweb_back.crs.crs_functions import supports_geographic_change
-from opengeodeweb_back.geode_objects.geode_point_set3d import GeodePointSet3D
+from opengeodeweb_back.crs.crs_functions import active_crs, require_position
 from opengeodeweb_back.geode_objects.geode_well import GeodeWell
 from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
@@ -19,16 +18,17 @@ def test_well_crs_manager_is_3d() -> None:
     assert well.crs_manager().active_coordinate_reference_system_name() == "position_3D"
 
 
-def test_assign_and_convert_not_supported() -> None:
+def test_assign_wire_holding_a_3d_crs_on_one_line() -> None:
+    wire = GeodeWire.load_one("tests/data/test.og_wire")
+    require_position(wire)
+    wire.assign_crs("EPSG:2154", LAMBERT)
+    assert wire.active_crs_names() == {"EPSG:2154"}
+    assert active_crs(wire) == {"authority": "EPSG", "code": "2154", "name": LAMBERT.name}
+
+
+def test_without_position() -> None:
     well = GeodeWell.load_one("tests/data/test.og_well")
-    for change_crs in (well.assign_crs, well.convert_crs):
-        with pytest.raises(CrsError, match="not supported on wires and wells yet"):
-            change_crs("EPSG:2154", LAMBERT)
-    assert well.crs_manager().active_coordinate_reference_system_name() == "position_3D"
-
-
-def test_supports_geographic_change() -> None:
-    assert not supports_geographic_change(GeodeWire.load_one("tests/data/test.og_wire"))
-    assert not supports_geographic_change(GeodeWell.load_one("tests/data/test.og_well"))
-    assert not supports_geographic_change(GeodeWell)
-    assert supports_geographic_change(GeodePointSet3D)
+    well.delete_crs("position_3D")
+    assert active_crs(well) is None
+    with pytest.raises(CrsError, match="no 3D position"):
+        require_position(well)

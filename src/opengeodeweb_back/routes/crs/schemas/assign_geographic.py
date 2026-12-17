@@ -26,6 +26,7 @@ class Linked(DataClassJsonMixin):
         print_dataclass(self)
 
     id: DataId
+    binary_light_viewable: str | None = None
     crs: CRS | None = None
     default_crs: DefaultCRS | None = None
     implausible: bool | None = None
@@ -37,6 +38,7 @@ class AssignGeographicResponse(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
+    binary_light_viewable: str | None = None
     crs: CRS | None = None
     default_crs: DefaultCRS | None = None
     implausible: bool | None = None

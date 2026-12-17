@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import opengeode as og
 
 # Local application imports
-from opengeodeweb_back import geode_functions
+from opengeodeweb_back import geode_functions, utils_functions
 from opengeodeweb_back.background_save import wait_saved, write_native
 from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import (
@@ -22,6 +22,7 @@ from opengeodeweb_back.crs.crs_functions import (
     known_info,
 )
 from opengeodeweb_back.crs.crs_listing import default_crs
+from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 if TYPE_CHECKING:
     import opengeode_geosciences as og_geosciences
@@ -45,6 +46,9 @@ def prepare_crs_name(geode_object: CrsGeodeObject, crs_name: str) -> None:
 
 def _keep_original_coordinates(geode_object: CrsGeodeObject) -> None:
     """Assigning renames the active CRS: assign a copy so "points" survives for re-align."""
+    # The "points" of a wire are its measured depths, that assigning leaves as they are
+    if isinstance(geode_object, GeodeWire):
+        return
     if not all(
         mesh.main_coordinate_reference_system_manager().active_coordinate_reference_system_name()
         == ORIGINAL_CRS
@@ -90,9 +94,18 @@ def assign_all(
     for target_id, _, target_object in targets:
         if target_id in assigned:
             assign(target_object, authority, code)
-    # Assigning only relabels the coordinates: the viewables are unchanged
+    light_viewables: dict[str, str] = {}
     for target_id, target_data, target_object in targets:
-        if target_id in assigned:
+        if target_id not in assigned:
+            continue
+        if isinstance(target_object, GeodeWire):
+            # Its viewables name the points of each 3D CRS after it, and assigning renames it
+            saved = utils_functions.save_all_viewables_and_return_info(
+                target_object, target_data, geode_functions.data_file_path(target_id)
+            )
+            light_viewables[target_id] = saved["binary_light_viewable"]
+        else:
+            # Assigning only relabels the coordinates: the viewables are unchanged
             save_native(target_id, target_data, target_object)
     entries: dict[str, dict[str, Any]] = {}
     for target_id, _, target_object in targets:
@@ -101,6 +114,8 @@ def assign_all(
             entry["crs"] = active_crs(target_object)
             # Assigning renames the active CRS
             entry["default_crs"] = default_crs(target_object)
+            if target_id in light_viewables:
+                entry["binary_light_viewable"] = light_viewables[target_id]
         entries[target_id] = entry
     return entries
 

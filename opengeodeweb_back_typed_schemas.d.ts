@@ -226,19 +226,21 @@ export interface CRSAssignGeographicParams {
 }
 
 export interface CRSAssignGeographicResponse {
-    crs?:         CRS;
-    default_crs?: DefaultCRS;
-    implausible?: boolean;
-    linked?:      CRSAssignGeographicResponseLinked[];
-    unsupported?: boolean;
+    binary_light_viewable?: string;
+    crs?:                   CRS;
+    default_crs?:           DefaultCRS;
+    implausible?:           boolean;
+    linked?:                CRSAssignGeographicResponseLinked[];
+    unsupported?:           boolean;
 }
 
 export interface CRSAssignGeographicResponseLinked {
-    crs?:         CRS;
-    default_crs?: DefaultCRS;
-    id:           DataId;
-    implausible?: boolean;
-    unsupported?: boolean;
+    binary_light_viewable?: string;
+    crs?:                   CRS;
+    default_crs?:           DefaultCRS;
+    id:                     DataId;
+    implausible?:           boolean;
+    unsupported?:           boolean;
 }
 
 export interface CRSAlignParams {

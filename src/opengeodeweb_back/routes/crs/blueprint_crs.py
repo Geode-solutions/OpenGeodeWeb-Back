@@ -16,11 +16,11 @@ from opengeodeweb_back.crs.crs_functions import (
     geographic_coordinate_systems,
     geographic_info,
     known_info,
+    lacks_position,
     linked_objects,
     load_crs_object,
-    refuse_geographic_change,
+    require_position,
     supports_crs,
-    supports_geographic_change_of,
 )
 from opengeodeweb_back.routes.crs import schemas
 from opengeodeweb_back.schema_types import CRS
@@ -76,6 +76,10 @@ def active(params: schemas.Active) -> schemas.ActiveResponse:
     geode_object = geode_functions.load_geode_object(params.id)
     if not isinstance(geode_object, CRS_GEODE_OBJECTS):
         flask.abort(400, f"{params.id} does not support coordinate reference systems")
+    if lacks_position(geode_object):
+        # Its measured depths, in a 1D CRS, are never geographic
+        default = crs_listing.default_crs(geode_object)
+        return schemas.ActiveResponse(crs_name=default["name"] if default is not None else "")
     crs_manager = geode_object.crs_manager()
     info = geographic_info(crs_manager)
     crs_info = (
@@ -122,23 +126,16 @@ def assign_geographic(params: schemas.AssignGeographic) -> schemas.AssignGeograp
             raise CrsError(msg)
         # Data that cannot hold a CRS, like grids, are left as they are instead of failing the batch
         unsupported = {data_id for data_id in [params.id, *linked_ids] if not supports_crs(data_id)}
-        # Wires and wells cannot change CRS yet: refused before any CRS code reads them
-        if params.id not in unsupported and not supports_geographic_change_of(params.id):
-            refuse_geographic_change(
-                geode_functions.geode_object_from_string(
-                    geode_functions.get_data_info(params.id).geode_object_type
-                )
-            )
-        unsupported |= {
-            data_id
-            for data_id in linked_ids
-            if data_id not in unsupported and not supports_geographic_change_of(data_id)
-        }
         targets = [
             (data_id, *load_crs_object(data_id))
             for data_id in [params.id, *linked_ids]
             if data_id not in unsupported
         ]
+        # Wires and wells without 3D position neither
+        unsupported |= {
+            data_id for data_id, _, geode_object in targets if lacks_position(geode_object)
+        }
+        targets = [target for target in targets if target[0] not in unsupported]
         entries = (
             crs_assignment.assign_all(
                 targets, params.authority, params.code, only_plausible=bool(params.only_plausible)
@@ -157,10 +154,10 @@ def assign_geographic(params: schemas.AssignGeographic) -> schemas.AssignGeograp
 def convert_geographic(params: schemas.ConvertGeographic) -> schemas.ConvertGeographicResponse:
     with _bad_request():
         data, geode_object = load_crs_object(params.id)
-        refuse_geographic_change(geode_object)
+        require_position(geode_object)
         linked = linked_objects(params.id, params.linked_ids)
         for _, _, linked_object in linked:
-            refuse_geographic_change(linked_object)
+            require_position(linked_object)
         # Every data is converted in memory before any file is written
         crs_assignment.convert(geode_object, params.authority, params.code)
         for _, _, linked_object in linked:
@@ -178,20 +175,41 @@ def convert_geographic(params: schemas.ConvertGeographic) -> schemas.ConvertGeog
 def align(params: schemas.Align) -> schemas.AlignResponse:
     with _bad_request():
         data, geode_object = load_crs_object(params.id)
-        refuse_geographic_change(geode_object, align=True)
+        require_position(geode_object)
         info = known_info(geode_object, params.authority, params.code)
         # Linked data share the local frame of the aligned one
         linked = linked_objects(params.id, params.linked_ids)
         for _, _, linked_object in linked:
-            refuse_geographic_change(linked_object, align=True)
-        source, target = crs_alignment.coordinate_systems(
-            crs_alignment.source_points_in_original_coordinates(geode_object, params.source_points),
-            crs_alignment.points(params.target_points),
+            require_position(linked_object)
+        target_points = crs_alignment.points(params.target_points)
+        alignment = crs_alignment.Alignment(
+            *crs_alignment.coordinate_systems(
+                crs_alignment.source_points_in_original_coordinates(
+                    geode_object, params.source_points
+                ),
+                target_points,
+            ),
+            info,
         )
-        alignment = crs_alignment.Alignment(source, target, info)
+        # All computed before the aligned data moves
+        linked_alignments = [
+            (
+                linked_object,
+                crs_alignment.Alignment(
+                    *crs_alignment.coordinate_systems(
+                        crs_alignment.linked_source_points(
+                            geode_object, linked_object, params.source_points
+                        ),
+                        target_points,
+                    ),
+                    info,
+                ),
+            )
+            for _, _, linked_object in linked
+        ]
         crs_alignment.apply_alignment(geode_object, alignment)
-        for _, _, linked_object in linked:
-            crs_alignment.apply_alignment(linked_object, alignment)
+        for linked_object, linked_alignment in linked_alignments:
+            crs_alignment.apply_alignment(linked_object, linked_alignment)
     response = _saved_response(params.id, data, geode_object)
     if linked:
         response["linked"] = [

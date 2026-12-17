@@ -11,7 +11,7 @@ import opengeode_geosciences
 # Local application imports
 from opengeodeweb_back import utils_functions
 from opengeodeweb_back.crs import crs_assignment
-from opengeodeweb_back.crs.crs_functions import CrsError
+from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.geode_objects.geode_edged_curve3d import GeodeEdgedCurve3D
 from opengeodeweb_back.geode_objects.geode_horizon_stack3d import GeodeHorizonStack3D
 from opengeodeweb_back.geode_objects.geode_point_set3d import GeodePointSet3D

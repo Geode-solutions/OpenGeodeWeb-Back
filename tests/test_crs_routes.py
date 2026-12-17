@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Third party imports
+import numpy as np
 import pytest
 
 # Local application imports
@@ -18,6 +19,7 @@ from opengeodeweb_back.background_save import write_native
 from opengeodeweb_back.crs import crs_alignment, crs_functions
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_point_set3d import GeodePointSet3D
+from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 from tests.crs_helpers import (
     LAMBERT,
     active_crs,
@@ -726,33 +728,86 @@ def test_assign_linked_skips_data_without_crs_support(client: FlaskClient) -> No
     ]
 
 
-def test_assign_and_convert_refused_on_well(client: FlaskClient) -> None:
-    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
-    for route, crs in (("assign_geographic", LAMBERT), ("convert_geographic", UTM)):
-        response = client.post(f"/opengeodeweb_back/crs/{route}", json={"id": well["id"], **crs})
-        assert response.status_code == 400
-        assert "not supported on wires and wells yet" in response.get_json()["description"]
+def wire_points(client: FlaskClient, data_id: str) -> list[list[float]]:
+    with client.application.app_context():
+        wire = geode_functions.load_geode_object(data_id)
+    assert isinstance(wire, GeodeWire)
+    return [[point.value(i) for i in range(3)] for point in wire.position_points()]
 
 
-def test_align_refused_on_well(client: FlaskClient) -> None:
+def test_convert_well(client: FlaskClient) -> None:
     [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    original = wire_points(client, well["id"])
+    for crs, name in ((UTM, "EPSG:32631"), (LAMBERT, "EPSG:2154")):
+        response = client.post(
+            "/opengeodeweb_back/crs/convert_geographic", json={"id": well["id"], **crs}
+        )
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body["crs"] == crs
+        assert body["default_crs"] == {"name": name, "dimension": 3}
+        assert type(body["binary_light_viewable"]) is str
+        if crs == UTM:
+            converted = wire_points(client, well["id"])
+            assert converted[0] == pytest.approx([452013.623, 5411682.073, 80], abs=1e-2)
+    assert wire_points(client, well["id"]) == pytest.approx(np.array(original), abs=1e-3)
+
+
+def test_assign_well(client: FlaskClient) -> None:
+    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    original = wire_points(client, well["id"])
     response = client.post(
-        "/opengeodeweb_back/crs/align",
-        json={"id": well["id"], "source_points": SOURCE, "target_points": TARGET, **LAMBERT},
-    )
-    assert response.status_code == 400
-    assert "Align is not supported on wires and wells yet" in response.get_json()["description"]
-
-
-def test_assign_linked_skips_well(client: FlaskClient) -> None:
-    point_set_id = create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
-    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
-    response = client.post(
-        "/opengeodeweb_back/crs/assign_geographic",
-        json={"id": point_set_id, "linked_ids": [well["id"]], **LAMBERT},
+        "/opengeodeweb_back/crs/assign_geographic", json={"id": well["id"], **UTM}
     )
     assert response.status_code == 200
-    assert response.get_json()["linked"] == [{"id": well["id"], "unsupported": True}]
+    body = response.get_json()
+    assert body["crs"] == UTM
+    assert body["default_crs"] == {"name": "EPSG:32631", "dimension": 3}
+    # The viewables name the points after the CRS: they are written again
+    assert type(body["binary_light_viewable"]) is str
+    assert wire_points(client, well["id"]) == original
+
+
+def test_assign_linked_well(client: FlaskClient) -> None:
+    point_set_id = create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
+    [wire] = test_utils.check_save_viewable_file(client, "Wire", "test.og_wire")
+    response = client.post(
+        "/opengeodeweb_back/crs/assign_geographic",
+        json={"id": point_set_id, "linked_ids": [wire["id"]], "only_plausible": True, **LAMBERT},
+    )
+    assert response.status_code == 200
+    # The 3D position of the wire is near the origin, not its measured depths
+    assert response.get_json()["linked"] == [{"id": wire["id"], "implausible": True}]
+
+
+def test_align_linked_wire(client: FlaskClient) -> None:
+    # A re-aligned model restarts from its original coordinates, its wire from the displayed ones:
+    # both must follow the same move
+    [brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
+    [wire] = test_utils.check_save_viewable_file(client, "Wire", "test.og_wire")
+    original = wire_points(client, wire["id"])
+    picked = [{**point, "picked": True} for point in TARGET]
+    other_target = [{"x": 500, "y": 700}, {"x": 500, "y": 720}, {"x": 480, "y": 700}]
+    for source, target in ((SOURCE, TARGET), (picked, other_target), (SOURCE, TARGET)):
+        response = post_align(
+            client,
+            brep["id"],
+            linked_ids=[wire["id"]],
+            source_points=source,
+            target_points=target,
+        )
+        assert response.status_code == 200
+        [linked] = response.get_json()["linked"]
+        assert linked["crs"] == LAMBERT
+        assert linked["default_crs"] == {"name": "EPSG:2154", "dimension": 3}
+    realigned = wire_points(client, wire["id"])
+    [fresh_wire] = test_utils.check_save_viewable_file(client, "Wire", "test.og_wire")
+    response = post_align(client, fresh_wire["id"], source_points=SOURCE, target_points=TARGET)
+    assert response.status_code == 200
+    aligned = wire_points(client, fresh_wire["id"])
+    assert realigned == pytest.approx(np.array(aligned), abs=1e-6)
+    # Only XY move
+    assert [point[2] for point in aligned] == [point[2] for point in original]
 
 
 LIST_ROUTE = "/opengeodeweb_back/crs/list"

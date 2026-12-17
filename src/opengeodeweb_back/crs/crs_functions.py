@@ -31,6 +31,8 @@ from opengeodeweb_back.geode_objects.geode_well import GeodeWell
 from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from opengeodeweb_microservice.database.data import Data
 
     from opengeodeweb_back.geode_objects.crs_coordinates import Mesh
@@ -231,18 +233,27 @@ def _overlaps(
     return longitudes[1] >= west or longitudes[0] <= east
 
 
+def _extent_points(geode_object: CrsGeodeObject) -> Sequence[og.Point2D | og.Point3D]:
+    """Points with the same XY extent as the data."""
+    # The bounding boxes of wires and wells are 1D: their measured depths
+    if isinstance(geode_object, GeodeWire):
+        return geode_object.position_points()
+    # Empty meshes, like blocks of a model built from surfaces, have no bounding box
+    boxes = [mesh.bounding_box() for mesh in geode_object.crs_meshes() if mesh.nb_vertices() > 0]
+    return [point for box in boxes for point in (box.min(), box.max())]
+
+
 def coordinates_implausible(
     geode_object: CrsGeodeObject, info: og_geosciences.GeographicCoordinateSystemInfo
 ) -> bool:
     """Whether the data XY extent, read in info, misses the area where info is used."""
-    # Empty meshes, like blocks of a model built from surfaces, have no bounding box
-    boxes = [mesh.bounding_box() for mesh in geode_object.crs_meshes() if mesh.nb_vertices() > 0]
+    points = _extent_points(geode_object)
     # Without mesh, the infinite bounds below mark the data as implausible
     bounds = (
-        min((box.min().value(0) for box in boxes), default=math.inf),
-        min((box.min().value(1) for box in boxes), default=math.inf),
-        max((box.max().value(0) for box in boxes), default=math.inf),
-        max((box.max().value(1) for box in boxes), default=math.inf),
+        min((point.value(0) for point in points), default=math.inf),
+        min((point.value(1) for point in points), default=math.inf),
+        max((point.value(0) for point in points), default=math.inf),
+        max((point.value(1) for point in points), default=math.inf),
     )
     if not all(math.isfinite(value) for value in bounds):
         return True
@@ -319,6 +330,19 @@ def _frames(mesh: Mesh) -> tuple[og.CoordinateSystem2D, og.CoordinateSystem2D] |
     return frame(active), frame(original)
 
 
+def _active_and_original_frames(
+    geode_object: CrsGeodeObject,
+) -> tuple[og.CoordinateSystem2D, og.CoordinateSystem2D] | None:
+    # Wires keep no original coordinates
+    if isinstance(geode_object, GeodeWire):
+        return None
+    for mesh in geode_object.crs_meshes():
+        frames = _frames(mesh)
+        if frames is not None:
+            return frames
+    return None
+
+
 def original_coordinates(
     geode_object: CrsGeodeObject, points: list[og.Point2D]
 ) -> list[og.Point2D] | None:
@@ -327,15 +351,22 @@ def original_coordinates(
     An alignment is affine: three vertices known in both CRS invert it (approximately when the
     data was converted since). None when no mesh has three non-colinear vertices.
     """
-    # Wires are never aligned: their 1D meshes have no XY frame
-    if isinstance(geode_object, GeodeWire):
+    frames = _active_and_original_frames(geode_object)
+    if frames is None:
         return None
-    for mesh in geode_object.crs_meshes():
-        frames = _frames(mesh)
-        if frames is not None:
-            active, original = frames
-            return [original.global_coordinates(active.coordinates(point)) for point in points]
-    return None
+    active, original = frames
+    return [original.global_coordinates(active.coordinates(point)) for point in points]
+
+
+def active_coordinates(
+    geode_object: CrsGeodeObject, points: list[og.Point2D]
+) -> list[og.Point2D] | None:
+    """The inverse of `original_coordinates`."""
+    frames = _active_and_original_frames(geode_object)
+    if frames is None:
+        return None
+    active, original = frames
+    return [active.global_coordinates(original.coordinates(point)) for point in points]
 
 
 def coordinate_system(points: list[og.Point2D]) -> og.CoordinateSystem2D:
@@ -363,33 +394,15 @@ def supports_crs(data_id: str) -> bool:
     )
 
 
-def supports_geographic_change(geode_object: object) -> bool:
-    """Whether assign, convert and align can run on it: not on wires and wells yet.
-
-    Takes a geode object or its class, so a data type can be checked without loading the data.
-    """
-    geode_class = geode_object if isinstance(geode_object, type) else type(geode_object)
-    return not issubclass(geode_class, GeodeWire)
+def lacks_position(geode_object: CrsGeodeObject) -> bool:
+    """Whether it is a wire or a well known by its measured depths only: it has no CRS to change."""
+    return isinstance(geode_object, GeodeWire) and not geode_object.has_position()
 
 
-def supports_geographic_change_of(data_id: str) -> bool:
-    """Same as `supports_geographic_change`, read from the data type without loading it."""
-    data = geode_functions.get_data_info(data_id)
-    return supports_geographic_change(
-        geode_functions.geode_object_from_string(data.geode_object_type)
-    )
-
-
-def refuse_geographic_change(geode_object: object, *, align: bool = False) -> None:
-    """Stops wires and wells before any shared CRS code reads their 1D meshes."""
-    if supports_geographic_change(geode_object):
-        return
-    msg = (
-        "Align is not supported on wires and wells yet"
-        if align
-        else "Assigning or converting a CRS is not supported on wires and wells yet"
-    )
-    raise CrsError(msg)
+def require_position(geode_object: CrsGeodeObject) -> None:
+    if lacks_position(geode_object):
+        msg = "This data has no 3D position: its CRS cannot be changed"
+        raise CrsError(msg)
 
 
 def linked_objects(
