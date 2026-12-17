@@ -97,6 +97,37 @@ def _mesh_bounds(mesh: GeodeTriangulatedSurface3D) -> dict[str, float]:
     }
 
 
+@typed_route(routes, schemas.maps_route)
+def maps(_params: schemas.Maps) -> schemas.MapsResponse:
+    """The servers each map asks: shown to the user before the map is turned on."""
+    return schemas.MapsResponse.from_dict(
+        {
+            "maps": [
+                {
+                    "map": name,
+                    "sources": [
+                        {
+                            "id": source,
+                            "provider": basemap_providers.SOURCES[source].provider,
+                            "country": basemap_providers.SOURCES[source].country,
+                            "host": basemap_providers.host(source),
+                            "exportable": basemap_providers.SOURCES[source].exportable,
+                        }
+                        for source in basemap_providers.map_sources(name)
+                    ],
+                }
+                for name in basemap_providers.MAPS
+            ]
+        }
+    )
+
+
+@typed_route(routes, schemas.stop_route)
+def stop(_params: schemas.Stop) -> schemas.StopResponse:
+    basemap_tiles.stop_downloads()
+    return schemas.StopResponse()
+
+
 @typed_route(routes, schemas.build_route)
 def build(params: schemas.Build) -> schemas.BuildResponse:
     crs = _crs(params.crs)
@@ -114,6 +145,8 @@ def build(params: schemas.Build) -> schemas.BuildResponse:
         mesh = basemap_mesh.build_mesh(tiles, crs, params.z)
     except basemap_mesh.OutsideProjectionError as error:
         flask.abort(400, str(error))
+    except basemap_tiles.DownloadsStoppedError:
+        flask.abort(409, "Basemap stopped: its downloads were turned off")
     response: dict[str, Any] = utils_functions.generate_files_from_object(mesh)
     _save_tiles(response["id"], tiles, {source: images[source] for source in drawn})
     response["columns"] = tiles.x_max - tiles.x_min + 1

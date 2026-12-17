@@ -12,6 +12,9 @@ from email.message import Message
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+# Local application imports
+from opengeodeweb_back.basemap import basemap_tiles
+
 if TYPE_CHECKING:
     import threading
     from collections.abc import Callable
@@ -52,6 +55,18 @@ def recording_not_found(
         raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), None)
 
     return not_found
+
+
+def stopping_at_the_first_request(
+    requests: list[str],
+) -> Callable[[urllib.request.Request, float, object], None]:
+    not_found = recording_not_found(requests)
+
+    def stopping(request: urllib.request.Request, timeout: float, context: object) -> None:
+        basemap_tiles.stop_downloads()
+        not_found(request, timeout, context)
+
+    return stopping
 
 
 def recording_user_agent(

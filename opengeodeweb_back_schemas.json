@@ -1,6 +1,93 @@
 {
   "opengeodeweb_back": {
     "basemap": {
+      "stop": {
+        "$id": "opengeodeweb_back/basemap/stop",
+        "route": "/stop",
+        "methods": [
+          "POST"
+        ],
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "maps": {
+        "$id": "opengeodeweb_back/basemap/maps",
+        "route": "/maps",
+        "methods": [
+          "POST"
+        ],
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "properties": {
+            "maps": {
+              "type": "array",
+              "items": {
+                "title": "MapSources",
+                "type": "object",
+                "properties": {
+                  "map": {
+                    "type": "string"
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "title": "MapSource",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "country": {
+                          "type": "string",
+                          "pattern": "^[A-Z]{2}$"
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "exportable": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "provider",
+                        "country",
+                        "host",
+                        "exportable"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "map",
+                  "sources"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "maps"
+          ],
+          "additionalProperties": false
+        }
+      },
       "delete": {
         "$id": "opengeodeweb_back/basemap/delete",
         "route": "/delete",
@@ -183,7 +270,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             },
             "viewable_file": {
@@ -444,7 +533,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             },
             "viewable_file": {
@@ -719,7 +810,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             },
             "viewable_file": {
@@ -961,7 +1054,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             },
             "viewable_file": {
@@ -1249,7 +1344,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             },
             "viewable_file": {
@@ -1440,7 +1537,9 @@
               "CrossSection",
               "ImplicitStructuralModel",
               "ImplicitCrossSection",
-              "HorizonStack3D"
+              "HorizonStack3D",
+              "Wire",
+              "Well"
             ]
           }
         },
@@ -2308,7 +2407,9 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "Wire",
+            "Well"
           ]
         },
         "filename": {
@@ -2384,7 +2485,9 @@
                     "CrossSection",
                     "ImplicitStructuralModel",
                     "ImplicitCrossSection",
-                    "HorizonStack3D"
+                    "HorizonStack3D",
+                    "Wire",
+                    "Well"
                   ]
                 },
                 "viewable_file": {
@@ -3666,7 +3769,9 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "Wire",
+            "Well"
           ]
         },
         "filename": {
@@ -3736,7 +3841,9 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "Wire",
+            "Well"
           ]
         }
       },
@@ -3778,7 +3885,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             }
           },
@@ -3813,7 +3922,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             }
           }
@@ -4002,7 +4113,9 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "Wire",
+            "Well"
           ]
         },
         "filename": {
@@ -4264,7 +4377,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             }
           }

@@ -395,12 +395,39 @@ def _overzoomed(
     return images
 
 
+class DownloadsStoppedError(Exception):
+    pass
+
+
+class _Downloads(ThreadPoolExecutor):
+    stopped = False
+
+    def fetch(self, source: str, z: int, x: int, y: int, bbox: str) -> bytes | None:
+        # The tiles still waiting when a map is turned off are never asked
+        return None if self.stopped else _fetch_tile(source, z, x, y, bbox)
+
+
+_RUNNING: set[_Downloads] = set()
+_RUNNING_LOCK = threading.Lock()
+
+
+def stop_downloads() -> None:
+    """No more tile request for the builds in progress: they fail with DownloadsStoppedError."""
+    with _RUNNING_LOCK:
+        for downloads in _RUNNING:
+            downloads.stopped = True
+
+
 @contextlib.contextmanager
-def _downloads(workers: int) -> Iterator[ThreadPoolExecutor]:
-    executor = ThreadPoolExecutor(workers)
+def _downloads(workers: int) -> Iterator[_Downloads]:
+    executor = _Downloads(workers)
+    with _RUNNING_LOCK:
+        _RUNNING.add(executor)
     try:
         yield executor
     finally:
+        with _RUNNING_LOCK:
+            _RUNNING.discard(executor)
         # Past the deadline the requests still running end on their own: the build does not wait
         executor.shutdown(wait=False, cancel_futures=True)
 
@@ -418,7 +445,7 @@ class _SourceRequest:
 def _submit(
     source: str,
     tiles: TileRange,
-    downloads: ThreadPoolExecutor,
+    downloads: _Downloads,
     wanted: list[tuple[int, int]] | None = None,
 ) -> _SourceRequest:
     # Past its max zoom a source has no tile: its parent tiles are enlarged instead
@@ -429,7 +456,7 @@ def _submit(
         children.setdefault((x >> depth, y >> depth), []).append((x, y))
     # PROJ runs through OpenGeode: the bounding boxes are converted here, not in the downloads
     futures = {
-        parent: downloads.submit(_fetch_tile, source, z, *parent, tile_bbox(source, z, *parent))
+        parent: downloads.submit(downloads.fetch, source, z, *parent, tile_bbox(source, z, *parent))
         for parent in children
     }
     return _SourceRequest(source, depth, children, futures)
@@ -449,7 +476,7 @@ def _collect(request: _SourceRequest, deadline: float) -> dict[tuple[int, int], 
 
 
 def _source_tiles(
-    source: str, tiles: TileRange, downloads: ThreadPoolExecutor, deadline: float
+    source: str, tiles: TileRange, downloads: _Downloads, deadline: float
 ) -> dict[tuple[int, int], bytes | None]:
     return _collect(_submit(source, tiles, downloads), deadline)
 
@@ -460,7 +487,7 @@ def fetch_tiles(source: str, tiles: TileRange) -> dict[tuple[int, int], bytes | 
 
 
 def _first_served(
-    layer: Layer, tiles: TileRange, downloads: ThreadPoolExecutor, deadline: float
+    layer: Layer, tiles: TileRange, downloads: _Downloads, deadline: float
 ) -> tuple[str, dict[tuple[int, int], bytes | None]] | None:
     for source in layer.sources:
         images = _source_tiles(source, tiles, downloads, deadline)
@@ -470,7 +497,7 @@ def _first_served(
 
 
 def _each_tile_served(
-    layer: Layer, tiles: TileRange, downloads: ThreadPoolExecutor, deadline: float
+    layer: Layer, tiles: TileRange, downloads: _Downloads, deadline: float
 ) -> dict[str, dict[tuple[int, int], bytes | None]]:
     """Each tile from the first source serving it, the sources in the layer order.
 
@@ -519,11 +546,14 @@ def fetch_layers(
             first = _first_served(layer, tiles, downloads, deadline)
             return {} if first is None else dict([first])
 
-        return {
+        fetched = {
             source: images
             for served in executor.map(fetch, layers)
             for source, images in served.items()
         }
+        if downloads.stopped:
+            raise DownloadsStoppedError
+        return fetched
 
 
 def _extension(content: bytes) -> str:

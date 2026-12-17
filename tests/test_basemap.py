@@ -36,6 +36,7 @@ from tests.basemap_helpers import (
     recording_not_found,
     recording_user_agent,
     serve,
+    stopping_at_the_first_request,
     truncated_download,
 )
 
@@ -291,6 +292,38 @@ def test_build_route_without_any_tile(
 
 
 @pytest.mark.usefixtures("any_tile")
+def test_stopped_build_asks_no_more_tiles(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    requests: list[str] = []
+    monkeypatch.setattr(urllib.request, "urlopen", stopping_at_the_first_request(requests))
+    serve(monkeypatch, tmp_path, "https://tiles.example/{z}/{x}/{y}.png")
+    response = build(client, maps=["plan"])
+    assert response.status_code == 409
+    # Only the requests already sent when the download stopped
+    assert len(requests) <= basemap_tiles.MAX_REQUESTS_PER_HOST * 2
+
+
+def test_stop_route_leaves_the_next_build_alone(client: FlaskClient) -> None:
+    assert client.post("/opengeodeweb_back/basemap/stop", json={}).status_code == 200
+    assert build(client).status_code == 200
+
+
+def test_maps_route_names_every_server(client: FlaskClient) -> None:
+    response = client.post("/opengeodeweb_back/basemap/maps", json={})
+    assert response.status_code == 200
+    maps = {map_["map"]: map_["sources"] for map_ in response.get_json()["maps"]}
+    assert list(maps) == list(basemap_providers.MAPS)
+    for source in (source for sources in maps.values() for source in sources):
+        assert source["provider"]
+        assert source["host"]
+    # The rendering of the EOX overlay has no known licence: no screenshot of it
+    assert {source["id"]: source["exportable"] for source in maps["routes"]} == {
+        "ign_roads": True,
+        "eox_overlay": False,
+    }
+
+
 def test_delete_route(client: FlaskClient) -> None:
     data_id = build(client).get_json()["id"]
     with client.application.app_context():
