@@ -2262,37 +2262,6 @@
     "notes": "TO_CHECK, not tested: the downloadable version (DP ME 43) comes with its own licence agreement that the user must accept; no open licence is named on the ArcGIS service. Read that agreement, or find the copy on data.novascotia.ca and its licence, before verifying."
   },
   {
-    "id": "geology_ags_1m",
-    "name": "AGS Bedrock Geology of Alberta 1:1 000 000 (Map 600)",
-    "provider": "Alberta Geological Survey (Alberta Energy Regulator)",
-    "country": "CA",
-    "area": [
-      -120.0,
-      48.99,
-      -110.0,
-      60.0
-    ],
-    "level": "N1",
-    "source_scale": 1000000,
-    "min_scale": 0,
-    "max_scale": 100000000,
-    "protocol": "xyz",
-    "url": "https://tiles.arcgis.com/tiles/jQV6VMr2Loovu7GU/arcgis/rest/services/Bedrock_Geology_1M_Map_600_No_Labels_NEW/MapServer/tile/{z}/{y}/{x}",
-    "layers": null,
-    "styles": null,
-    "format": "image/png",
-    "supported_crs": [
-      "EPSG:3857"
-    ],
-    "max_zoom": 12,
-    "empty_tile": "transparent",
-    "licence": "Open Government Licence - Alberta (https://open.alberta.ca/licence: 'licence to use the Information, including for commercial purposes'): service copyrightText 'Acknowledgement of the Alberta Energy Regulator/Alberta Geological Survey as the originator/source of this information is required as described in the Open Government License – Alberta'; AGS copyright statement https://ags.aer.ca/node/19655",
-    "exportable": true,
-    "attribution": "Contains information licensed under the Open Government Licence – Alberta. Source: Alberta Energy Regulator / Alberta Geological Survey",
-    "status": "verified",
-    "notes": "Cached ArcGIS Online tile service (Web Mercator, levels 0-12) of AGS Map 600, without labels. 0.4-0.6 s per tile; transparent PNG outside Alberta. Published in the AGS ArcGIS organisation but owned by a staff account and named _NEW: the URL may change. The detailed AGS polygons exist only as a FeatureServer."
-  },
-  {
     "id": "geology_gsnl_nf_detailed",
     "name": "GSNL Newfoundland detailed bedrock geology",
     "provider": "Geological Survey of Newfoundland and Labrador",
