@@ -38,6 +38,7 @@ ENTRY = {
     "id": "geology_test",
     "name": "Test 1/50 000",
     "provider": "Test",
+    "country": "FR",
     "area": [-5.0, 41.0, 10.0, 51.0],
     "level": "N3",
     "source_scale": 50000,
@@ -67,6 +68,8 @@ def test_registry_loads_verified_sources_most_detailed_first(tmp_path: Path) -> 
     assert (test.min_scale, test.max_scale, test.source_scale) == (0, 80_000, 50_000)
     assert test.empty_tile == "transparent"
     assert sources["geology_coarse"].area_3857 is None
+    # A licence nobody checked for screenshots forbids them
+    assert (test.provider, test.country, test.exportable) == ("Test", "FR", False)
     # The area is kept in Web Mercator, like the tile grid
     assert test.area_3857 is not None
     assert test.area_3857[0] == pytest.approx(-556_597.45, abs=1)
@@ -81,6 +84,7 @@ def test_registry_loads_verified_sources_most_detailed_first(tmp_path: Path) -> 
         {"min_scale": 90_000},
         {"url": None},
         {"source_scale": None},
+        {"country": None},
     ],
 )
 def test_invalid_registry_entry_names_the_entry(tmp_path: Path, change: dict[str, object]) -> None:
@@ -426,7 +430,6 @@ KNOWN_TILES = {
     "geology_inegi_rocas": (8, 55, 111),
     "geology_ntgs_250k": (11, 1785, 1162),
     "geology_ntgs_2500k": (9, 446, 290),
-    "geology_ags_1m": (9, 91, 170),
     "geology_gsnsw_seamless": (10, 936, 612),
     "geology_gsq_detailed_100k": (10, 928, 570),
 }

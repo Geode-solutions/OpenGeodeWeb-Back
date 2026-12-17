@@ -5,6 +5,32 @@ import type { DataId, GeodeId } from "@geode/opengeodeweb-microservice/schema_ty
 import type { AttributeInfo, AttributeName, BlockId, CRS, CollectionComponent, ComponentLightViewable, Filename, MeshComponent, Point3D } from "@geode/opengeodeweb-back/schema_types";
 import type { GeodeObjectType, ViewerObjectType } from "@geode/opengeodeweb-microservice/data_types";
 
+export interface BasemapStopParams {
+}
+
+export interface BasemapStopResponse {
+}
+
+export interface BasemapMapsParams {
+}
+
+export interface BasemapMapsResponse {
+    maps: MapSources[];
+}
+
+export interface MapSources {
+    map:     string;
+    sources: MapSource[];
+}
+
+export interface MapSource {
+    country:    string;
+    exportable: boolean;
+    host:       string;
+    id:         string;
+    provider:   string;
+}
+
 export interface BasemapDeleteParams {
     id: DataId;
 }
@@ -652,6 +678,8 @@ export type TypedSchema<Params, Response> = {
 export interface Schemas {
   readonly opengeodeweb_back: {
     readonly basemap: {
+      readonly stop: (typeof json)["opengeodeweb_back"]["basemap"]["stop"] & TypedSchema<BasemapStopParams, BasemapStopResponse>;
+      readonly maps: (typeof json)["opengeodeweb_back"]["basemap"]["maps"] & TypedSchema<BasemapMapsParams, BasemapMapsResponse>;
       readonly delete: (typeof json)["opengeodeweb_back"]["basemap"]["delete"] & TypedSchema<BasemapDeleteParams, BasemapDeleteResponse>;
       readonly build: (typeof json)["opengeodeweb_back"]["basemap"]["build"] & TypedSchema<BasemapBuildParams, BasemapBuildResponse>;
     };
