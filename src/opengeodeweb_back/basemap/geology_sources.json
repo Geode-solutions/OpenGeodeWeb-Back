@@ -3,6 +3,7 @@
     "id": "geology_brgm_charm50",
     "name": "BRGM 1/50 000 harmonised (BD Charm-50)",
     "provider": "BRGM",
+    "country": "FR",
     "area": [
       -5.50071,
       41.2448,
@@ -26,6 +27,7 @@
     "max_zoom": 16,
     "empty_tile": "transparent",
     "licence": "Open data, no conditions apply to access and use (BRGM metadata record 94636790-8615-11dc-9e02-0050568151b7, geocatalogue.fr)",
+    "exportable": true,
     "attribution": "© BRGM",
     "status": "verified",
     "notes": "Vectorised and harmonised 1:50 000 maps: continuous over metropolitan France, unlike the scanned sheets of geology_brgm_50k, which have gaps (e.g. 3.0E 45.5N). Listed before it so it is tried first. The layer renders from 1:9 000 to 1:251 000 (WMS ScaleDenominator): tiles are empty past zoom 16, so max_zoom is 16."
@@ -34,6 +36,7 @@
     "id": "geology_brgm_50k",
     "name": "BRGM 1/50 000",
     "provider": "BRGM via Géoplateforme",
+    "country": "FR",
     "area": [
       -12.2064,
       40.681,
@@ -55,6 +58,7 @@
     "max_zoom": 15,
     "empty_tile": "#ffffff",
     "licence": "Licence Ouverte Etalab 2.0",
+    "exportable": true,
     "attribution": "© BRGM",
     "status": "verified",
     "notes": "Scanned paper sheets (BD Scan-Géol-50): sheets missing from the scan leave white gaps (e.g. 3.0E 45.5N). Fallback behind geology_brgm_charm50."
@@ -63,6 +67,7 @@
     "id": "geology_brgm_250k",
     "name": "BRGM 1/250 000",
     "provider": "BRGM via Géoplateforme",
+    "country": "FR",
     "area": [
       -6.20495,
       41.9671,
@@ -84,6 +89,7 @@
     "max_zoom": 14,
     "empty_tile": "#ffffff",
     "licence": "Licence Ouverte Etalab 2.0",
+    "exportable": true,
     "attribution": "© BRGM",
     "status": "verified",
     "notes": "Few 1:250 000 sheets exist: the tiles are white (no data) over most of France, e.g. Clermont-Ferrand, Orléans and 3.0E 45.5N. There, the tiles fall back to geology_brgm_1m."
@@ -92,6 +98,7 @@
     "id": "geology_brgm_1m",
     "name": "BRGM 1/1 000 000",
     "provider": "BRGM via Géoplateforme",
+    "country": "FR",
     "area": [
       -5.86764,
       41.1701,
@@ -113,6 +120,7 @@
     "max_zoom": 11,
     "empty_tile": "#ffffff",
     "licence": "Licence Ouverte Etalab 2.0",
+    "exportable": true,
     "attribution": "© BRGM",
     "status": "verified"
   },
@@ -120,6 +128,7 @@
     "id": "geology_egdi_1m",
     "name": "EGDI 1/1 000 000 (Europe)",
     "provider": "EuroGeoSurveys (EGDI), service hosted by Geological Survey of Slovenia (GeoZS)",
+    "country": "SI",
     "area": [
       -56.296504,
       24.931501,
@@ -143,6 +152,7 @@
     "max_zoom": 13,
     "empty_tile": "transparent",
     "licence": "Creative Commons BY 4.0 (https://creativecommons.org/licenses/by/4.0/), per EGDI metadata record 5729ffdf-2558-48fc-a5d2-645a0a010855",
+    "exportable": true,
     "attribution": "EGDI 1:1M Surface Geology © EuroGeoSurveys and the European geological surveys, CC BY 4.0; Malta: Continental Shelf Department, Ministry for Transport and Infrastructure",
     "status": "verified",
     "notes": "A 1:1 000 000 map: past zoom 13 the server draws no more detail. Capping the zoom halves the WMS requests to this slow server (about 0.5 to 3 s per tile, and 10 s timeouts under load, e.g. 3 of 24 tiles in Spain). No Croatian units: tiles over Croatia are empty."
@@ -151,6 +161,7 @@
     "id": "geology_sztfh_hungary_100k",
     "name": "Hungary surface geology 1:100 000",
     "provider": "SZTFH",
+    "country": "HU",
     "area": [
       16.1,
       45.7,
@@ -176,6 +187,7 @@
     "id": "geology_gsi_israel_50k",
     "name": "Israel geology 1:50 000",
     "provider": "GSI - Geological Survey of Israel",
+    "country": "IL",
     "area": [
       34.19,
       29.48,
@@ -201,6 +213,7 @@
     "id": "geology_sgl_luxembourg_harmonised",
     "name": "Luxembourg harmonised geological map (detailed)",
     "provider": "Service géologique de l'État (Administration des ponts et chaussées) via geoportail.lu",
+    "country": "LU",
     "area": [
       5.6,
       49.38,
@@ -231,6 +244,7 @@
     "id": "geology_tno_netherlands_600k",
     "name": "TNO geological map of the Netherlands 1:600 000",
     "provider": "TNO Geological Survey of the Netherlands (GDN)",
+    "country": "NL",
     "area": [
       2.27,
       50.72,
@@ -262,6 +276,7 @@
     "id": "geology_lgt_lithuania_quaternary_200k",
     "name": "Lithuanian Quaternary geological map 1:200 000",
     "provider": "Lithuanian Geological Survey (LGT) via geoportal.lt",
+    "country": "LT",
     "area": [
       20.86,
       53.86,
@@ -292,6 +307,7 @@
     "id": "geology_lgt_lithuania_prequaternary_200k",
     "name": "Lithuanian pre-Quaternary geological map 1:200 000",
     "provider": "Lithuanian Geological Survey (LGT) via geoportal.lt",
+    "country": "LT",
     "area": [
       20.86,
       53.86,
@@ -322,6 +338,7 @@
     "id": "geology_bgs_625k",
     "name": "BGS 1/625 000",
     "provider": "British Geological Survey",
+    "country": "GB",
     "area": [
       -8.648463,
       49.863792,
@@ -352,6 +369,7 @@
     "id": "geology_bgs_50k",
     "name": "BGS 1/50 000",
     "provider": "British Geological Survey",
+    "country": "GB",
     "area": [
       -8.344021,
       49.846369,
@@ -382,6 +400,7 @@
     "id": "geology_igme_1m",
     "name": "IGME 1/1 000 000 (Spain)",
     "provider": "Instituto Geológico y Minero de España (IGME-CSIC)",
+    "country": "ES",
     "area": [
       -22.719066,
       26.602222,
@@ -411,6 +430,7 @@
     "id": "geology_igme_geode_50k",
     "name": "IGME GEODE 1/50 000 (Spain)",
     "provider": "Instituto Geológico y Minero de España (IGME-CSIC)",
+    "country": "ES",
     "area": [
       -18.161186,
       27.637739,
@@ -441,6 +461,7 @@
     "id": "geology_igme_magna_50k",
     "name": "IGME MAGNA 1/50 000 (Spain)",
     "provider": "Instituto Geológico y Minero de España (IGME-CSIC)",
+    "country": "ES",
     "area": [
       -18.208334,
       27.608334,
@@ -471,6 +492,7 @@
     "id": "geology_igme_200k",
     "name": "IGME 1/200 000 (Spain)",
     "provider": "Instituto Geológico y Minero de España (IGME-CSIC)",
+    "country": "ES",
     "area": [
       -10.086399,
       35.804852,
@@ -500,6 +522,7 @@
     "id": "geology_usgs_sgmc",
     "name": "USGS State Geologic Map Compilation (SGMC)",
     "provider": "U.S. Geological Survey",
+    "country": "US",
     "area": [
       -129.57,
       22.4,
@@ -521,6 +544,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "U.S. Public Domain: \"USGS-authored or produced data and information are considered to be in the U.S. Public Domain.\" (https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits). Data release metadata (doi:10.5066/F7WH2N65) use constraint: \"Acknowledgment of the U.S. Geological Survey would be appreciated in products derived from these data. User specifically agrees not to misrepresent the data, nor to imply that changes made were approved or endorsed by the U.S. Geological Survey.\" No restriction on commercial use or caching.",
+    "exportable": true,
     "attribution": "Geology: U.S. Geological Survey, State Geologic Map Compilation (Horton et al., 2017)",
     "status": "verified"
   },
@@ -528,6 +552,7 @@
     "id": "geology_usgs_alaska",
     "name": "USGS Geologic Map of Alaska (SIM 3340)",
     "provider": "U.S. Geological Survey",
+    "country": "US",
     "area": [
       -180.0,
       51.0,
@@ -549,6 +574,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "U.S. Public Domain: \"USGS-authored or produced data and information are considered to be in the U.S. Public Domain.\" (https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits). WMS capabilities: Fees none, AccessConstraints none. No restriction on commercial use or caching.",
+    "exportable": true,
     "attribution": "Geology: U.S. Geological Survey, Geologic Map of Alaska (Wilson et al., 2015, SIM 3340)",
     "status": "verified"
   },
@@ -556,6 +582,7 @@
     "id": "geology_usgs_hawaii",
     "name": "USGS Geologic Map of the State of Hawaii",
     "provider": "U.S. Geological Survey",
+    "country": "US",
     "area": [
       -160.25,
       18.9,
@@ -577,6 +604,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "U.S. Public Domain: \"USGS-authored or produced data and information are considered to be in the U.S. Public Domain.\" (https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits). WMS capabilities (services/hi): Fees none, AccessConstraints none. No restriction on commercial use or caching.",
+    "exportable": true,
     "attribution": "Geology: U.S. Geological Survey, Geologic Map of the State of Hawai'i (Sherrod et al., 2007, OFR 2007-1089)",
     "status": "verified"
   },
@@ -584,6 +612,7 @@
     "id": "geology_usgs_puerto_rico",
     "name": "USGS Geology of Puerto Rico (OFR 98-38)",
     "provider": "U.S. Geological Survey",
+    "country": "US",
     "area": [
       -67.3,
       17.9,
@@ -605,6 +634,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "U.S. Public Domain: \"USGS-authored or produced data and information are considered to be in the U.S. Public Domain.\" (https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits). WMS capabilities (services/pr): Fees none, AccessConstraints none. No restriction on commercial use or caching.",
+    "exportable": true,
     "attribution": "Geology: U.S. Geological Survey, Open-File Report 98-38 (Bawiec, 1998)",
     "status": "verified"
   },
@@ -612,6 +642,7 @@
     "id": "geology_ga_1m",
     "name": "Geoscience Australia 1/1 000 000",
     "provider": "Geoscience Australia",
+    "country": "AU",
     "area": [
       72.577237,
       -54.777736,
@@ -633,6 +664,7 @@
     "max_zoom": 14,
     "empty_tile": "transparent",
     "licence": "Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/legalcode ; GA copyright notice https://www.ga.gov.au/copyright",
+    "exportable": true,
     "attribution": "© Commonwealth of Australia (Geoscience Australia) 2016, CC BY 4.0",
     "status": "verified"
   },
@@ -640,6 +672,7 @@
     "id": "geology_ga_1m_wms",
     "name": "Geoscience Australia 1/1 000 000 (WMS)",
     "provider": "Geoscience Australia",
+    "country": "AU",
     "area": [
       72.577237,
       -54.777736,
@@ -671,6 +704,7 @@
     "id": "geology_gsj_200k",
     "name": "GSJ 1/200 000",
     "provider": "Geological Survey of Japan, AIST",
+    "country": "JP",
     "area": [
       122.924639,
       20.412746,
@@ -692,6 +726,7 @@
     "max_zoom": 13,
     "empty_tile": "transparent",
     "licence": "Public Data License / Government of Japan Standard Terms of Use (version 2.0), compatible with CC BY 4.0; commercial use allowed. https://www.gsj.jp/license/license.html , https://gbank.gsj.jp/seamless/agreement.html",
+    "exportable": true,
     "attribution": "Seamless Digital Geological Map of Japan V2 1:200,000 (© Geological Survey of Japan, AIST), https://gbank.gsj.jp/seamless/",
     "status": "verified"
   },
@@ -699,6 +734,7 @@
     "id": "geology_gsj_200k_wms",
     "name": "GSJ 1/200 000 (WMS)",
     "provider": "Geological Survey of Japan, AIST",
+    "country": "JP",
     "area": [
       122.924639,
       20.412746,
@@ -729,6 +765,7 @@
     "id": "geology_gsj_1m",
     "name": "GSJ 1/1 000 000",
     "provider": "Geological Survey of Japan, AIST",
+    "country": "JP",
     "area": [
       122.943,
       20.4539,
@@ -758,6 +795,7 @@
     "id": "geology_swisstopo_ga25",
     "name": "Geological Atlas of Switzerland 1:25 000 (GA25)",
     "provider": "swisstopo (Federal Office of Topography)",
+    "country": "CH",
     "area": [
       5.140242,
       45.398181,
@@ -779,6 +817,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "opendata.swiss 'Open use. Must provide the source.' (terms_by) https://opendata.swiss/terms-of-use#terms_by ; swisstopo OGD terms https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices ; FSDI general terms (fair use) https://www.geo.admin.ch/en/general-terms-of-use-fsdi",
+    "exportable": true,
     "attribution": "© swisstopo",
     "status": "verified"
   },
@@ -786,6 +825,7 @@
     "id": "geology_swisstopo_swissgeocover2d",
     "name": "swissGEOCOVER2D geological vector datasets 1:25 000 (bedrock + unconsolidated + surfaces + lines + tectonic lines)",
     "provider": "swisstopo (Federal Office of Topography)",
+    "country": "CH",
     "area": [
       5.140242,
       45.398181,
@@ -808,6 +848,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "opendata.swiss 'Open use. Must provide the source.' (terms_by) https://opendata.swiss/terms-of-use#terms_by (datasets geologische-vektordatensatze-geocover-bedrock / -unconsolidated-deposits / -geological-surfaces / -tectonic-lines) ; swisstopo OGD terms https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+    "exportable": true,
     "attribution": "© swisstopo",
     "status": "verified"
   },
@@ -815,6 +856,7 @@
     "id": "geology_swisstopo_geocover_legacy",
     "name": "GeoCover - Vector Datasets (legacy WMTS)",
     "provider": "swisstopo (Federal Office of Topography)",
+    "country": "CH",
     "area": [
       5.140242,
       45.398181,
@@ -844,6 +886,7 @@
     "id": "geology_swisstopo_gk500",
     "name": "Geological Map of Switzerland 1:500 000 (GK500-Geol)",
     "provider": "swisstopo (Federal Office of Topography)",
+    "country": "CH",
     "area": [
       5.140242,
       45.398181,
@@ -865,6 +908,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "opendata.swiss 'Open use' (terms_open) for dataset 'GeoMaps 500 Raster' https://opendata.swiss/terms-of-use#terms_open ; swisstopo OGD terms https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+    "exportable": true,
     "attribution": "© swisstopo",
     "status": "verified"
   },
@@ -872,6 +916,7 @@
     "id": "geology_sgids_gm50",
     "name": "Geologická mapa SR 1:50 000 (Geological Map of the Slovak Republic 1:50 000)",
     "provider": "ŠGÚDŠ - State Geological Institute of Dionýz Štúr",
+    "country": "SK",
     "area": [
       16.6,
       47.5,
@@ -902,6 +947,7 @@
     "id": "geology_sgids_gm200",
     "name": "Prehľadná geologická mapa SR 1:200 000 (Overview Geological Map of the Slovak Republic)",
     "provider": "ŠGÚDŠ - State Geological Institute of Dionýz Štúr",
+    "country": "SK",
     "area": [
       16.6,
       47.5,
@@ -932,6 +978,7 @@
     "id": "geology_sgids_gm500",
     "name": "Geologická mapa Západných Karpát a priľahlých území 1:500 000 (Geological map of the Western Carpathians and adjacent areas)",
     "provider": "ŠGÚDŠ - State Geological Institute of Dionýz Štúr",
+    "country": "SK",
     "area": [
       15.423519,
       47.261998,
@@ -963,6 +1010,7 @@
     "id": "geology_bgr_guek250",
     "name": "Geologische Übersichtskarte der Bundesrepublik Deutschland 1:250 000 (GÜK250)",
     "provider": "BGR - Bundesanstalt für Geowissenschaften und Rohstoffe",
+    "country": "DE",
     "area": [
       5.562778,
       47.141228,
@@ -993,6 +1041,7 @@
     "id": "geology_bgr_gk1000",
     "name": "Geologische Karte der Bundesrepublik Deutschland 1:1 000 000 (GK1000, INSPIRE)",
     "provider": "BGR - Bundesanstalt für Geowissenschaften und Rohstoffe",
+    "country": "DE",
     "area": [
       5.384608,
       47.066883,
@@ -1023,6 +1072,7 @@
     "id": "geology_hgi_gk300",
     "name": "Geološka karta Republike Hrvatske 1:300 000 (INSPIRE WMS)",
     "provider": "HGI-CGS - Hrvatski geološki institut",
+    "country": "HR",
     "area": [
       13.48984458,
       42.38732698,
@@ -1053,6 +1103,7 @@
     "id": "geology_ngu_n50",
     "name": "Norway bedrock 1:50 000 (Berggrunn N50, main rock types)",
     "provider": "NGU - Geological Survey of Norway",
+    "country": "NO",
     "area": [
       -2.56007,
       57.0881,
@@ -1075,6 +1126,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "Norsk lisens for offentlige data (NLOD) 1.0 - https://data.norge.no/nlod/no/1.0 (Geonorge metadata of Berggrunn WMS3, uuid 51243d4e-e86e-474b-baf8-b7ccfb59fe8e)",
+    "exportable": true,
     "attribution": "Inneholder data under Norsk lisens for offentlige data (NLOD) tilgjengeliggjort av Norges geologiske undersøkelse (NGU)",
     "status": "verified"
   },
@@ -1082,6 +1134,7 @@
     "id": "geology_ngu_n250",
     "name": "Norway bedrock 1:250 000 (Berggrunn N250, main rock types)",
     "provider": "NGU - Geological Survey of Norway",
+    "country": "NO",
     "area": [
       -2.56007,
       57.0881,
@@ -1104,6 +1157,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "Norsk lisens for offentlige data (NLOD) 1.0 - https://data.norge.no/nlod/no/1.0 (Geonorge metadata of Berggrunn WMS3, uuid 51243d4e-e86e-474b-baf8-b7ccfb59fe8e)",
+    "exportable": true,
     "attribution": "Inneholder data under Norsk lisens for offentlige data (NLOD) tilgjengeliggjort av Norges geologiske undersøkelse (NGU)",
     "status": "verified"
   },
@@ -1111,6 +1165,7 @@
     "id": "geology_ngu_n1350",
     "name": "Norway bedrock 1:1 350 000 (Berggrunn N1350, main rock types)",
     "provider": "NGU - Geological Survey of Norway",
+    "country": "NO",
     "area": [
       -2.56007,
       57.0881,
@@ -1133,6 +1188,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "Norsk lisens for offentlige data (NLOD) 1.0 - https://data.norge.no/nlod/no/1.0 (Geonorge metadata of Berggrunn WMS3, uuid 51243d4e-e86e-474b-baf8-b7ccfb59fe8e)",
+    "exportable": true,
     "attribution": "Inneholder data under Norsk lisens for offentlige data (NLOD) tilgjengeliggjort av Norges geologiske undersøkelse (NGU)",
     "status": "verified"
   },
@@ -1140,6 +1196,7 @@
     "id": "geology_gtk_200k",
     "name": "Bedrock of Finland 1:200 000 (lithological units)",
     "provider": "GTK - Geological Survey of Finland",
+    "country": "FI",
     "area": [
       15.619292,
       59.352464,
@@ -1162,6 +1219,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "GTK Open Licence (CC BY 4.0) - https://www.gtk.fi/en/open-licence/ ; product licence type from https://www.gtk.fi/app/uploads/2026/11/gtk_paikkatietoaineistot_hinnasto_price_list_for_digital_data_products_2026_11_23.pdf",
+    "exportable": true,
     "attribution": "Bedrock of Finland 1:200 000 © Geological Survey of Finland (GTK), CC BY 4.0",
     "status": "verified"
   },
@@ -1169,6 +1227,7 @@
     "id": "geology_gtk_1m",
     "name": "Bedrock of Finland 1:1 000 000 (rock associations)",
     "provider": "GTK - Geological Survey of Finland",
+    "country": "FI",
     "area": [
       15.619292,
       59.352464,
@@ -1191,6 +1250,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "GTK Open Licence (CC BY 4.0) - https://www.gtk.fi/en/open-licence/ ; product licence type from https://www.gtk.fi/app/uploads/2026/11/gtk_paikkatietoaineistot_hinnasto_price_list_for_digital_data_products_2026_11_23.pdf",
+    "exportable": true,
     "attribution": "Bedrock of Finland 1:1 000 000 © Geological Survey of Finland (GTK), CC BY 4.0",
     "status": "verified"
   },
@@ -1198,6 +1258,7 @@
     "id": "geology_sgu_50k_250k",
     "name": "Sweden bedrock 1:50 000-1:250 000 (geological units)",
     "provider": "SGU - Geological Survey of Sweden",
+    "country": "SE",
     "area": [
       8.643886,
       55.164931,
@@ -1221,6 +1282,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "Creative Commons Zero (CC0 1.0) - https://www.sgu.se/en/products/geological-data/about-sgus-geological-data/license-terms-for-sgus-geological-data/",
+    "exportable": true,
     "attribution": "Geological Survey of Sweden (SGU), CC0",
     "status": "verified"
   },
@@ -1228,6 +1290,7 @@
     "id": "geology_sgu_1m",
     "name": "Sweden bedrock 1:1 000 000 (lithology)",
     "provider": "SGU - Geological Survey of Sweden",
+    "country": "SE",
     "area": [
       10.030101,
       54.980461,
@@ -1251,6 +1314,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "Creative Commons Zero (CC0 1.0) - https://www.sgu.se/en/products/geological-data/about-sgus-geological-data/license-terms-for-sgus-geological-data/",
+    "exportable": true,
     "attribution": "Geological Survey of Sweden (SGU), CC0",
     "status": "verified"
   },
@@ -1258,6 +1322,7 @@
     "id": "geology_egt_estonia_50k",
     "name": "Estonian geological base map 1:50 000 (Quaternary cover)",
     "provider": "Geological Survey of Estonia (since 2025) / Estonian Land and Spatial Development Board",
+    "country": "EE",
     "area": [
       21.7,
       57.5,
@@ -1280,6 +1345,7 @@
     "max_zoom": 16,
     "empty_tile": "transparent",
     "licence": "Republic of Estonia Land and Spatial Development Board open data licence 01.01.2025 (https://geoportaal.maaruum.ee/opendata-licence): 'use the data for commercial or non-commercial purposes and redistribute data', with a reference naming the licensor, the data title and its date; named in the geological base map metadata",
+    "exportable": true,
     "attribution": "Geological base map 1:50 000: Republic of Estonia Land and Spatial Development Board",
     "status": "verified",
     "notes": "Layer 'Pinnakatte avamused (50k)' of the MapServer WMS (Quaternary deposits, the surface geology of Estonia). Mapped sheets only: unmapped areas are transparent. 0.4-0.5 s per tile. The bedrock layer geol_aluspohi_aluspohjaehitus_avamus also works but lies under the cover."
@@ -1288,6 +1354,7 @@
     "id": "geology_egt_estonia_400k",
     "name": "Estonian geological map 1:400 000 (Quaternary cover)",
     "provider": "Geological Survey of Estonia (since 2025) / Estonian Land and Spatial Development Board",
+    "country": "EE",
     "area": [
       21.7,
       57.5,
@@ -1309,6 +1376,7 @@
     "max_zoom": 14,
     "empty_tile": "transparent",
     "licence": "Republic of Estonia Land and Spatial Development Board open data licence 01.01.2025 (https://geoportaal.maaruum.ee/opendata-licence): 'use the data for commercial or non-commercial purposes and redistribute data', with a reference naming the licensor, the data title and its date; named in the geological base map metadata",
+    "exportable": true,
     "attribution": "Geological map 1:400 000: Republic of Estonia Land and Spatial Development Board",
     "status": "verified",
     "notes": "Layer 'Pinnakatte kaart' of the 1:400 000 WMS; the service has no Web Mercator, so tiles are asked in EPSG:4326. Whole country, 0.4-0.7 s per tile."
@@ -1317,6 +1385,7 @@
     "id": "geology_gsni_10k",
     "name": "GSNI 1:10 000 geology (bedrock and superficial)",
     "provider": "Geological Survey of Northern Ireland",
+    "country": "GB",
     "area": [
       -8.2,
       54.0,
@@ -1337,6 +1406,7 @@
     ],
     "empty_tile": "transparent",
     "licence": "Open Government Licence (https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/): 'The data is delivered under the terms of the Open Government Licence' (GSNI WMS page https://gsni.bgs.ac.uk/data-and-maps/wms-services.html)",
+    "exportable": true,
     "attribution": "Contains Geological Survey of Northern Ireland materials © Crown Copyright 2026",
     "status": "verified",
     "notes": "ArcGIS MapServer GeoIndex_GSNI/GSNI_Geology_Landsat_WMS (hosted by the BGS), layers 5 'Superficial Geology (10k)' over 6 'Bedrock Geology (10k)', drawn from 1:250 000. Partial coverage (mapped areas only). Unlike the BGS Great Britain services (geology_bgs_*), the GSNI WMS page states the OGL without restriction."
@@ -1345,6 +1415,7 @@
     "id": "geology_gsni_250k",
     "name": "GSNI 1:250 000 geology (bedrock and superficial)",
     "provider": "Geological Survey of Northern Ireland",
+    "country": "GB",
     "area": [
       -8.2,
       54.0,
@@ -1366,12 +1437,14 @@
     "max_zoom": 15,
     "empty_tile": "transparent",
     "licence": "Open Government Licence (https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/): 'The data is delivered under the terms of the Open Government Licence' (GSNI WMS page https://gsni.bgs.ac.uk/data-and-maps/wms-services.html)",
+    "exportable": true,
     "attribution": "Contains Geological Survey of Northern Ireland materials © Crown Copyright 2026",
     "status": "verified",
     "notes": "Same service, layers 9 'Superficial Geology (250k)' over 10 'Bedrock Geology (250k)': all of Northern Ireland. 0.2-0.6 s per tile."
   },
   {
     "provider": "Náttúrufræðistofnun Íslands (Natural Science Institute of Iceland)",
+    "country": "IS",
     "protocol": "wms",
     "url": "https://gis.natt.is/geoserver/ows",
     "styles": "",
@@ -1382,6 +1455,7 @@
     ],
     "empty_tile": "transparent",
     "licence": "CC BY 4.0 - https://creativecommons.org/licenses/by/4.0/ (https://www.natt.is/en/resources/open-data: \"The open data of the Natural Science Institute of Iceland is published under the CC BY 4.0\"; dataset metadata gatt.natt.is useConstraints link to that page; WMS AccessConstraints = https://www.natt.is/en/resources/open-data, Fees = no)",
+    "exportable": true,
     "status": "verified",
     "min_scale": 0,
     "id": "geology_natt_iceland_600k",
@@ -1402,6 +1476,7 @@
   },
   {
     "provider": "Náttúrufræðistofnun Íslands (Natural Science Institute of Iceland)",
+    "country": "IS",
     "protocol": "wms",
     "url": "https://gis.natt.is/geoserver/ows",
     "styles": "",
@@ -1412,6 +1487,7 @@
     ],
     "empty_tile": "transparent",
     "licence": "CC BY 4.0 - https://creativecommons.org/licenses/by/4.0/ (https://www.natt.is/en/resources/open-data: \"The open data of the Natural Science Institute of Iceland is published under the CC BY 4.0\"; dataset metadata gatt.natt.is useConstraints link to that page; WMS AccessConstraints = https://www.natt.is/en/resources/open-data, Fees = no)",
+    "exportable": true,
     "status": "verified",
     "min_scale": 0,
     "id": "geology_natt_iceland_100k_west",
@@ -1432,6 +1508,7 @@
   },
   {
     "provider": "Náttúrufræðistofnun Íslands (Natural Science Institute of Iceland)",
+    "country": "IS",
     "protocol": "wms",
     "url": "https://gis.natt.is/geoserver/ows",
     "styles": "",
@@ -1442,6 +1519,7 @@
     ],
     "empty_tile": "transparent",
     "licence": "CC BY 4.0 - https://creativecommons.org/licenses/by/4.0/ (https://www.natt.is/en/resources/open-data: \"The open data of the Natural Science Institute of Iceland is published under the CC BY 4.0\"; dataset metadata gatt.natt.is useConstraints link to that page; WMS AccessConstraints = https://www.natt.is/en/resources/open-data, Fees = no)",
+    "exportable": true,
     "status": "verified",
     "min_scale": 0,
     "id": "geology_natt_iceland_100k_east",
@@ -1464,6 +1542,7 @@
     "id": "geology_gsi_100k",
     "name": "Ireland bedrock geology 1:100 000",
     "provider": "GSI - Geological Survey Ireland",
+    "country": "IE",
     "area": [
       -10.902858,
       51.399901,
@@ -1487,6 +1566,7 @@
     "max_zoom": 14,
     "empty_tile": "transparent",
     "licence": "CC BY 4.0 - https://creativecommons.org/licenses/by/4.0/ (WMS AccessConstraints + https://gsi.ie/data-and-maps/ \"GSI Data Licence Agreement\")",
+    "exportable": true,
     "attribution": "Contains Irish Public Sector Data (Geological Survey Ireland) licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence",
     "status": "verified"
   },
@@ -1494,6 +1574,7 @@
     "id": "geology_sgl_luxembourg_350k",
     "name": "Luxembourg surface geology 1:350 000 (INSPIRE)",
     "provider": "Service géologique de l'État (Administration des ponts et chaussées) via geoportail.lu",
+    "country": "LU",
     "area": [
       5.71,
       49.44,
@@ -1517,6 +1598,7 @@
     "max_zoom": 16,
     "empty_tile": "transparent",
     "licence": "CC BY 4.0: INSPIRE metadata a1b2ebe7-0ad1-42b8-b209-919a472f2dc6 (catalog.inspire.geoportail.lu) 'Creative Commons Attribution 4.0 International (CC BY 4.0)'; data.public.lu dataset 5d00d7c40f7fb07999ed1c4d licence cc-by; WMS AccessConstraints 'No restrictions apply', Fees 'No fees apply.'",
+    "exportable": true,
     "attribution": "Service géologique de l'État du Luxembourg, CC BY 4.0",
     "status": "verified",
     "notes": "INSPIRE GeologicUnit surfaceGeology layer (default style = INSPIRE lithology colours), whole country. 0.1-0.2 s per tile."
@@ -1525,6 +1607,7 @@
     "id": "geology_spw_wallonie_25k",
     "name": "Geological map of Wallonia 1:25 000 (lithostratigraphic units)",
     "provider": "SPW - Service géologique de Wallonie",
+    "country": "BE",
     "area": [
       3.175739,
       49.488512,
@@ -1549,12 +1632,14 @@
     "empty_tile": "transparent",
     "licence": "CC BY 4.0 (data, Metawal record 5bb1c85c-abe1-46b3-9af6-489ab95cd0cb https://geodata.wallonie.be/id/5bb1c85c-abe1-46b3-9af6-489ab95cd0cb) + SPW visualisation-service conditions v1.1 https://geoportail.wallonie.be/files/documents/ConditionsSPW/LicServicesSPW.pdf",
     "attribution": "Source : Service public de Wallonie (SPW) - Carte géologique de Wallonie (CGEOL_SIMPLE), CC BY 4.0",
-    "status": "verified"
+    "status": "verified",
+    "notes": "Export of the images not allowed yet: the visualisation-service conditions could not be checked."
   },
   {
     "id": "geology_spw_wallonie_n2",
     "name": "Geological map of Wallonia (small-scale view)",
     "provider": "SPW - Service géologique de Wallonie",
+    "country": "BE",
     "area": [
       3.175734,
       49.488512,
@@ -1579,12 +1664,14 @@
     "empty_tile": "transparent",
     "licence": "CC BY 4.0 (data, Metawal record 5bb1c85c-abe1-46b3-9af6-489ab95cd0cb https://geodata.wallonie.be/id/5bb1c85c-abe1-46b3-9af6-489ab95cd0cb) + SPW visualisation-service conditions v1.1 https://geoportail.wallonie.be/files/documents/ConditionsSPW/LicServicesSPW.pdf",
     "attribution": "Source : Service public de Wallonie (SPW) - Carte géologique de Wallonie (CGEOL_SIMPLE), CC BY 4.0",
-    "status": "verified"
+    "status": "verified",
+    "notes": "Export of the images not allowed yet: the visualisation-service conditions could not be checked."
   },
   {
     "id": "geology_dov_tertiair_50k",
     "name": "Flanders Tertiary geological map 1:50 000",
     "provider": "Departement Omgeving (Vlaamse overheid) - Databank Ondergrond Vlaanderen (DOV)",
+    "country": "BE",
     "area": [
       2.528904,
       50.673935,
@@ -1616,6 +1703,7 @@
     "id": "geology_geosphere_geofast_50k",
     "name": "Austria GEOFAST geological maps 1:50 000",
     "provider": "GeoSphere Austria",
+    "country": "AT",
     "area": [
       9.830706,
       46.496621,
@@ -1639,6 +1727,7 @@
     "max_zoom": 17,
     "empty_tile": "transparent",
     "licence": "CC BY 4.0 - https://creativecommons.org/licenses/by/4.0/ (WMS AccessConstraints and REST copyrightText \"©GeoSphere Austria / CC BY 4.0\"); printed GEOFAST sheets credit the topographic base \"© BEV - Bundesamtes für Eich- und Vermessungswesen CC BY 4.0\"",
+    "exportable": true,
     "attribution": "© GeoSphere Austria, CC BY 4.0; Topografie © BEV, CC BY 4.0",
     "status": "verified"
   },
@@ -1646,6 +1735,7 @@
     "id": "geology_geosphere_500k",
     "name": "Geological map of Austria 1:500 000",
     "provider": "GeoSphere Austria",
+    "country": "AT",
     "area": [
       9.530807,
       46.372306,
@@ -1677,6 +1767,7 @@
     "id": "geology_lneg_50k",
     "name": "Geological map of Portugal 1:50 000 (raster mosaic)",
     "provider": "LNEG - Laboratório Nacional de Energia e Geologia",
+    "country": "PT",
     "area": [
       -9.68237,
       36.943011,
@@ -1708,6 +1799,7 @@
     "id": "geology_lneg_500k",
     "name": "Geological map of Portugal 1:500 000",
     "provider": "LNEG - Laboratório Nacional de Energia e Geologia",
+    "country": "PT",
     "area": [
       -9.569808,
       36.942051,
@@ -1739,6 +1831,7 @@
     "id": "geology_lneg_1m",
     "name": "Geological map of Portugal 1:1 000 000",
     "provider": "LNEG - Laboratório Nacional de Energia e Geologia",
+    "country": "PT",
     "area": [
       -9.575005,
       36.948019,
@@ -1770,6 +1863,7 @@
     "id": "geology_ispra_carg_50k",
     "name": "Italy CARG geological map 1:50 000 (geological units)",
     "provider": "ISPRA - Servizio Geologico d'Italia",
+    "country": "IT",
     "area": [
       6.626458,
       37.198892,
@@ -1801,6 +1895,7 @@
     "id": "geology_ispra_100k",
     "name": "Italy geological map 1:100 000 (geological units)",
     "provider": "ISPRA - Servizio Geologico d'Italia",
+    "country": "IT",
     "area": [
       6.455743,
       35.215271,
@@ -1832,6 +1927,7 @@
     "id": "geology_cgs_geocr50",
     "name": "Geological map of the Czech Republic 1:50 000 (GEOCR50)",
     "provider": "ČGS - Czech Geological Survey",
+    "country": "CZ",
     "area": [
       11.939305,
       48.23201,
@@ -1862,6 +1958,7 @@
     "id": "geology_cgs_500k",
     "name": "Geological map of the Czech Republic 1:500 000",
     "provider": "ČGS - Czech Geological Survey",
+    "country": "CZ",
     "area": [
       11.939436,
       48.23201,
@@ -1892,6 +1989,7 @@
     "id": "geology_pgi_smgp_50k",
     "name": "Detailed Geological Map of Poland 1:50 000 (SMGP)",
     "provider": "PIG-PIB - Polish Geological Institute",
+    "country": "PL",
     "area": [
       13.875912,
       48.960363,
@@ -1923,6 +2021,7 @@
     "id": "geology_pgi_mgp_500k",
     "name": "Geological Map of Poland 1:500 000 (Quaternary)",
     "provider": "PIG-PIB - Polish Geological Institute",
+    "country": "PL",
     "area": [
       13.756915,
       49.048429,
@@ -1954,6 +2053,7 @@
     "id": "geology_geus_25k",
     "name": "Denmark surface geology (jordartskort) 1:25 000",
     "provider": "GEUS - Geological Survey of Denmark and Greenland",
+    "country": "DK",
     "area": [
       8.015796,
       54.443147,
@@ -1984,6 +2084,7 @@
     "id": "geology_geus_200k",
     "name": "Denmark surface geology (jordartskort) 1:200 000",
     "provider": "GEUS - Geological Survey of Denmark and Greenland",
+    "country": "DK",
     "area": [
       8.015044,
       54.442878,
@@ -2014,6 +2115,7 @@
     "id": "geology_ygs_yukon_bedrock",
     "name": "Yukon bedrock geology compilation",
     "provider": "Yukon Geological Survey",
+    "country": "CA",
     "area": [
       -141.01,
       59.99,
@@ -2035,6 +2137,7 @@
     "max_zoom": 16,
     "empty_tile": "transparent",
     "licence": "Open Government Licence - Yukon (https://open.yukon.ca/data/open-government-licence-yukon): commercial or non-commercial reuse with attribution; licence of the 'Bedrock geology' dataset on open.yukon.ca and of the ArcGIS layer metadata",
+    "exportable": true,
     "attribution": "Contains information licensed under the Open Government Licence - Yukon. Yukon Geological Survey",
     "status": "verified",
     "notes": "Compilation of the detailed maps and regional compilations of the YGS and the GSC, 1999-2023. Cached service BedrockGeology_cache (1:37M to 1:9 000, z0-z16); the other service Bedrock_Geology__Tiles stops at 1:1.1M (z8). Mixed cache: JPEG where full, transparent PNG outside the data. The general yukon.ca copyright page restricts commercial reuse of website material, but the dataset itself is published under the OGL - Yukon."
@@ -2043,6 +2146,7 @@
     "id": "geology_sgs_saskatchewan_250k",
     "name": "Saskatchewan bedrock geology 1:250 000",
     "provider": "Saskatchewan Geological Survey (Ministry of Energy and Resources)",
+    "country": "CA",
     "area": [
       -110.01,
       48.99,
@@ -2063,6 +2167,7 @@
     ],
     "empty_tile": "transparent",
     "licence": "Government of Saskatchewan Standard Unrestricted Use Data Licence (Version 2.0), https://gisappl.saskatchewan.ca/Html5Ext/Resources/GOS_Standard_Unrestricted_Use_Data_Licence_v2.0.pdf: 'licence to use the Information, including for commercial purposes'; named in the service item licenseInfo",
+    "exportable": true,
     "attribution": "Saskatchewan Geological Survey. Contains information licensed under the Government of Saskatchewan Standard Unrestricted Use Data Licence (Version 2.0)",
     "status": "verified",
     "notes": "ArcGIS MapServer Economy/Geology, layer 10 'Bedrock Geology 250K', exported in Web Mercator (the service CRS is EPSG:2957). 0.5-3 s per tile."
@@ -2071,6 +2176,7 @@
     "id": "geology_sgs_saskatchewan_1m",
     "name": "Saskatchewan bedrock geology 1:1 000 000",
     "provider": "Saskatchewan Geological Survey (Ministry of Energy and Resources)",
+    "country": "CA",
     "area": [
       -110.01,
       48.99,
@@ -2092,6 +2198,7 @@
     "max_zoom": 13,
     "empty_tile": "transparent",
     "licence": "Government of Saskatchewan Standard Unrestricted Use Data Licence (Version 2.0), https://gisappl.saskatchewan.ca/Html5Ext/Resources/GOS_Standard_Unrestricted_Use_Data_Licence_v2.0.pdf: 'licence to use the Information, including for commercial purposes'; named in the service item licenseInfo",
+    "exportable": true,
     "attribution": "Saskatchewan Geological Survey. Contains information licensed under the Government of Saskatchewan Standard Unrestricted Use Data Licence (Version 2.0)",
     "status": "verified",
     "notes": "Same service, layer 11 'Bedrock Geology 1M' (updated February 2021). Asked up to zoom 13: a 1:1 000 000 map draws no more detail."
@@ -2100,6 +2207,7 @@
     "id": "geology_nbgs_bedrock",
     "name": "New Brunswick bedrock geology",
     "provider": "New Brunswick Dept. of Natural Resources and Energy Development",
+    "country": "CA",
     "area": [
       -69.06,
       44.6,
@@ -2128,6 +2236,7 @@
     "id": "geology_nsdnr_bedrock",
     "name": "Nova Scotia bedrock geology (ME 2000-1)",
     "provider": "Nova Scotia Department of Natural Resources and Renewables",
+    "country": "CA",
     "area": [
       -66.4,
       43.35,
@@ -2156,6 +2265,7 @@
     "id": "geology_ags_1m",
     "name": "AGS Bedrock Geology of Alberta 1:1 000 000 (Map 600)",
     "provider": "Alberta Geological Survey (Alberta Energy Regulator)",
+    "country": "CA",
     "area": [
       -120.0,
       48.99,
@@ -2177,6 +2287,7 @@
     "max_zoom": 12,
     "empty_tile": "transparent",
     "licence": "Open Government Licence - Alberta (https://open.alberta.ca/licence: 'licence to use the Information, including for commercial purposes'): service copyrightText 'Acknowledgement of the Alberta Energy Regulator/Alberta Geological Survey as the originator/source of this information is required as described in the Open Government License – Alberta'; AGS copyright statement https://ags.aer.ca/node/19655",
+    "exportable": true,
     "attribution": "Contains information licensed under the Open Government Licence – Alberta. Source: Alberta Energy Regulator / Alberta Geological Survey",
     "status": "verified",
     "notes": "Cached ArcGIS Online tile service (Web Mercator, levels 0-12) of AGS Map 600, without labels. 0.4-0.6 s per tile; transparent PNG outside Alberta. Published in the AGS ArcGIS organisation but owned by a staff account and named _NEW: the URL may change. The detailed AGS polygons exist only as a FeatureServer."
@@ -2185,6 +2296,7 @@
     "id": "geology_gsnl_nf_detailed",
     "name": "GSNL Newfoundland detailed bedrock geology",
     "provider": "Geological Survey of Newfoundland and Labrador",
+    "country": "CA",
     "area": [
       -59.42,
       46.61,
@@ -2214,6 +2326,7 @@
     "id": "geology_gsnl_selab",
     "name": "GSNL SE Labrador bedrock geology",
     "provider": "Geological Survey of Newfoundland and Labrador",
+    "country": "CA",
     "area": [
       -60.5,
       51.4,
@@ -2243,6 +2356,7 @@
     "id": "geology_gsnl_1m",
     "name": "GSNL Bedrock Geology 1:1 000 000",
     "provider": "Geological Survey of Newfoundland and Labrador",
+    "country": "CA",
     "area": [
       -67.81,
       46.61,
@@ -2272,6 +2386,7 @@
     "id": "geology_gsc_canada_5m",
     "name": "Geological map of Canada (1860A)",
     "provider": "Natural Resources Canada – Geological Survey of Canada",
+    "country": "CA",
     "area": [
       -177.062,
       32.806,
@@ -2294,6 +2409,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "Open Government Licence – Canada, https://open.canada.ca/en/open-government-licence-canada",
+    "exportable": true,
     "attribution": "Geological Survey of Canada, Natural Resources Canada (Wheeler et al. 1996, Map 1860A). Contains information licensed under the Open Government Licence – Canada.",
     "status": "verified"
   },
@@ -2301,6 +2417,7 @@
     "id": "geology_gsc_cgmc_250k",
     "name": "Canada Geological Map Compilation (lithology)",
     "provider": "Natural Resources Canada – Geological Survey of Canada",
+    "country": "CA",
     "area": [
       -173.455,
       35.838,
@@ -2331,6 +2448,7 @@
     "id": "geology_ogs_ontario_250k",
     "name": "Bedrock geology of Ontario 1:250 000 (MRD126)",
     "provider": "Ontario Geological Survey",
+    "country": "CA",
     "area": [
       -95.154,
       41.677,
@@ -2361,6 +2479,7 @@
     "id": "geology_bcgs_bc_50k",
     "name": "British Columbia Digital Geology – Bedrock Geology",
     "provider": "British Columbia Geological Survey",
+    "country": "CA",
     "area": [
       -139.178,
       47.604,
@@ -2384,6 +2503,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "Open Government Licence – British Columbia, https://www2.gov.bc.ca/gov/content/data/policy-standards/data-policies/open-data/open-government-licence-bc",
+    "exportable": true,
     "attribution": "British Columbia Geological Survey. Contains information licensed under the Open Government Licence – British Columbia.",
     "status": "verified"
   },
@@ -2391,6 +2511,7 @@
     "id": "geology_mrnf_quebec_regional",
     "name": "SIGEOM – Géologie régionale du Québec",
     "provider": "Ministère des Ressources naturelles et des Forêts du Québec (SIGEOM)",
+    "country": "CA",
     "area": [
       -85.0,
       40.0,
@@ -2414,6 +2535,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "Licence du gouvernement ouvert – Québec = CC BY 4.0, https://creativecommons.org/licenses/by/4.0/deed.fr",
+    "exportable": true,
     "attribution": "Ministère des Ressources naturelles et des Forêts du Québec (SIGEOM)",
     "status": "verified",
     "wms_version": "1.1.1"
@@ -2422,6 +2544,7 @@
     "id": "geology_segemar_250k",
     "name": "SEGEMAR Unidades Geológicas 1:250 000",
     "provider": "SEGEMAR (SIGAM)",
+    "country": "AR",
     "area": [
       -72.99,
       -53.0,
@@ -2444,6 +2567,7 @@
     ],
     "empty_tile": "transparent",
     "licence": "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (SIGAM site footer https://sigam.segemar.gov.ar/: 'Esta obra cuyo autor es SEGEMAR está bajo una Licencia Creative Commons Atribución 4.0 Internacional'; WMS AccessConstraints: 'Por licencia de Creative Commons Argentina, la explotación de la obra autorizada por la licencia, será necesario reconocer la autoría')",
+    "exportable": true,
     "attribution": "© SEGEMAR, CC BY 4.0",
     "status": "verified",
     "notes": "Hojas geológicas 1:250 000 (Carta Geológica, Ley 24.224), layer sigam:e250K_UnidadGeologica on the GeoServer path 'geoserver217' (the plain /geoserver/ path returns HTTP 500). Unpublished sheets are transparent gaps. Draws up to z16, about 1 s per tile."
@@ -2452,6 +2576,7 @@
     "id": "geology_segemar_2500k",
     "name": "SEGEMAR Mapa Geológico de la República Argentina 1:2 500 000",
     "provider": "SEGEMAR (SIGAM)",
+    "country": "AR",
     "area": [
       -73.57,
       -55.06,
@@ -2475,6 +2600,7 @@
     "max_zoom": 11,
     "empty_tile": "transparent",
     "licence": "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (SIGAM site footer https://sigam.segemar.gov.ar/: 'Esta obra cuyo autor es SEGEMAR está bajo una Licencia Creative Commons Atribución 4.0 Internacional'; WMS AccessConstraints: 'Por licencia de Creative Commons Argentina, la explotación de la obra autorizada por la licencia, será necesario reconocer la autoría')",
+    "exportable": true,
     "attribution": "© SEGEMAR, CC BY 4.0",
     "status": "verified",
     "notes": "Continuous national map at 1:2 500 000; its polygons also reach the Chilean side up to the Pacific. Area cut at 53.5W (the capabilities box spans the South Atlantic). Asked up to zoom 11: no more detail past it. 1.2-1.8 s per tile. Same WMS also has provincial 1:750k layers (e750K.Prov*Geol), not added."
@@ -2483,6 +2609,7 @@
     "id": "geology_inegi_rocas",
     "name": "INEGI Geología (Rocas)",
     "provider": "INEGI (Instituto Nacional de Estadística y Geografía)",
+    "country": "MX",
     "area": [
       -119.883,
       13.4965,
@@ -2506,6 +2633,7 @@
     ],
     "empty_tile": "transparent",
     "licence": "Términos de libre uso de la información del INEGI, https://www.inegi.org.mx/inegi/terminos.html: 'Puede explotar comercialmente la información, utilizándola como insumo para generar otros productos o servicios', with credit to INEGI; WMS Fees and AccessConstraints none",
+    "exportable": true,
     "attribution": "Fuente: INEGI",
     "status": "verified",
     "notes": "Layer c413 'Rocas' of the Mapa Digital de México WMS (v6.1), national coverage. No layer abstract: source_scale 250000 is inferred from the polygon detail and from the INEGI 1:250 000 Continuo Nacional Geológico (made with the SGM), not confirmed. First tile up to 4.6 s, then 1.2-2.7 s. The SGM's own service (portal.sgm.gob.mx) answers 403 to direct clients."
@@ -2514,6 +2642,7 @@
     "id": "geology_ingemmet_50k",
     "name": "INGEMMET Mapa Geológico Integrado 1:50 000",
     "provider": "INGEMMET (GEOCATMIN)",
+    "country": "PE",
     "area": [
       -81.5,
       -18.35,
@@ -2543,6 +2672,7 @@
     "id": "geology_sgb_brazil_1m",
     "name": "Carta Geológica do Brasil ao Milionésimo – Unidades Litoestratigráficas",
     "provider": "Serviço Geológico do Brasil (SGB/CPRM)",
+    "country": "BR",
     "area": [
       -73.992,
       -33.751,
@@ -2574,6 +2704,7 @@
     "id": "geology_sgc_colombia_500k",
     "name": "Atlas Geológico de Colombia 2023 – Unidades Cronoestratigráficas",
     "provider": "Servicio Geológico Colombiano",
+    "country": "CO",
     "area": [
       -84.764,
       -6.989,
@@ -2604,6 +2735,7 @@
     "id": "geology_ntgs_250k",
     "name": "NTGS Geology 1:250 000 mosaic",
     "provider": "Northern Territory Geological Survey",
+    "country": "AU",
     "area": [
       129.0,
       -26.0,
@@ -2625,6 +2757,7 @@
     "max_zoom": 13,
     "empty_tile": "transparent",
     "licence": "CC BY 4.0: GIWS_NT WMS GetCapabilities abstract 'all material in this publication is provided under a Creative Commons Attribution 4.0 International licence. You are free to re-use the work under the licence, on the condition that you attribute the Northern Territory of Australia (Northern Territory Geological Survey)'",
+    "exportable": true,
     "attribution": "© Northern Territory of Australia (Northern Territory Geological Survey), CC BY 4.0",
     "status": "verified",
     "notes": "ERDAS APOLLO WMS 1.3.0 (Geophysical Image Web Server): raster mosaic of the scanned 1:250 000 geology sheets, the whole NT, printed map with labels and symbols. EPSG:4326 only. 1.1-2.6 s per tile, 40-200 KB tiles. About 20 m per pixel: max_zoom 13."
@@ -2633,6 +2766,7 @@
     "id": "geology_ntgs_2500k",
     "name": "NTGS Geology 1:2 500 000",
     "provider": "Northern Territory Geological Survey",
+    "country": "AU",
     "area": [
       129.0,
       -26.0,
@@ -2655,6 +2789,7 @@
     "max_zoom": 12,
     "empty_tile": "transparent",
     "licence": "CC BY 4.0: NTLIS metadata 2DBCB771210C06B6E040CD9B0F274EFE 'Northern Territory Geological Map (Interp) 2500K' ('all material in this publication is provided under a Creative Commons Attribution 4.0 International licence'); data.nt.gov.au licence cc-by",
+    "exportable": true,
     "attribution": "© Northern Territory of Australia (Northern Territory Geological Survey), CC BY 4.0",
     "status": "verified",
     "notes": "STRIKE ArcGIS WMS 1.3.0, layer 'Geology 2.5M' (the space is URL-encoded in layers). Interpreted (solid) geology of the whole NT, no Web Mercator. About 1.5 s per tile. A 1:2.5M map: max_zoom 12."
@@ -2663,6 +2798,7 @@
     "id": "geology_gsnsw_seamless",
     "name": "NSW Seamless Geology",
     "provider": "Geological Survey of New South Wales (DPIRD)",
+    "country": "AU",
     "area": [
       140.96,
       -37.57,
@@ -2686,6 +2822,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "Creative Commons Attribution 3.0 Australia (data.gov.au record 'NSW Seamless Geology', license_url http://creativecommons.org/licenses/by/3.0/au/); Data.NSW record: 'cc-by Creative Commons Attribution'; WMS AccessConstraints 'none', Fees 'none'",
+    "exportable": true,
     "attribution": "NSW Seamless Geology © Geological Survey of New South Wales, Department of Primary Industries and Regional Development, CC BY 3.0 AU",
     "status": "verified"
   },
@@ -2693,6 +2830,7 @@
     "id": "geology_gsq_detailed_100k",
     "name": "Queensland detailed surface geology 1:100k",
     "provider": "Geological Survey of Queensland",
+    "country": "AU",
     "area": [
       137.995,
       -29.5,
@@ -2716,6 +2854,7 @@
     "max_zoom": 18,
     "empty_tile": "transparent",
     "licence": "Creative Commons Attribution 4.0 International (WMS AccessConstraints: 'This service is free to use and is licensed under a Creative Commons - Attribution 4.0 International licence.'; data.qld.gov.au 'Queensland geology detailed web map service' = CC-BY-4.0, https://creativecommons.org/licenses/by/4.0/)",
+    "exportable": true,
     "attribution": "© State of Queensland (Department of Natural Resources and Mines, Manufacturing and Regional and Rural Development) 2026",
     "status": "verified"
   },
@@ -2723,6 +2862,7 @@
     "id": "geology_gsv_seamless_50k",
     "name": "Victoria Seamless Geology 1:50k",
     "provider": "Geological Survey of Victoria (DEECA)",
+    "country": "AU",
     "area": [
       140.97,
       -38.86,
@@ -2754,6 +2894,7 @@
     "id": "geology_gsv_seamless_250k",
     "name": "Victoria Seamless Geology 1:250k",
     "provider": "Geological Survey of Victoria (DEECA)",
+    "country": "AU",
     "area": [
       140.96,
       -39.16,
@@ -2785,6 +2926,7 @@
     "id": "geology_gns_qmap_250k",
     "name": "QMAP Geological Map of New Zealand 1:250k",
     "provider": "GNS Science",
+    "country": "NZ",
     "area": [
       166.18,
       -49.54,
@@ -2816,6 +2958,7 @@
     "id": "geology_gswa_500k",
     "name": "Western Australia interpreted bedrock geology 1:500k",
     "provider": "Geological Survey of Western Australia (DEMIRS) via SLIP",
+    "country": "AU",
     "area": [
       112.92,
       -35.19,
@@ -2847,6 +2990,7 @@
     "id": "geology_gssa_geologic_units",
     "name": "South Australia geologic units (GeoSciML portrayal)",
     "provider": "Geological Survey of South Australia (Department for Energy and Mining)",
+    "country": "AU",
     "area": [
       128.5,
       -44.5,
@@ -2878,6 +3022,7 @@
     "id": "geology_mrt_tas_25k",
     "name": "Tasmania geological polygons 1:25k",
     "provider": "Mineral Resources Tasmania via theLIST",
+    "country": "AU",
     "area": [
       143.52,
       -43.9,
@@ -2909,6 +3054,7 @@
     "id": "geology_kigam_50k",
     "name": "Korea geological map 1:50k",
     "provider": "Korea Institute of Geoscience and Mineral Resources (KIGAM)",
+    "country": "KR",
     "area": [
       124.61,
       33.11,
@@ -2940,6 +3086,7 @@
     "id": "geology_kigam_250k",
     "name": "Korea geological map 1:250k",
     "provider": "Korea Institute of Geoscience and Mineral Resources (KIGAM)",
+    "country": "KR",
     "area": [
       124.58,
       33.0,

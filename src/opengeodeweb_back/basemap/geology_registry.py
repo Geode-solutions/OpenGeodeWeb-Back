@@ -26,6 +26,8 @@ MAX_LATITUDE = 85.05
 REQUIRED = (
     "id",
     "name",
+    "provider",
+    "country",
     "protocol",
     "url",
     "attribution",
@@ -139,6 +141,9 @@ def _source(entry: dict[str, Any]) -> Source:
         area_3857=_area_3857(entry.get("area")),
         empty_tile=entry.get("empty_tile", "404"),
         bbox_crs=bbox_crs,
+        provider=entry["provider"],
+        country=entry["country"],
+        exportable=entry.get("exportable", False),
     )
 
 

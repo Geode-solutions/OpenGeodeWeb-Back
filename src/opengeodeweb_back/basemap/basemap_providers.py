@@ -3,6 +3,7 @@ from __future__ import annotations
 # Standard library imports
 import math
 import os
+import urllib.parse
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -30,6 +31,12 @@ class Source:
     empty_tile: str = "404"
     # Sources asked by bounding box (WMS, map server export): the CRS of their {bbox}
     bbox_crs: str | None = None
+    # Who receives the tile requests, shown to the user before a map is turned on
+    provider: str = ""
+    # ISO 3166-1 alpha-2 code of the provider country
+    country: str = ""
+    # Whether the licence allows the map in a screenshot: not allowed until it was checked
+    exportable: bool = False
 
 
 @dataclass(frozen=True)
@@ -47,6 +54,8 @@ _GEOPLATEFORME = (
     "&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={{z}}&TILEROW={{y}}&TILECOL={{x}}&FORMAT={format}"
 )
 _IGN = "© IGN"
+_IGN_PROVIDER = "IGN (Géoplateforme)"
+_EOX_PROVIDER = "EOX IT Services GmbH"
 
 SOURCES: dict[str, Source] = {
     "eox_s2cloudless_2016": Source(
@@ -54,26 +63,51 @@ SOURCES: dict[str, Source] = {
         17,
         "Sentinel-2 cloudless 2016 by EOX IT Services GmbH "
         "(Contains modified Copernicus Sentinel data 2016)",
+        provider=_EOX_PROVIDER,
+        country="AT",
+        # CC BY 4.0, unlike the later years (non-commercial)
+        exportable=True,
     ),
     "ign_orthophotos": Source(
-        _GEOPLATEFORME.format(layer="ORTHOIMAGERY.ORTHOPHOTOS", format="image/jpeg"), 19, _IGN
+        _GEOPLATEFORME.format(layer="ORTHOIMAGERY.ORTHOPHOTOS", format="image/jpeg"),
+        19,
+        _IGN,
+        provider=_IGN_PROVIDER,
+        country="FR",
+        exportable=True,
     ),
     # Volunteer servers: to be replaced before production, see the basemap design
     "osm": Source(
-        "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19, "© OpenStreetMap contributors"
+        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        19,
+        "© OpenStreetMap contributors",
+        provider="OpenStreetMap Foundation",
+        country="GB",
+        exportable=True,
     ),
     "ign_plan": Source(
         _GEOPLATEFORME.format(layer="GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2", format="image/png"),
         19,
         _IGN,
+        provider=_IGN_PROVIDER,
+        country="FR",
+        exportable=True,
     ),
     "ign_roads": Source(
-        _GEOPLATEFORME.format(layer="TRANSPORTNETWORKS.ROADS", format="image/png"), 18, _IGN
+        _GEOPLATEFORME.format(layer="TRANSPORTNETWORKS.ROADS", format="image/png"),
+        18,
+        _IGN,
+        provider=_IGN_PROVIDER,
+        country="FR",
+        exportable=True,
     ),
     "eox_overlay": Source(
         "https://tiles.maps.eox.at/wmts/1.0.0/overlay_3857/default/g/{z}/{y}/{x}.png",
         14,
         "© OpenStreetMap contributors, rendering © EOX",
+        provider=_EOX_PROVIDER,
+        country="AT",
+        # EOX names no licence for the rendering: not exportable
     ),
 }
 
@@ -111,6 +145,15 @@ def url_template(source: str) -> str:
     if shared is not None:
         return shared.replace("{source}", source)
     return SOURCES[source].url_template
+
+
+def host(source: str) -> str:
+    """The server asked for the tiles, which may not belong to the provider."""
+    return urllib.parse.urlparse(SOURCES[source].url_template).netloc
+
+
+def map_sources(name: str) -> list[str]:
+    return [source for layer in MAPS[name] for source in layer.sources]
 
 
 def sorted_maps(maps: Iterable[str]) -> list[str]:
