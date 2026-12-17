@@ -8,7 +8,7 @@ from dataclasses_json import DataClassJsonMixin
 from opengeodeweb_microservice.schema_types import GeodeId
 from opengeodeweb_microservice.schemas import print_dataclass
 
-ViewerId = int
+BlockId = int
 AttributeName = str
 Filename = str
 
@@ -58,13 +58,13 @@ class MeshComponent(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
+    block_id: BlockId
     boundaries: list[GeodeId]
     geode_id: GeodeId
     internals: list[GeodeId]
     is_active: bool
     name: str
     type: str
-    viewer_id: ViewerId
 
 
 @dataclass
@@ -92,11 +92,11 @@ __all__ = [
     "CRS",
     "AttributeInfo",
     "AttributeName",
+    "BlockId",
     "CollectionComponent",
     "ComponentLightViewable",
     "DefaultCRS",
     "Filename",
     "MeshComponent",
     "Point3D",
-    "ViewerId",
 ]

@@ -1,5 +1,5 @@
 {
-  "ViewerId": {
+  "BlockId": {
     "type": "integer"
   },
   "AttributeName": {
@@ -102,8 +102,8 @@
   "MeshComponent": {
     "type": "object",
     "properties": {
-      "viewer_id": {
-        "title": "ViewerId"
+      "block_id": {
+        "title": "BlockId"
       },
       "geode_id": {
         "title": "GeodeId"
@@ -131,7 +131,7 @@
       }
     },
     "required": [
-      "viewer_id",
+      "block_id",
       "geode_id",
       "name",
       "type",

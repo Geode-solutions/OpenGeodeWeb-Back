@@ -378,6 +378,30 @@
               "minItems": 3
             },
             "minItems": 1
+          },
+          "crs": {
+            "title": "CRS",
+            "type": "object",
+            "properties": {
+              "authority": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "authority",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -462,8 +486,8 @@
                 "title": "MeshComponent",
                 "type": "object",
                 "properties": {
-                  "viewer_id": {
-                    "title": "ViewerId",
+                  "block_id": {
+                    "title": "BlockId",
                     "type": "integer"
                   },
                   "geode_id": {
@@ -501,7 +525,7 @@
                   }
                 },
                 "required": [
-                  "viewer_id",
+                  "block_id",
                   "geode_id",
                   "name",
                   "type",
@@ -652,6 +676,30 @@
               "additionalProperties": false
             },
             "minItems": 1
+          },
+          "crs": {
+            "title": "CRS",
+            "type": "object",
+            "properties": {
+              "authority": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "authority",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -735,8 +783,8 @@
                 "title": "MeshComponent",
                 "type": "object",
                 "properties": {
-                  "viewer_id": {
-                    "title": "ViewerId",
+                  "block_id": {
+                    "title": "BlockId",
                     "type": "integer"
                   },
                   "geode_id": {
@@ -774,7 +822,7 @@
                   }
                 },
                 "required": [
-                  "viewer_id",
+                  "block_id",
                   "geode_id",
                   "name",
                   "type",
@@ -999,8 +1047,8 @@
                 "title": "MeshComponent",
                 "type": "object",
                 "properties": {
-                  "viewer_id": {
-                    "title": "ViewerId",
+                  "block_id": {
+                    "title": "BlockId",
                     "type": "integer"
                   },
                   "geode_id": {
@@ -1038,7 +1086,7 @@
                   }
                 },
                 "required": [
-                  "viewer_id",
+                  "block_id",
                   "geode_id",
                   "name",
                   "type",
@@ -1201,6 +1249,30 @@
               "maxItems": 2
             },
             "minItems": 1
+          },
+          "crs": {
+            "title": "CRS",
+            "type": "object",
+            "properties": {
+              "authority": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "authority",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -1285,8 +1357,8 @@
                 "title": "MeshComponent",
                 "type": "object",
                 "properties": {
-                  "viewer_id": {
-                    "title": "ViewerId",
+                  "block_id": {
+                    "title": "BlockId",
                     "type": "integer"
                   },
                   "geode_id": {
@@ -1324,7 +1396,7 @@
                   }
                 },
                 "required": [
-                  "viewer_id",
+                  "block_id",
                   "geode_id",
                   "name",
                   "type",
@@ -2753,8 +2825,8 @@
                     "title": "MeshComponent",
                     "type": "object",
                     "properties": {
-                      "viewer_id": {
-                        "title": "ViewerId",
+                      "block_id": {
+                        "title": "BlockId",
                         "type": "integer"
                       },
                       "geode_id": {
@@ -2792,7 +2864,7 @@
                       }
                     },
                     "required": [
-                      "viewer_id",
+                      "block_id",
                       "geode_id",
                       "name",
                       "type",

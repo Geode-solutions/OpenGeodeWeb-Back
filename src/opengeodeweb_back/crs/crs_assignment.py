@@ -55,7 +55,7 @@ def _keep_original_coordinates(geode_object: CrsGeodeObject) -> None:
     geode_object.create_crs("assigned", identity, identity)
 
 
-def _assign(
+def assign(
     geode_object: CrsGeodeObject, authority: str, code: str
 ) -> og_geosciences.GeographicCoordinateSystemInfo:
     info = known_info(geode_object, authority, code)
@@ -89,7 +89,7 @@ def assign_all(
     # Every data is assigned in memory before any file is written
     for target_id, _, target_object in targets:
         if target_id in assigned:
-            _assign(target_object, authority, code)
+            assign(target_object, authority, code)
     # Assigning only relabels the coordinates: the viewables are unchanged
     for target_id, target_data, target_object in targets:
         if target_id in assigned:

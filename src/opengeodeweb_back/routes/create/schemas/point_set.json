@@ -15,6 +15,9 @@
         "title": "Point3D"
       },
       "minItems": 1
+    },
+    "crs": {
+      "title": "CRS"
     }
   },
   "required": [
