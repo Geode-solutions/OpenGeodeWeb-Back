@@ -1,5 +1,5 @@
 from opengeodeweb_microservice.schema_types import DataId, GeodeId
-from opengeodeweb_back.schema_types import CRS, CollectionComponent, MeshComponent, Point3D, ViewerId
+from opengeodeweb_back.schema_types import BlockId, CRS, CollectionComponent, MeshComponent, Point3D
 from opengeodeweb_microservice.database.data_types import GeodeObjectType, ViewerObjectType
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
@@ -15,6 +15,7 @@ class PointSet(DataClassJsonMixin):
 
     name: str
     points: list[Point3D]
+    crs: CRS | None = None
 
 
 @dataclass
@@ -43,4 +44,4 @@ point_set_route = Route(
     response=PointSetResponse,
 )
 
-__all__ = ["Point3D", "PointSet", "PointSetResponse", "point_set_route"]
+__all__ = ["CRS", "Point3D", "PointSet", "PointSetResponse", "point_set_route"]

@@ -4,8 +4,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 # Third party imports
+import pytest
+
 # Local application imports
 from opengeodeweb_back import test_utils
+from tests.crs_helpers import LAMBERT, active_crs, first_point
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
@@ -121,6 +124,54 @@ def test_create_polygonal_surface(client: FlaskClient, surface_data: test_utils.
 
     # Test with missing parameters
     test_utils.test_route_wrong_params(client, route, surface_data)
+
+
+@pytest.mark.parametrize(
+    ("route", "data_fixture"),
+    [
+        ("point_set", "point_data"),
+        ("edged_curve", "curve_data"),
+        ("polygonal_surface", "surface_data"),
+    ],
+)
+def test_create_with_crs(
+    client: FlaskClient, request: pytest.FixtureRequest, route: str, data_fixture: str
+) -> None:
+    """The CRS is assigned even if the coordinates are out of its area, and saved with the data."""
+    data: test_utils.JsonData = request.getfixturevalue(data_fixture)
+    response = client.post(f"/opengeodeweb_back/create/{route}", json={**data, "crs": LAMBERT})
+    assert response.status_code == 200
+
+    response_data = response.get_json()
+    assert response_data["crs"]["code"] == LAMBERT["code"]
+    saved_crs = active_crs(client, response_data["id"])
+    assert saved_crs is not None
+    assert saved_crs["code"] == LAMBERT["code"]
+
+
+def test_create_with_crs_keeps_coordinates(
+    client: FlaskClient, point_data: test_utils.JsonData
+) -> None:
+    """The CRS is assigned, not converted."""
+    response = client.post(
+        "/opengeodeweb_back/create/point_set", json={**point_data, "crs": LAMBERT}
+    )
+    assert response.status_code == 200
+    assert first_point(client, response.get_json()["id"]) == [1.0, 2.0, 3.0]
+
+
+def test_create_without_crs(client: FlaskClient, point_data: test_utils.JsonData) -> None:
+    response = client.post("/opengeodeweb_back/create/point_set", json=point_data)
+    assert response.status_code == 200
+    assert response.get_json().get("crs") is None
+
+
+def test_create_with_unknown_crs(client: FlaskClient, point_data: test_utils.JsonData) -> None:
+    unknown_crs = {"authority": "EPSG", "code": "0", "name": "unknown"}
+    response = client.post(
+        "/opengeodeweb_back/create/point_set", json={**point_data, "crs": unknown_crs}
+    )
+    assert response.status_code == 400
 
 
 def test_create_horizon_stack(client: FlaskClient, horizon_stack_data: test_utils.JsonData) -> None:

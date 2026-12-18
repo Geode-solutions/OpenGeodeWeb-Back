@@ -1,5 +1,5 @@
 from opengeodeweb_microservice.schema_types import DataId, GeodeId
-from opengeodeweb_back.schema_types import CRS, CollectionComponent, MeshComponent, ViewerId
+from opengeodeweb_back.schema_types import BlockId, CRS, CollectionComponent, MeshComponent
 from opengeodeweb_microservice.database.data_types import GeodeObjectType, ViewerObjectType
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema

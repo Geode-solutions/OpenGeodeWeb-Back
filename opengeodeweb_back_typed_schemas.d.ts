@@ -2,7 +2,7 @@
 import type json from "./opengeodeweb_back_schemas.json";
 
 import type { DataId, GeodeId } from "@geode/opengeodeweb-microservice/schema_types";
-import type { AttributeInfo, AttributeName, CRS, CollectionComponent, ComponentLightViewable, Filename, MeshComponent, Point3D, ViewerId } from "@geode/opengeodeweb-back/schema_types";
+import type { AttributeInfo, AttributeName, BlockId, CRS, CollectionComponent, ComponentLightViewable, Filename, MeshComponent, Point3D } from "@geode/opengeodeweb-back/schema_types";
 import type { GeodeObjectType, ViewerObjectType } from "@geode/opengeodeweb-microservice/data_types";
 
 export interface BasemapDeleteParams {
@@ -64,6 +64,7 @@ export interface MapElement {
 }
 
 export interface CreatePolygonalSurfaceParams {
+    crs?:     CRS;
     name:     string;
     points:   Point3D[];
     polygons: Array<number[]>;
@@ -86,6 +87,7 @@ export interface CreatePolygonalSurfaceResponse {
 }
 
 export interface CreatePointSetParams {
+    crs?:   CRS;
     name:   string;
     points: Point3D[];
 }
@@ -129,6 +131,7 @@ export interface CreateHorizonStackResponse {
 }
 
 export interface CreateEdgedCurveParams {
+    crs?:   CRS;
     edges:  Array<number[]>;
     name:   string;
     points: Point3D[];
