@@ -17,6 +17,11 @@ import opengeode_geosciences as og_geosciences
 # Local application imports
 from opengeodeweb_back import geode_functions
 from opengeodeweb_back.background_save import wait_saved
+from opengeodeweb_back.crs.crs_error import CrsError
+from opengeodeweb_back.geode_objects.crs_coordinates import (
+    crs_manager_of_dimension,
+    manager_dimension,
+)
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_edged_curve2d import GeodeEdgedCurve2D
 from opengeodeweb_back.geode_objects.geode_edged_curve3d import GeodeEdgedCurve3D
@@ -26,21 +31,25 @@ from opengeodeweb_back.geode_objects.geode_section import GeodeSection
 from opengeodeweb_back.geode_objects.geode_solid_mesh3d import GeodeSolidMesh3D
 from opengeodeweb_back.geode_objects.geode_surface_mesh2d import GeodeSurfaceMesh2D
 from opengeodeweb_back.geode_objects.geode_surface_mesh3d import GeodeSurfaceMesh3D
+from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from opengeodeweb_microservice.database.data import Data
 
-    from opengeodeweb_back.geode_objects.crs_coordinates import Mesh
+    from opengeodeweb_back.geode_objects.crs_coordinates import CrsManager, Mesh, WireMesh
     from opengeodeweb_back.geode_objects.geode_object import GeodeObject
 
 logger = logging.getLogger(__name__)
 
 
-class CrsError(Exception):
-    """A CRS request the data cannot follow: reported to the user, the data is unchanged."""
-
-
 ORIGINAL_CRS = "points"
+# Georeferenced coordinates are 2D or 3D, but CRS managers are typed for any dimension
+Point = og.Point1D | og.Point2D | og.Point3D
+Crs = (
+    og.CoordinateReferenceSystem1D | og.CoordinateReferenceSystem2D | og.CoordinateReferenceSystem3D
+)
 # OpenGeode orders EPSG:4326 coordinates as (longitude, latitude), the usual GIS order
 WGS84 = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "4326", "WGS 84")
 WEB_MERCATOR = og_geosciences.GeographicCoordinateSystemInfo(
@@ -64,15 +73,8 @@ CRS_GEODE_OBJECTS = (
     GeodeSurfaceMesh2D,
     GeodeSurfaceMesh3D,
     GeodeSolidMesh3D,
-)
-
-# Objects with a Z axis: alignment without distortion scales it too
-CRS_GEODE_OBJECTS_3D = (
-    GeodeBRep,
-    GeodePointSet3D,
-    GeodeEdgedCurve3D,
-    GeodeSurfaceMesh3D,
-    GeodeSolidMesh3D,
+    # GeodeWell is a GeodeWire
+    GeodeWire,
 )
 
 CrsGeodeObject = (
@@ -85,6 +87,7 @@ CrsGeodeObject = (
     | GeodeSurfaceMesh2D
     | GeodeSurfaceMesh3D
     | GeodeSolidMesh3D
+    | GeodeWire
 )
 
 
@@ -113,7 +116,15 @@ def known_geographic_info(
 def geographic_info(
     crs_manager: (og.CoordinateReferenceSystemManager2D | og.CoordinateReferenceSystemManager3D),
 ) -> og_geosciences.GeographicCoordinateSystemInfo | None:
-    crs = crs_manager.active_coordinate_reference_system()
+    return crs_geographic_info(crs_manager.active_coordinate_reference_system())
+
+
+def crs_geographic_info(
+    crs: og.CoordinateReferenceSystem1D
+    | og.CoordinateReferenceSystem2D
+    | og.CoordinateReferenceSystem3D,
+) -> og_geosciences.GeographicCoordinateSystemInfo | None:
+    """The geographic info of any CRS, None when it is not geographic."""
     if isinstance(
         crs,
         og_geosciences.GeographicCoordinateSystem2D | og_geosciences.GeographicCoordinateSystem3D,
@@ -128,9 +139,9 @@ def active_crs(geode_object: GeodeObject) -> dict[str, str] | None:
         return None
     try:
         info = geographic_info(geode_object.crs_manager())
-    except (ValueError, RuntimeError) as error:
-        # The CRS is extra information: a model without component mesh, or a CRS the
-        # geosciences library cannot read, must not fail the whole data response
+    except (CrsError, ValueError, RuntimeError) as error:
+        # The CRS is extra information: a data with 1D CRSs only, a model without component
+        # mesh, or a CRS the geosciences library cannot read, must not fail the data response
         logger.warning("Cannot read the active CRS: %s", error)
         return None
     if info is None:
@@ -218,17 +229,58 @@ def _overlaps(
     return longitudes[1] >= west or longitudes[0] <= east
 
 
-def xy_bounds(geode_object: CrsGeodeObject) -> tuple[float, float, float, float] | None:
-    """(x_min, y_min, x_max, y_max) of the data, None without any finite coordinate."""
+def georeferenced_managers(geode_object: CrsGeodeObject) -> list[CrsManager]:
+    """The CRS manager of every mesh in the dimension a georeferencing changes, as crs_manager.
+
+    Meshes without a CRS of that dimension, like the corners of a wire, are left out.
+    """
+    dimension = manager_dimension(geode_object.crs_manager())
+    managers = (crs_manager_of_dimension(mesh, dimension) for mesh in geode_object.crs_meshes())
+    return [manager for manager in managers if manager.nb_coordinate_reference_systems() > 0]
+
+
+def georeferences_the_points(geode_object: CrsGeodeObject) -> bool:
+    """Whether georeferencing changes the CRS of the points, not one stored beside them.
+
+    The viewables are written in the points, with the other CRSs as named arrays.
+    """
+    dimension = manager_dimension(geode_object.crs_manager())
+    return all(
+        manager_dimension(mesh.main_coordinate_reference_system_manager()) == dimension
+        for mesh in geode_object.crs_meshes()
+    )
+
+
+def _extent_points(geode_object: CrsGeodeObject) -> Sequence[Point]:
+    """Points with the same XY extent as the data, in the CRS a georeferencing changes."""
     # Empty meshes, like blocks of a model built from surfaces, have no bounding box
-    boxes = [mesh.bounding_box() for mesh in geode_object.crs_meshes() if mesh.nb_vertices() > 0]
-    if not boxes:
+    meshes = [mesh for mesh in geode_object.crs_meshes() if mesh.nb_vertices() > 0]
+    if georeferences_the_points(geode_object):
+        boxes = [mesh.bounding_box() for mesh in meshes]
+        return [point for box in boxes for point in (box.min(), box.max())]
+    points: list[Point] = []
+    dimension = manager_dimension(geode_object.crs_manager())
+    for mesh in meshes:
+        manager = crs_manager_of_dimension(mesh, dimension)
+        if manager.nb_coordinate_reference_systems() > 0:
+            crs = manager.active_coordinate_reference_system()
+            points.extend(crs.point(vertex) for vertex in range(mesh.nb_vertices()))
+    return points
+
+
+def xy_bounds(geode_object: CrsGeodeObject) -> tuple[float, float, float, float] | None:
+    """(x_min, y_min, x_max, y_max) of the data in the CRS a georeferencing changes.
+
+    None without any finite coordinate.
+    """
+    points = _extent_points(geode_object)
+    if not points:
         return None
     bounds = (
-        min(box.min().value(0) for box in boxes),
-        min(box.min().value(1) for box in boxes),
-        max(box.max().value(0) for box in boxes),
-        max(box.max().value(1) for box in boxes),
+        min(point.value(0) for point in points),
+        min(point.value(1) for point in points),
+        max(point.value(0) for point in points),
+        max(point.value(1) for point in points),
     )
     return bounds if all(math.isfinite(value) for value in bounds) else None
 
@@ -265,9 +317,7 @@ MAX_FRAME_VERTICES = 10_000
 MIN_FRAME_POINTS = 3
 
 
-def _xy(
-    crs: og.CoordinateReferenceSystem2D | og.CoordinateReferenceSystem3D, vertex: int
-) -> list[float]:
+def _xy(crs: Crs, vertex: int) -> list[float]:
     point = crs.point(vertex)
     return [point.value(0), point.value(1)]
 
@@ -278,12 +328,15 @@ def _cross(origin: list[float], first: list[float], second: list[float]) -> floa
     )
 
 
-def _frames(mesh: Mesh) -> tuple[og.CoordinateSystem2D, og.CoordinateSystem2D] | None:
+def _frames(
+    mesh: Mesh | WireMesh, crs_manager: CrsManager
+) -> tuple[og.CoordinateSystem2D, og.CoordinateSystem2D] | None:
     """The same three vertices as frames in the active and in the original CRS."""
     nb_vertices = mesh.nb_vertices()
-    if nb_vertices < MIN_FRAME_POINTS:
+    if nb_vertices < MIN_FRAME_POINTS or not crs_manager.coordinate_reference_system_exists(
+        ORIGINAL_CRS
+    ):
         return None
-    crs_manager = mesh.main_coordinate_reference_system_manager()
     active = crs_manager.active_coordinate_reference_system()
     original = crs_manager.find_coordinate_reference_system(ORIGINAL_CRS)
     vertices = range(0, nb_vertices, max(1, nb_vertices // MAX_FRAME_VERTICES))
@@ -302,15 +355,25 @@ def _frames(mesh: Mesh) -> tuple[og.CoordinateSystem2D, og.CoordinateSystem2D] |
     if span == 0 or abs(_cross(origin, points[first], points[second])) <= span * 1e-9:
         return None
 
-    def frame(
-        crs: og.CoordinateReferenceSystem2D | og.CoordinateReferenceSystem3D,
-    ) -> og.CoordinateSystem2D:
+    def frame(crs: Crs) -> og.CoordinateSystem2D:
         return og.CoordinateSystem2D(
             og.Point2D(_xy(crs, 0)),
             [og.Point2D(_xy(crs, first)), og.Point2D(_xy(crs, second))],
         )
 
     return frame(active), frame(original)
+
+
+def _active_and_original_frames(
+    geode_object: CrsGeodeObject,
+) -> tuple[og.CoordinateSystem2D, og.CoordinateSystem2D] | None:
+    for mesh, crs_manager in zip(
+        geode_object.crs_meshes(), georeferenced_managers(geode_object), strict=True
+    ):
+        frames = _frames(mesh, crs_manager)
+        if frames is not None:
+            return frames
+    return None
 
 
 def original_coordinates(
@@ -321,12 +384,22 @@ def original_coordinates(
     An alignment is affine: three vertices known in both CRS invert it (approximately when the
     data was converted since). None when no mesh has three non-colinear vertices.
     """
-    for mesh in geode_object.crs_meshes():
-        frames = _frames(mesh)
-        if frames is not None:
-            active, original = frames
-            return [original.global_coordinates(active.coordinates(point)) for point in points]
-    return None
+    frames = _active_and_original_frames(geode_object)
+    if frames is None:
+        return None
+    active, original = frames
+    return [original.global_coordinates(active.coordinates(point)) for point in points]
+
+
+def active_coordinates(
+    geode_object: CrsGeodeObject, points: list[og.Point2D]
+) -> list[og.Point2D] | None:
+    """The inverse of `original_coordinates`."""
+    frames = _active_and_original_frames(geode_object)
+    if frames is None:
+        return None
+    active, original = frames
+    return [active.global_coordinates(original.coordinates(point)) for point in points]
 
 
 def coordinate_system(points: list[og.Point2D]) -> og.CoordinateSystem2D:
@@ -354,14 +427,27 @@ def supports_crs(data_id: str) -> bool:
     )
 
 
+def check_not_linked_to_itself(data_id: str, linked_ids: list[str]) -> None:
+    if data_id in linked_ids:
+        msg = "The data cannot also be linked to itself"
+        raise CrsError(msg)
+
+
+def georeferenceable(geode_object: CrsGeodeObject) -> bool:
+    """Whether the data has a 2D or 3D CRS: a data with 1D CRSs only cannot be georeferenced."""
+    try:
+        geode_object.crs_manager()
+    except CrsError:
+        return False
+    return True
+
+
 def linked_objects(
     data_id: str, linked_ids: list[str] | None
 ) -> list[tuple[str, Data, CrsGeodeObject]]:
     """Data sharing the change of the main one, all loaded before any file is written."""
     linked_ids = linked_ids or []
-    if data_id in linked_ids:
-        msg = "The data cannot also be linked to itself"
-        raise CrsError(msg)
+    check_not_linked_to_itself(data_id, linked_ids)
     return [(linked_id, *load_crs_object(linked_id)) for linked_id in linked_ids]
 
 

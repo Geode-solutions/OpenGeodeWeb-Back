@@ -10,17 +10,20 @@ from typing import TYPE_CHECKING, Any
 import opengeode as og
 
 # Local application imports
-from opengeodeweb_back import geode_functions
+from opengeodeweb_back import geode_functions, utils_functions
 from opengeodeweb_back.background_save import wait_saved, write_native
+from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import (
     ORIGINAL_CRS,
-    CrsError,
     active_crs,
     coordinate_system,
     coordinates_implausible,
     geographic_info,
+    georeferenced_managers,
+    georeferences_the_points,
     known_info,
 )
+from opengeodeweb_back.crs.crs_listing import default_crs
 
 if TYPE_CHECKING:
     import opengeode_geosciences as og_geosciences
@@ -45,9 +48,8 @@ def prepare_crs_name(geode_object: CrsGeodeObject, crs_name: str) -> None:
 def _keep_original_coordinates(geode_object: CrsGeodeObject) -> None:
     """Assigning renames the active CRS: assign a copy so "points" survives for re-align."""
     if not all(
-        mesh.main_coordinate_reference_system_manager().active_coordinate_reference_system_name()
-        == ORIGINAL_CRS
-        for mesh in geode_object.crs_meshes()
+        manager.active_coordinate_reference_system_name() == ORIGINAL_CRS
+        for manager in georeferenced_managers(geode_object)
     ):
         return
     identity = coordinate_system([og.Point2D([0, 0]), og.Point2D([1, 0]), og.Point2D([0, 1])])
@@ -89,21 +91,37 @@ def assign_all(
     for target_id, _, target_object in targets:
         if target_id in assigned:
             assign(target_object, authority, code)
-    # Assigning only relabels the coordinates: the viewables are unchanged
+    light_viewables: dict[str, str] = {}
     for target_id, target_data, target_object in targets:
-        if target_id in assigned:
-            # A background save of the same data, started meanwhile, must not write with it
-            wait_saved("save_native", target_id)
-            write_native(
-                target_object, geode_functions.data_file_path(target_id, target_data.native_file)
+        if target_id not in assigned:
+            continue
+        if georeferences_the_points(target_object):
+            # Assigning only relabels the points: the viewables are unchanged
+            save_native(target_id, target_data, target_object)
+        else:
+            # The viewables name the arrays of the other CRSs after them, and assigning renames one
+            saved = utils_functions.save_all_viewables_and_return_info(
+                target_object, target_data, geode_functions.data_file_path(target_id)
             )
+            light_viewables[target_id] = saved["binary_light_viewable"]
     entries: dict[str, dict[str, Any]] = {}
     for target_id, _, target_object in targets:
         entry: dict[str, Any] = {"implausible": implausible[target_id]}
         if target_id in assigned:
             entry["crs"] = active_crs(target_object)
+            # Assigning renames the active CRS
+            entry["default_crs"] = default_crs(target_object)
+            if target_id in light_viewables:
+                entry["binary_light_viewable"] = light_viewables[target_id]
         entries[target_id] = entry
     return entries
+
+
+def save_native(data_id: str, data: Data, geode_object: CrsGeodeObject) -> None:
+    """Write the native file only, for CRS changes that leave the viewables unchanged."""
+    # A background save of the same data, started meanwhile, must not write with it
+    wait_saved("save_native", data_id)
+    write_native(geode_object, geode_functions.data_file_path(data_id, data.native_file))
 
 
 def convert(geode_object: CrsGeodeObject, authority: str, code: str) -> None:

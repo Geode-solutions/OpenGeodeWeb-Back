@@ -1,5 +1,5 @@
 from opengeodeweb_microservice.schema_types import DataId, GeodeId
-from opengeodeweb_back.schema_types import BlockId, CRS, CollectionComponent, MeshComponent, Point3D
+from opengeodeweb_back.schema_types import BlockId, CRS, CollectionComponent, DefaultCRS, MeshComponent, Point3D
 from opengeodeweb_microservice.database.data_types import GeodeObjectType, ViewerObjectType
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
@@ -34,6 +34,7 @@ class EdgedCurveResponse(DataClassJsonMixin):
     binary_light_viewable: str | None = None
     collection_components: list[CollectionComponent] | None = None
     crs: CRS | None = None
+    default_crs: DefaultCRS | None = None
     mesh_components: list[MeshComponent] | None = None
     nb_vertices: int | None = None
     viewable_file: str | None = None

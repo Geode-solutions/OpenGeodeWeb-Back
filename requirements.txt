@@ -24,7 +24,7 @@ geode-common==33.37.0
     # via
     #   -r requirements.in
     #   geode-viewables
-geode-viewables==3.10.0
+geode-viewables==3.11.0
     # via -r requirements.in
 itsdangerous==2.*
     # via flask
@@ -84,4 +84,3 @@ werkzeug==3.1.8
     #   flask
     #   flask-cors
 
-opengeodeweb-microservice==1.*,>=1.6.2rc1
