@@ -185,7 +185,8 @@
                 "ImplicitCrossSection",
                 "HorizonStack3D",
                 "Wire",
-                "Well"
+                "Well",
+                "PhysicalProblem"
               ]
             },
             "viewable_file": {
@@ -468,7 +469,8 @@
                 "ImplicitCrossSection",
                 "HorizonStack3D",
                 "Wire",
-                "Well"
+                "Well",
+                "PhysicalProblem"
               ]
             },
             "viewable_file": {
@@ -765,7 +767,8 @@
                 "ImplicitCrossSection",
                 "HorizonStack3D",
                 "Wire",
-                "Well"
+                "Well",
+                "PhysicalProblem"
               ]
             },
             "viewable_file": {
@@ -1029,7 +1032,8 @@
                 "ImplicitCrossSection",
                 "HorizonStack3D",
                 "Wire",
-                "Well"
+                "Well",
+                "PhysicalProblem"
               ]
             },
             "viewable_file": {
@@ -1339,7 +1343,8 @@
                 "ImplicitCrossSection",
                 "HorizonStack3D",
                 "Wire",
-                "Well"
+                "Well",
+                "PhysicalProblem"
               ]
             },
             "viewable_file": {
@@ -1612,7 +1617,8 @@
               "ImplicitCrossSection",
               "HorizonStack3D",
               "Wire",
-              "Well"
+              "Well",
+              "PhysicalProblem"
             ]
           }
         },
@@ -1696,7 +1702,8 @@
               "ImplicitCrossSection",
               "HorizonStack3D",
               "Wire",
-              "Well"
+              "Well",
+              "PhysicalProblem"
             ]
           },
           "ids": {
@@ -2801,7 +2808,8 @@
             "ImplicitCrossSection",
             "HorizonStack3D",
             "Wire",
-            "Well"
+            "Well",
+            "PhysicalProblem"
           ]
         },
         "filename": {
@@ -2879,7 +2887,8 @@
                     "ImplicitCrossSection",
                     "HorizonStack3D",
                     "Wire",
-                    "Well"
+                    "Well",
+                    "PhysicalProblem"
                   ]
                 },
                 "viewable_file": {
@@ -4183,7 +4192,8 @@
             "ImplicitCrossSection",
             "HorizonStack3D",
             "Wire",
-            "Well"
+            "Well",
+            "PhysicalProblem"
           ]
         },
         "filename": {
@@ -4255,7 +4265,8 @@
             "ImplicitCrossSection",
             "HorizonStack3D",
             "Wire",
-            "Well"
+            "Well",
+            "PhysicalProblem"
           ]
         }
       },
@@ -4299,7 +4310,8 @@
                 "ImplicitCrossSection",
                 "HorizonStack3D",
                 "Wire",
-                "Well"
+                "Well",
+                "PhysicalProblem"
               ]
             }
           },
@@ -4336,7 +4348,8 @@
                 "ImplicitCrossSection",
                 "HorizonStack3D",
                 "Wire",
-                "Well"
+                "Well",
+                "PhysicalProblem"
               ]
             }
           }
@@ -4527,7 +4540,8 @@
             "ImplicitCrossSection",
             "HorizonStack3D",
             "Wire",
-            "Well"
+            "Well",
+            "PhysicalProblem"
           ]
         },
         "filename": {
@@ -4791,7 +4805,8 @@
                 "ImplicitCrossSection",
                 "HorizonStack3D",
                 "Wire",
-                "Well"
+                "Well",
+                "PhysicalProblem"
               ]
             }
           }
