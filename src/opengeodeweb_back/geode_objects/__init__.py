@@ -32,6 +32,8 @@ from .geode_tetrahedral_solid3d import GeodeTetrahedralSolid3D
 from .geode_triangulated_surface2d import GeodeTriangulatedSurface2D
 from .geode_triangulated_surface3d import GeodeTriangulatedSurface3D
 from .geode_vertex_set import GeodeVertexSet
+from .geode_well import GeodeWell
+from .geode_wire import GeodeWire
 
 if TYPE_CHECKING:
     from opengeodeweb_microservice.database.data_types import GeodeObjectType
@@ -65,4 +67,6 @@ geode_objects: dict[GeodeObjectType, type[GeodeObject]] = {
     "ImplicitStructuralModel": GeodeImplicitStructuralModel,
     "ImplicitCrossSection": GeodeImplicitCrossSection,
     "HorizonStack3D": GeodeHorizonStack3D,
+    "Wire": GeodeWire,
+    "Well": GeodeWell,
 }

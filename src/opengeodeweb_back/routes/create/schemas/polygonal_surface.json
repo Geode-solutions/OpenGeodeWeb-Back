@@ -84,6 +84,9 @@
       },
       "crs": {
         "title": "CRS"
+      },
+      "default_crs": {
+        "title": "DefaultCRS"
       }
     },
     "required": [

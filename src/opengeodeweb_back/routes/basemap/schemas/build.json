@@ -103,6 +103,9 @@
       "crs": {
         "title": "CRS"
       },
+      "default_crs": {
+        "title": "DefaultCRS"
+      },
       "columns": {
         "type": "integer",
         "minimum": 1

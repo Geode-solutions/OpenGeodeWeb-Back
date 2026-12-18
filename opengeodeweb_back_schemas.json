@@ -183,7 +183,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             },
             "viewable_file": {
@@ -222,6 +224,26 @@
                 "authority",
                 "code",
                 "name"
+              ],
+              "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
               ],
               "additionalProperties": false
             },
@@ -444,7 +466,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             },
             "viewable_file": {
@@ -580,6 +604,26 @@
                 "authority",
                 "code",
                 "name"
+              ],
+              "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
               ],
               "additionalProperties": false
             }
@@ -719,7 +763,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             },
             "viewable_file": {
@@ -857,6 +903,26 @@
                 "name"
               ],
               "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -961,7 +1027,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             },
             "viewable_file": {
@@ -1097,6 +1165,26 @@
                 "authority",
                 "code",
                 "name"
+              ],
+              "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
               ],
               "additionalProperties": false
             }
@@ -1249,7 +1337,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             },
             "viewable_file": {
@@ -1387,6 +1477,26 @@
                 "name"
               ],
               "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -1403,6 +1513,66 @@
       }
     },
     "crs": {
+      "set_active": {
+        "$id": "opengeodeweb_back/crs/set_active",
+        "route": "/set_active",
+        "methods": [
+          "POST"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "title": "DataId",
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 32
+          },
+          "dimension": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "crs_name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "dimension",
+          "crs_name"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "properties": {
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "default_crs"
+          ],
+          "additionalProperties": false
+        }
+      },
       "geographic_list": {
         "$id": "opengeodeweb_back/crs/geographic_list",
         "route": "/geographic_list",
@@ -1440,7 +1610,9 @@
               "CrossSection",
               "ImplicitStructuralModel",
               "ImplicitCrossSection",
-              "HorizonStack3D"
+              "HorizonStack3D",
+              "Wire",
+              "Well"
             ]
           }
         },
@@ -1522,7 +1694,9 @@
               "CrossSection",
               "ImplicitStructuralModel",
               "ImplicitCrossSection",
-              "HorizonStack3D"
+              "HorizonStack3D",
+              "Wire",
+              "Well"
             ]
           },
           "ids": {
@@ -1573,6 +1747,106 @@
               }
             }
           },
+          "additionalProperties": false
+        }
+      },
+      "crs_list": {
+        "$id": "opengeodeweb_back/crs/list",
+        "route": "/list",
+        "methods": [
+          "POST"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "title": "DataId",
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "properties": {
+            "crs_list": {
+              "type": "array",
+              "items": {
+                "title": "CRSListEntry",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "dimension": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  },
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "crs_info": {
+                    "title": "CRS",
+                    "type": "object",
+                    "properties": {
+                      "authority": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "code": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "authority",
+                      "code",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "name",
+                  "dimension",
+                  "active"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "crs_list"
+          ],
           "additionalProperties": false
         }
       },
@@ -1650,6 +1924,26 @@
               ],
               "additionalProperties": false
             },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            },
             "linked": {
               "type": "array",
               "items": {
@@ -1682,6 +1976,26 @@
                       "authority",
                       "code",
                       "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "default_crs": {
+                    "title": "DefaultCRS",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dimension": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "dimension"
                     ],
                     "additionalProperties": false
                   },
@@ -1774,6 +2088,29 @@
               ],
               "additionalProperties": false
             },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            },
+            "binary_light_viewable": {
+              "type": "string"
+            },
             "implausible": {
               "type": "boolean"
             },
@@ -1814,6 +2151,29 @@
                       "name"
                     ],
                     "additionalProperties": false
+                  },
+                  "default_crs": {
+                    "title": "DefaultCRS",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dimension": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "dimension"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "binary_light_viewable": {
+                    "type": "string"
                   },
                   "implausible": {
                     "type": "boolean"
@@ -1955,6 +2315,26 @@
               ],
               "additionalProperties": false
             },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            },
             "linked": {
               "type": "array",
               "items": {
@@ -1990,6 +2370,26 @@
                       "authority",
                       "code",
                       "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "default_crs": {
+                    "title": "DefaultCRS",
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "dimension": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "dimension"
                     ],
                     "additionalProperties": false
                   }
@@ -2399,7 +2799,9 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "Wire",
+            "Well"
           ]
         },
         "filename": {
@@ -2475,7 +2877,9 @@
                     "CrossSection",
                     "ImplicitStructuralModel",
                     "ImplicitCrossSection",
-                    "HorizonStack3D"
+                    "HorizonStack3D",
+                    "Wire",
+                    "Well"
                   ]
                 },
                 "viewable_file": {
@@ -2611,6 +3015,26 @@
                     "authority",
                     "code",
                     "name"
+                  ],
+                  "additionalProperties": false
+                },
+                "default_crs": {
+                  "title": "DefaultCRS",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dimension": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 3
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "dimension"
                   ],
                   "additionalProperties": false
                 }
@@ -3757,7 +4181,9 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "Wire",
+            "Well"
           ]
         },
         "filename": {
@@ -3827,7 +4253,9 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "Wire",
+            "Well"
           ]
         }
       },
@@ -3869,7 +4297,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             }
           },
@@ -3904,7 +4334,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             }
           }
@@ -4093,7 +4525,9 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "Wire",
+            "Well"
           ]
         },
         "filename": {
@@ -4355,7 +4789,9 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "Wire",
+                "Well"
               ]
             }
           }

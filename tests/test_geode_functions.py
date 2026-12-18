@@ -88,6 +88,8 @@ def test_loadable_family() -> None:
         "CrossSection": "Section",
         "ImplicitCrossSection": "Section",
         "HorizonStack3D": "HorizonsStack",
+        "Wire": "Wire",
+        "Well": "Wire",
     }
     assert set(expected) == set(geode_objects)
     for object_type, geode_object in geode_objects.items():
