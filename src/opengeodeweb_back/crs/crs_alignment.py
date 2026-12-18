@@ -17,10 +17,9 @@ from opengeodeweb_back.crs.crs_functions import (
     active_coordinates,
     coordinate_system,
     geographic_info,
+    georeferenced_managers,
     original_coordinates,
 )
-from opengeodeweb_back.crs.crs_listing import crs_entries
-from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -53,29 +52,30 @@ def points(control_points: Sequence[ControlPoint]) -> list[og.Point2D]:
 
 def _crs_names(geode_object: CrsGeodeObject) -> set[str]:
     # Model components may hold different CRS: gather them all
-    managers = [
-        mesh.main_coordinate_reference_system_manager() for mesh in geode_object.crs_meshes()
-    ]
-    return {name for manager in managers for name in manager.coordinate_reference_system_names()}
+    return {
+        name
+        for manager in georeferenced_managers(geode_object)
+        for name in manager.coordinate_reference_system_names()
+    }
 
 
 def has_original_coordinates(geode_object: CrsGeodeObject) -> bool:
-    # The "points" of a wire are its measured depths: its 3D position is moved in place
-    if isinstance(geode_object, GeodeWire):
-        return False
     # Assigning a geographic CRS renames the "points" CRS: the assigned coordinates are the base
     return all(
-        mesh.main_coordinate_reference_system_manager().coordinate_reference_system_exists(
-            ORIGINAL_CRS
-        )
-        for mesh in geode_object.crs_meshes()
+        manager.coordinate_reference_system_exists(ORIGINAL_CRS)
+        for manager in georeferenced_managers(geode_object)
     )
 
 
 def _delete_other_crs(geode_object: CrsGeodeObject, *kept: str) -> None:
-    for crs_name in _crs_names(geode_object):
-        if crs_name not in kept:
-            geode_object.delete_crs(crs_name)
+    # The active CRS holds the coordinates shown: it is never deleted
+    active = {
+        manager.active_coordinate_reference_system_name()
+        for manager in georeferenced_managers(geode_object)
+        if manager.nb_coordinate_reference_systems() > 0
+    }
+    for crs_name in _crs_names(geode_object) - active - set(kept):
+        geode_object.delete_crs(crs_name)
 
 
 def _restarts_from_original(geode_object: CrsGeodeObject) -> bool:
@@ -114,8 +114,8 @@ def linked_source_points(
 ) -> list[og.Point2D]:
     """Source points in the coordinates the alignment of the linked data starts from.
 
-    Re-aligning restarts from the original coordinates, except for data without them, like
-    wires: these start from the displayed ones, which both data share.
+    Re-aligning restarts from the original coordinates, except for data without them: these
+    start from the displayed ones, which both data share.
     """
     frame_points = source_points_in_original_coordinates(geode_object, source_points)
     restarts = _restarts_from_original(geode_object)
@@ -165,29 +165,14 @@ def coordinate_systems(
     return coordinate_system(source_points), coordinate_system(target_points)
 
 
-def _align_wire(wire: GeodeWire, alignment: Alignment) -> None:
-    crs_name = alignment.info.authority_code()
-    inactive = {
-        entry["name"]
-        for entry in crs_entries(wire)
-        if entry["dimension"] == 3  # noqa: PLR2004
-    } - wire.active_crs_names()
-    if geographic_info(wire.crs_manager()) is None:
-        inactive &= {crs_name}
-    # Geographic CRSs derived from the previous position no longer match the moved one
-    for name in inactive:
-        wire.delete_crs(name)
-    wire.move_active_crs(alignment.source, alignment.target)
-    wire.assign_crs(crs_name, alignment.info)
-
-
 def apply_alignment(geode_object: CrsGeodeObject, alignment: Alignment) -> None:
-    if isinstance(geode_object, GeodeWire):
-        _align_wire(geode_object, alignment)
-        return
     from_active = _restart_alignment(geode_object)
     geode_object.create_crs("aligned", alignment.source, alignment.target)
+    crs_name = alignment.info.authority_code()
     if from_active:
         # The previous geographic CRS and its coordinates would clash with the new assignment
         _delete_other_crs(geode_object, "aligned", ORIGINAL_CRS)
-    geode_object.assign_crs(alignment.info.authority_code(), alignment.info)
+    elif crs_name in _crs_names(geode_object):
+        # Derived from the coordinates before the alignment: the assignment names a new one
+        _delete_other_crs(geode_object, *(_crs_names(geode_object) - {crs_name}))
+    geode_object.assign_crs(crs_name, alignment.info)

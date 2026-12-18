@@ -1,5 +1,5 @@
 from opengeodeweb_microservice.schema_types import DataId
-from opengeodeweb_back.schema_types import CRS, DefaultCRS
+from opengeodeweb_back.schema_types import DefaultCRS
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
 from dataclasses_json import DataClassJsonMixin
@@ -23,8 +23,6 @@ class SetActiveResponse(DataClassJsonMixin):
         print_dataclass(self)
 
     default_crs: DefaultCRS
-    binary_light_viewable: str | None = None
-    crs: CRS | None = None
 
 
 set_active_route = Route(

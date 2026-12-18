@@ -732,7 +732,13 @@ def wire_points(client: FlaskClient, data_id: str) -> list[list[float]]:
     with client.application.app_context():
         wire = geode_functions.load_geode_object(data_id)
     assert isinstance(wire, GeodeWire)
-    return [[point.value(i) for i in range(3)] for point in wire.position_points()]
+    points = []
+    for mesh in wire.crs_meshes():
+        manager = mesh.coordinate_reference_system_manager3D()
+        if manager.nb_coordinate_reference_systems() > 0:
+            crs = manager.active_coordinate_reference_system()
+            points.extend(crs.point(vertex) for vertex in range(mesh.nb_vertices()))
+    return [[point.value(i) for i in range(3)] for point in points]
 
 
 def test_convert_well(client: FlaskClient) -> None:
@@ -864,10 +870,8 @@ def test_set_active(client: FlaskClient) -> None:
     entries = {entry["name"]: entry for entry in crs_list}
     assert entries["EPSG:2154"]["active"] is True
     assert entries["EPSG:32631"]["active"] is False
-    # The displayed points follow the active CRS: the front rebuilds its actor
-    assert type(body["binary_light_viewable"]) is str
-    assert body["crs"] == LAMBERT
-    assert body["default_crs"] == {"name": "EPSG:2154", "dimension": 3}
+    # The viewables hold every CRS: the front only shows the activated one
+    assert body == {"default_crs": {"name": "EPSG:2154", "dimension": 3}}
     assert active_crs(client, point_set_id) == LAMBERT
     test_utils.test_route_wrong_params(client, SET_ACTIVE_ROUTE, full_data)
 
@@ -951,12 +955,24 @@ def test_list_well(client: FlaskClient) -> None:
         {"name": "points", "dimension": 1, "active": True},
     ]
     assert body["default_crs"] == {"name": "position_3D", "dimension": 3}
+    # Any dimension can be shown
     response = client.post(
-        SET_ACTIVE_ROUTE, json={"id": well["id"], "dimension": 3, "crs_name": "position_3D"}
+        SET_ACTIVE_ROUTE, json={"id": well["id"], "dimension": 1, "crs_name": "points"}
     )
     assert response.status_code == 200
-    # The bounding box is computed in the active 3D CRS
-    assert type(response.get_json()["binary_light_viewable"]) is str
+    assert response.get_json() == {"default_crs": {"name": "points", "dimension": 1}}
+
+
+def test_georeference_only_1d_crs(client: FlaskClient) -> None:
+    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    with client.application.app_context():
+        data, geode_object = crs_functions.load_crs_object(well["id"])
+        geode_object.delete_crs("position_3D")
+        write_native(geode_object, geode_functions.data_file_path(well["id"], data.native_file))
+    for route in ("assign_geographic", "convert_geographic"):
+        response = client.post(f"/opengeodeweb_back/crs/{route}", json={"id": well["id"], **UTM})
+        assert response.status_code == 400
+        assert "no 2D or 3D CRS" in response.get_json()["description"]
 
 
 def test_default_crs_in_data_response(client: FlaskClient) -> None:

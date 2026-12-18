@@ -27,12 +27,6 @@
   "response": {
     "type": "object",
     "properties": {
-      "binary_light_viewable": {
-        "type": "string"
-      },
-      "crs": {
-        "title": "CRS"
-      },
       "default_crs": {
         "title": "DefaultCRS"
       }

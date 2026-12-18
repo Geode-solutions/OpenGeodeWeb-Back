@@ -16,10 +16,8 @@ from opengeodeweb_back.crs.crs_functions import (
     geographic_coordinate_systems,
     geographic_info,
     known_info,
-    lacks_position,
     linked_objects,
     load_crs_object,
-    require_position,
     supports_crs,
 )
 from opengeodeweb_back.routes.crs import schemas
@@ -76,11 +74,12 @@ def active(params: schemas.Active) -> schemas.ActiveResponse:
     geode_object = geode_functions.load_geode_object(params.id)
     if not isinstance(geode_object, CRS_GEODE_OBJECTS):
         flask.abort(400, f"{params.id} does not support coordinate reference systems")
-    if lacks_position(geode_object):
-        # Its measured depths, in a 1D CRS, are never geographic
+    try:
+        crs_manager = geode_object.crs_manager()
+    except CrsError:
+        # Only 1D CRSs, which are never geographic
         default = crs_listing.default_crs(geode_object)
         return schemas.ActiveResponse(crs_name=default["name"] if default is not None else "")
-    crs_manager = geode_object.crs_manager()
     info = geographic_info(crs_manager)
     crs_info = (
         None if info is None else CRS(authority=info.authority, code=info.code, name=info.name)
@@ -108,13 +107,11 @@ def set_active(params: schemas.SetActive) -> schemas.SetActiveResponse:
     with _bad_request():
         data, geode_object = load_crs_object(params.id)
         crs_listing.set_active(geode_object, params.dimension, params.crs_name)
-    # The displayed points are read in the active CRS of that dimension: the viewables follow
-    if params.dimension == crs_listing.displayed_dimension(geode_object):
-        response = _saved_response(params.id, data, geode_object)
-    else:
         crs_assignment.save_native(params.id, data, geode_object)
-        response = {"default_crs": crs_listing.default_crs(geode_object)}
-    return schemas.SetActiveResponse.from_dict(response)
+    # The viewables hold every CRS: the viewer shows the activated one without new ones
+    return schemas.SetActiveResponse.from_dict(
+        {"default_crs": {"name": params.crs_name, "dimension": params.dimension}}
+    )
 
 
 @typed_route(routes, schemas.assign_geographic_route)
@@ -131,11 +128,6 @@ def assign_geographic(params: schemas.AssignGeographic) -> schemas.AssignGeograp
             for data_id in [params.id, *linked_ids]
             if data_id not in unsupported
         ]
-        # Wires and wells without 3D position neither
-        unsupported |= {
-            data_id for data_id, _, geode_object in targets if lacks_position(geode_object)
-        }
-        targets = [target for target in targets if target[0] not in unsupported]
         entries = (
             crs_assignment.assign_all(
                 targets, params.authority, params.code, only_plausible=bool(params.only_plausible)
@@ -154,10 +146,7 @@ def assign_geographic(params: schemas.AssignGeographic) -> schemas.AssignGeograp
 def convert_geographic(params: schemas.ConvertGeographic) -> schemas.ConvertGeographicResponse:
     with _bad_request():
         data, geode_object = load_crs_object(params.id)
-        require_position(geode_object)
         linked = linked_objects(params.id, params.linked_ids)
-        for _, _, linked_object in linked:
-            require_position(linked_object)
         # Every data is converted in memory before any file is written
         crs_assignment.convert(geode_object, params.authority, params.code)
         for _, _, linked_object in linked:
@@ -175,12 +164,9 @@ def convert_geographic(params: schemas.ConvertGeographic) -> schemas.ConvertGeog
 def align(params: schemas.Align) -> schemas.AlignResponse:
     with _bad_request():
         data, geode_object = load_crs_object(params.id)
-        require_position(geode_object)
         info = known_info(geode_object, params.authority, params.code)
         # Linked data share the local frame of the aligned one
         linked = linked_objects(params.id, params.linked_ids)
-        for _, _, linked_object in linked:
-            require_position(linked_object)
         target_points = crs_alignment.points(params.target_points)
         alignment = crs_alignment.Alignment(
             *crs_alignment.coordinate_systems(

@@ -11,6 +11,8 @@ import opengeode_geosciences as og_geosciences
 import opengeode_inspector as og_inspector
 
 # Local application imports
+from opengeodeweb_back.crs.crs_error import CrsError
+
 from .crs_coordinates import delete_crs_with_coordinates, set_active_crs_of_dimension
 from .geode_model import ComponentRegistry, GeodeModel
 
@@ -145,40 +147,14 @@ class GeodeWire(GeodeModel):
         for line in self.wire.lines():
             yield line.mesh(), builder.line_mesh_builder(line)
 
-    def has_position(self) -> bool:
-        """Whether a component holds a 3D CRS: the others only know their measured depth."""
-        return any(
-            mesh.coordinate_reference_system_manager3D().nb_coordinate_reference_systems() > 0
-            for mesh in self.crs_meshes()
-        )
-
-    def active_crs_names(self) -> set[str]:
-        """The active 3D CRS of every component that has one: they may differ."""
-        managers = (mesh.coordinate_reference_system_manager3D() for mesh in self.crs_meshes())
-        return {
-            manager.active_coordinate_reference_system_name()
-            for manager in managers
-            if manager.nb_coordinate_reference_systems() > 0
-        }
-
-    def position_points(self) -> list[og.Point3D]:
-        """The vertices in the active 3D CRS, of the components that have one."""
-        points: list[og.Point3D] = []
-        for mesh in self.crs_meshes():
-            manager = mesh.coordinate_reference_system_manager3D()
-            if manager.nb_coordinate_reference_systems() > 0:
-                crs = manager.active_coordinate_reference_system()
-                points.extend(crs.point(vertex) for vertex in range(mesh.nb_vertices()))
-        return points
-
     def crs_manager(self) -> og.CoordinateReferenceSystemManager3D:
-        # Models have no CRS manager of their own, and some components may have no 3D CRS
+        # Its points are 1D: georeferencing changes the 3D CRS of the components holding one
         for mesh in self.crs_meshes():
             manager = mesh.coordinate_reference_system_manager3D()
             if manager.nb_coordinate_reference_systems() > 0:
                 return manager
-        msg = "Wire has no 3D CRS"
-        raise ValueError(msg)
+        msg = "This data has no 2D or 3D CRS: it cannot be georeferenced"
+        raise CrsError(msg)
 
     def crs_meshes(self) -> list[WireMesh]:
         # Models have no CRS manager of their own: CRS live on every component mesh
@@ -217,16 +193,17 @@ class GeodeWire(GeodeModel):
             self.wire, self.builder(), crs_name, info
         )
 
-    def move_active_crs(
-        self, input_crs: og.CoordinateSystem2D, output_crs: og.CoordinateSystem2D
+    def create_crs(
+        self, crs_name: str, input_crs: og.CoordinateSystem2D, output_crs: og.CoordinateSystem2D
     ) -> None:
-        """Move the points of the active 3D CRS from one XY frame to the other.
+        """Move the active 3D CRS from one XY frame to the other, keeping its name.
 
-        In place: no binding registers a moved copy, as create_crs does on the other objects.
+        No binding registers a moved copy under crs_name, as on the other objects: the
+        coordinates before the move are not kept.
         """
+        del crs_name
         for mesh, mesh_builder in self._mesh_builders():
-            manager = mesh.coordinate_reference_system_manager3D()
-            if manager.nb_coordinate_reference_systems() == 0:
+            if mesh.coordinate_reference_system_manager3D().nb_coordinate_reference_systems() == 0:
                 continue
             crs_builder = mesh_builder.coordinate_reference_system_manager_builder3D()
             crs = crs_builder.active_coordinate_reference_system()

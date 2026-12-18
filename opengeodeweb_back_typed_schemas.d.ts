@@ -165,9 +165,7 @@ export interface CRSSetActiveParams {
 }
 
 export interface CRSSetActiveResponse {
-    binary_light_viewable?: string;
-    crs?:                   CRS;
-    default_crs:            DefaultCRS;
+    default_crs: DefaultCRS;
 }
 
 export interface CRSGeographicListParams {

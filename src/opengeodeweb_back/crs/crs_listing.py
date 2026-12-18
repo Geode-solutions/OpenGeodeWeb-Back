@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import CRS_GEODE_OBJECTS, crs_geographic_info
 from opengeodeweb_back.geode_objects.crs_coordinates import crs_manager_of_dimension
-from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -19,7 +18,7 @@ if TYPE_CHECKING:
     from opengeodeweb_back.geode_objects.crs_coordinates import Mesh, WireMesh
     from opengeodeweb_back.geode_objects.geode_object import GeodeObject
 
-# Listed from the dimension of the scene down to the native coordinates of 1D meshes
+# From the dimension of the scene down: the order a data is shown in
 DIMENSIONS = (3, 2, 1)
 
 
@@ -62,24 +61,15 @@ def _active_name(meshes: Sequence[Mesh | WireMesh], dimension: int) -> str | Non
 
 
 def default_crs(geode_object: GeodeObject) -> dict[str, Any] | None:
-    """The CRS the data is shown in: the active 3D one if any, else the active main one."""
+    """The CRS the data is shown in: its active 3D CRS, else its active 2D one, else its 1D one."""
     if not isinstance(geode_object, CRS_GEODE_OBJECTS):
         return None
     meshes = geode_object.crs_meshes()
-    if not meshes:
-        return None
-    # The points of wires and wells are 1D, even if they are displayed in 3D
-    main_dimension = 1 if isinstance(geode_object, GeodeWire) else displayed_dimension(geode_object)
-    for dimension in dict.fromkeys((3, main_dimension)):
+    for dimension in DIMENSIONS:
         name = _active_name(meshes, dimension)
         if name is not None:
             return {"name": name, "dimension": dimension}
     return None
-
-
-def displayed_dimension(geode_object: CrsGeodeObject) -> int:
-    """The dimension of the CRS the displayed points are read in: 3D for wires too."""
-    return 3 if geode_object.is_3d() else 2
 
 
 def set_active(geode_object: CrsGeodeObject, dimension: int, crs_name: str) -> None:

@@ -19,10 +19,11 @@ from opengeodeweb_back.crs.crs_functions import (
     coordinate_system,
     coordinates_implausible,
     geographic_info,
+    georeferenced_managers,
+    georeferences_the_points,
     known_info,
 )
 from opengeodeweb_back.crs.crs_listing import default_crs
-from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 if TYPE_CHECKING:
     import opengeode_geosciences as og_geosciences
@@ -46,13 +47,9 @@ def prepare_crs_name(geode_object: CrsGeodeObject, crs_name: str) -> None:
 
 def _keep_original_coordinates(geode_object: CrsGeodeObject) -> None:
     """Assigning renames the active CRS: assign a copy so "points" survives for re-align."""
-    # The "points" of a wire are its measured depths, that assigning leaves as they are
-    if isinstance(geode_object, GeodeWire):
-        return
     if not all(
-        mesh.main_coordinate_reference_system_manager().active_coordinate_reference_system_name()
-        == ORIGINAL_CRS
-        for mesh in geode_object.crs_meshes()
+        manager.active_coordinate_reference_system_name() == ORIGINAL_CRS
+        for manager in georeferenced_managers(geode_object)
     ):
         return
     identity = coordinate_system([og.Point2D([0, 0]), og.Point2D([1, 0]), og.Point2D([0, 1])])
@@ -98,15 +95,15 @@ def assign_all(
     for target_id, target_data, target_object in targets:
         if target_id not in assigned:
             continue
-        if isinstance(target_object, GeodeWire):
-            # Its viewables name the points of each 3D CRS after it, and assigning renames it
+        if georeferences_the_points(target_object):
+            # Assigning only relabels the points: the viewables are unchanged
+            save_native(target_id, target_data, target_object)
+        else:
+            # The viewables name the arrays of the other CRSs after them, and assigning renames one
             saved = utils_functions.save_all_viewables_and_return_info(
                 target_object, target_data, geode_functions.data_file_path(target_id)
             )
             light_viewables[target_id] = saved["binary_light_viewable"]
-        else:
-            # Assigning only relabels the coordinates: the viewables are unchanged
-            save_native(target_id, target_data, target_object)
     entries: dict[str, dict[str, Any]] = {}
     for target_id, _, target_object in targets:
         entry: dict[str, Any] = {"implausible": implausible[target_id]}

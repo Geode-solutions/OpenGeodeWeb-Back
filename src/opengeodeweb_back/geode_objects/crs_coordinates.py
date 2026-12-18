@@ -59,6 +59,15 @@ def crs_manager_of_dimension(mesh: Mesh | WireMesh, dimension: int) -> CrsManage
     return mesh.coordinate_reference_system_manager3D()
 
 
+def manager_dimension(manager: CrsManager) -> int:
+    """The dimension of the coordinates a CRS manager holds."""
+    if isinstance(manager, og.CoordinateReferenceSystemManager1D):
+        return 1
+    if isinstance(manager, og.CoordinateReferenceSystemManager2D):
+        return 2
+    return 3
+
+
 def set_active_crs_of_dimension(
     mesh: Mesh | WireMesh, mesh_builder: CrsMeshBuilder, crs_name: str, dimension: int
 ) -> None:
