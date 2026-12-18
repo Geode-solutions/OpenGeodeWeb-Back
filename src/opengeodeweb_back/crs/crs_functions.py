@@ -170,7 +170,7 @@ AND usage.object_table_name IN ('projected_crs', 'geodetic_crs', 'compound_crs')
 """
 
 
-def query_proj_database(query: str, parameters: tuple[str, ...]) -> list[tuple[Any, ...]] | None:
+def _query_proj_database(query: str, parameters: tuple[str, ...]) -> list[tuple[Any, ...]] | None:
     """Rows from the PROJ database opengeode ships, None when it cannot be read.
 
     The bindings do not expose this information.
@@ -190,7 +190,7 @@ def query_proj_database(query: str, parameters: tuple[str, ...]) -> list[tuple[A
 @functools.cache
 def area_of_use(authority: str, code: str) -> list[tuple[float, float, float, float]]:
     """Extents where PROJ declares the CRS usable, empty when unknown."""
-    rows = query_proj_database(AREA_OF_USE_QUERY, (authority, code)) or []
+    rows = _query_proj_database(AREA_OF_USE_QUERY, (authority, code)) or []
     # Some extents of proj.db have no bounds: they say nothing about where the CRS is used
     return [
         (float(s), float(n), float(w), float(e)) for s, n, w, e in rows if None not in (s, n, w, e)
@@ -200,7 +200,7 @@ def area_of_use(authority: str, code: str) -> list[tuple[float, float, float, fl
 @functools.cache
 def vertical_coordinate_systems() -> frozenset[str]:
     """Height or depth only CRS PROJ knows, as "AUTHORITY:CODE"."""
-    rows = query_proj_database("SELECT auth_name, code FROM vertical_crs", ()) or []
+    rows = _query_proj_database("SELECT auth_name, code FROM vertical_crs", ()) or []
     return frozenset(f"{authority}:{code}" for authority, code in rows)
 
 
