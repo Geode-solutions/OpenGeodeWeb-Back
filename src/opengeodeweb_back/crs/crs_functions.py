@@ -31,7 +31,6 @@ from opengeodeweb_back.geode_objects.geode_section import GeodeSection
 from opengeodeweb_back.geode_objects.geode_solid_mesh3d import GeodeSolidMesh3D
 from opengeodeweb_back.geode_objects.geode_surface_mesh2d import GeodeSurfaceMesh2D
 from opengeodeweb_back.geode_objects.geode_surface_mesh3d import GeodeSurfaceMesh3D
-from opengeodeweb_back.geode_objects.geode_well import GeodeWell
 from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 
 if TYPE_CHECKING:
@@ -74,19 +73,8 @@ CRS_GEODE_OBJECTS = (
     GeodeSurfaceMesh2D,
     GeodeSurfaceMesh3D,
     GeodeSolidMesh3D,
+    # GeodeWell is a GeodeWire
     GeodeWire,
-    GeodeWell,
-)
-
-# Objects with a Z axis: alignment without distortion scales it too
-CRS_GEODE_OBJECTS_3D = (
-    GeodeBRep,
-    GeodePointSet3D,
-    GeodeEdgedCurve3D,
-    GeodeSurfaceMesh3D,
-    GeodeSolidMesh3D,
-    GeodeWire,
-    GeodeWell,
 )
 
 CrsGeodeObject = (
@@ -100,7 +88,6 @@ CrsGeodeObject = (
     | GeodeSurfaceMesh3D
     | GeodeSolidMesh3D
     | GeodeWire
-    | GeodeWell
 )
 
 
@@ -243,9 +230,13 @@ def _overlaps(
 
 
 def georeferenced_managers(geode_object: CrsGeodeObject) -> list[CrsManager]:
-    """The CRS manager of every mesh in the dimension a georeferencing changes, as crs_manager."""
+    """The CRS manager of every mesh in the dimension a georeferencing changes, as crs_manager.
+
+    Meshes without a CRS of that dimension, like the corners of a wire, are left out.
+    """
     dimension = manager_dimension(geode_object.crs_manager())
-    return [crs_manager_of_dimension(mesh, dimension) for mesh in geode_object.crs_meshes()]
+    managers = (crs_manager_of_dimension(mesh, dimension) for mesh in geode_object.crs_meshes())
+    return [manager for manager in managers if manager.nb_coordinate_reference_systems() > 0]
 
 
 def georeferences_the_points(geode_object: CrsGeodeObject) -> bool:
@@ -426,14 +417,27 @@ def supports_crs(data_id: str) -> bool:
     )
 
 
+def check_not_linked_to_itself(data_id: str, linked_ids: list[str]) -> None:
+    if data_id in linked_ids:
+        msg = "The data cannot also be linked to itself"
+        raise CrsError(msg)
+
+
+def georeferenceable(geode_object: CrsGeodeObject) -> bool:
+    """Whether the data has a 2D or 3D CRS: a data with 1D CRSs only cannot be georeferenced."""
+    try:
+        geode_object.crs_manager()
+    except CrsError:
+        return False
+    return True
+
+
 def linked_objects(
     data_id: str, linked_ids: list[str] | None
 ) -> list[tuple[str, Data, CrsGeodeObject]]:
     """Data sharing the change of the main one, all loaded before any file is written."""
     linked_ids = linked_ids or []
-    if data_id in linked_ids:
-        msg = "The data cannot also be linked to itself"
-        raise CrsError(msg)
+    check_not_linked_to_itself(data_id, linked_ids)
     return [(linked_id, *load_crs_object(linked_id)) for linked_id in linked_ids]
 
 
