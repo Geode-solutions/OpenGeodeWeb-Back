@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # Standard library imports
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 # Third party imports
 import opengeode as og
@@ -41,6 +41,16 @@ def create_point_set(client: FlaskClient, points: list[dict[str, float]] | None 
     assert response.status_code == 200
     data_id: str = response.get_json()["id"]
     return data_id
+
+
+def fitting_list(client: FlaskClient, ids: list[str]) -> list[dict[str, Any]] | None:
+    response = client.post(
+        "/opengeodeweb_back/crs/fitting_list",
+        json={"geode_object_type": "PointSet3D", "ids": ids},
+    )
+    assert response.status_code == 200
+    crs_list: list[dict[str, Any]] | None = response.get_json().get("crs_list")
+    return crs_list
 
 
 def post_align(client: FlaskClient, data_id: str, **params: object) -> TestResponse:

@@ -1485,6 +1485,97 @@
           "additionalProperties": false
         }
       },
+      "fitting_list": {
+        "$id": "opengeodeweb_back/crs/fitting_list",
+        "route": "/fitting_list",
+        "methods": [
+          "POST"
+        ],
+        "type": "object",
+        "properties": {
+          "geode_object_type": {
+            "title": "GeodeObjectType",
+            "type": "string",
+            "enum": [
+              "RasterImage2D",
+              "RasterImage3D",
+              "VertexSet",
+              "Graph",
+              "PointSet2D",
+              "PointSet3D",
+              "EdgedCurve2D",
+              "EdgedCurve3D",
+              "PolygonalSurface2D",
+              "PolygonalSurface3D",
+              "TriangulatedSurface2D",
+              "TriangulatedSurface3D",
+              "RegularGrid2D",
+              "LightRegularGrid2D",
+              "PolyhedralSolid3D",
+              "TetrahedralSolid3D",
+              "HybridSolid3D",
+              "RegularGrid3D",
+              "LightRegularGrid3D",
+              "BRep",
+              "Section",
+              "StructuralModel",
+              "CrossSection",
+              "ImplicitStructuralModel",
+              "ImplicitCrossSection",
+              "HorizonStack3D"
+            ]
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "title": "DataId",
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 32
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "geode_object_type",
+          "ids"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "properties": {
+            "crs_list": {
+              "type": "array",
+              "items": {
+                "title": "CRS",
+                "type": "object",
+                "properties": {
+                  "authority": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "authority",
+                  "code",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
       "convert_geographic": {
         "$id": "opengeodeweb_back/crs/convert_geographic",
         "route": "/convert_geographic",
