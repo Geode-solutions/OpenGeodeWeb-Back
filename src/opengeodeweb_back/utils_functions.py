@@ -256,21 +256,44 @@ def _uuid_to_flat_index(data_id: str, viewable_file: str | None) -> dict[str, in
     return uuid_to_flat_index
 
 
-def _uuid_to_light_viewable(data_id: str, light_viewable_file: str | None) -> dict[str, str]:
-    """Base64 light viewable of each mesh component, by component uuid."""
-    uuid_to_light_viewable: dict[str, str] = {}
-    if light_viewable_file:
-        vtm_file_path = Path(geode_functions.data_file_path(data_id, light_viewable_file))
-        root = parse(vtm_file_path).find("vtkMultiBlockDataSet")
-        if root is None:
-            flask.abort(500, "Failed to read light viewable file")
-        for elem in root.iter("DataSet"):
-            if "uuid" in elem.attrib and "file" in elem.attrib:
-                light_viewable = (vtm_file_path.parent / elem.attrib["file"]).read_bytes()
-                uuid_to_light_viewable[elem.attrib["uuid"]] = base64.b64encode(
-                    light_viewable
-                ).decode("ascii")
-    return uuid_to_light_viewable
+def _uuid_to_component_file(data_id: str, vtm_file: str) -> dict[str, Path]:
+    """File of each mesh component listed in vtm_file, by component uuid."""
+    vtm_file_path = Path(geode_functions.data_file_path(data_id, vtm_file))
+    root = parse(vtm_file_path).find("vtkMultiBlockDataSet")
+    if root is None:
+        flask.abort(500, f"Failed to read {vtm_file}")
+    return {
+        elem.attrib["uuid"]: vtm_file_path.parent / elem.attrib["file"]
+        for elem in root.iter("DataSet")
+        if "uuid" in elem.attrib and "file" in elem.attrib
+    }
+
+
+def _has_points(component_file: Path) -> bool:
+    """Read in the header of a VTK XML file, without its data."""
+    with component_file.open("rb") as file:
+        for line in file:
+            if b"<Piece" in line:
+                return b'NumberOfPoints="0"' not in line
+    return False
+
+
+def _uuid_to_light_viewable(
+    data_id: str, light_viewable_file: str, viewable_file: str | None
+) -> dict[str, str]:
+    """Base64 light viewable of each mesh component the viewer draws, by component uuid.
+
+    A block without mesh has a light viewable (its surfaces), but nothing in the viewer: sent, it
+    would cover the surfaces of the model in the light view only.
+    """
+    component_files = _uuid_to_component_file(data_id, viewable_file) if viewable_file else {}
+    return {
+        component_id: base64.b64encode(light_file.read_bytes()).decode("ascii")
+        for component_id, light_file in _uuid_to_component_file(
+            data_id, light_viewable_file
+        ).items()
+        if component_id not in component_files or _has_points(component_files[component_id])
+    }
 
 
 def _mesh_components(model: GeodeModel, uuid_to_flat_index: dict[str, int]) -> list[dict[str, Any]]:
@@ -366,7 +389,7 @@ def light_viewable_response(data: Data) -> dict[str, Any]:
             "mesh_components": [
                 {"geode_id": geode_id, "binary_light_viewable": light_viewable}
                 for geode_id, light_viewable in _uuid_to_light_viewable(
-                    data.id, data.light_viewable_file
+                    data.id, data.light_viewable_file, data.viewable_file
                 ).items()
             ]
         }
