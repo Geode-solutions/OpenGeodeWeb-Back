@@ -176,6 +176,15 @@ export interface CRSGeographicListResponse {
     crs_list: CRS[];
 }
 
+export interface CRSFittingListParams {
+    geode_object_type: GeodeObjectType;
+    ids:               DataId[];
+}
+
+export interface CRSFittingListResponse {
+    crs_list?: CRS[];
+}
+
 export interface CRSCRSListParams {
     id: DataId;
 }
@@ -704,6 +713,7 @@ export interface Schemas {
     readonly crs: {
       readonly set_active: (typeof json)["opengeodeweb_back"]["crs"]["set_active"] & TypedSchema<CRSSetActiveParams, CRSSetActiveResponse>;
       readonly geographic_list: (typeof json)["opengeodeweb_back"]["crs"]["geographic_list"] & TypedSchema<CRSGeographicListParams, CRSGeographicListResponse>;
+      readonly fitting_list: (typeof json)["opengeodeweb_back"]["crs"]["fitting_list"] & TypedSchema<CRSFittingListParams, CRSFittingListResponse>;
       readonly crs_list: (typeof json)["opengeodeweb_back"]["crs"]["crs_list"] & TypedSchema<CRSCRSListParams, CRSCRSListResponse>;
       readonly convert_geographic: (typeof json)["opengeodeweb_back"]["crs"]["convert_geographic"] & TypedSchema<CRSConvertGeographicParams, CRSConvertGeographicResponse>;
       readonly assign_geographic: (typeof json)["opengeodeweb_back"]["crs"]["assign_geographic"] & TypedSchema<CRSAssignGeographicParams, CRSAssignGeographicResponse>;

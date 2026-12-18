@@ -268,19 +268,29 @@ def _extent_points(geode_object: CrsGeodeObject) -> Sequence[Point]:
     return points
 
 
+def xy_bounds(geode_object: CrsGeodeObject) -> tuple[float, float, float, float] | None:
+    """(x_min, y_min, x_max, y_max) of the data in the CRS a georeferencing changes.
+
+    None without any finite coordinate.
+    """
+    points = _extent_points(geode_object)
+    if not points:
+        return None
+    bounds = (
+        min(point.value(0) for point in points),
+        min(point.value(1) for point in points),
+        max(point.value(0) for point in points),
+        max(point.value(1) for point in points),
+    )
+    return bounds if all(math.isfinite(value) for value in bounds) else None
+
+
 def coordinates_implausible(
     geode_object: CrsGeodeObject, info: og_geosciences.GeographicCoordinateSystemInfo
 ) -> bool:
     """Whether the data XY extent, read in info, misses the area where info is used."""
-    points = _extent_points(geode_object)
-    # Without mesh, the infinite bounds below mark the data as implausible
-    bounds = (
-        min((point.value(0) for point in points), default=math.inf),
-        min((point.value(1) for point in points), default=math.inf),
-        max((point.value(0) for point in points), default=math.inf),
-        max((point.value(1) for point in points), default=math.inf),
-    )
-    if not all(math.isfinite(value) for value in bounds):
+    bounds = xy_bounds(geode_object)
+    if bounds is None:
         return True
     try:
         corners = convert_xy_corners(bounds, info, WGS84)

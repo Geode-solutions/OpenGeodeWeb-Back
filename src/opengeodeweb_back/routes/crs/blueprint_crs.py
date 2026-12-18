@@ -11,6 +11,7 @@ import flask
 from opengeodeweb_back import geode_functions, utils_functions
 from opengeodeweb_back.crs import crs_alignment, crs_assignment, crs_listing
 from opengeodeweb_back.crs.crs_error import CrsError
+from opengeodeweb_back.crs.crs_fitting import fitting_crs
 from opengeodeweb_back.crs.crs_functions import (
     active_crs,
     check_not_linked_to_itself,
@@ -75,6 +76,26 @@ def geographic_list(params: schemas.GeographicList) -> schemas.GeographicListRes
         for info in geographic_coordinate_systems(geode_object.is_3d()).values()
     ]
     return schemas.GeographicListResponse(crs_list=crs_list)
+
+
+@typed_route(routes, schemas.fitting_list_route)
+def fitting_list(params: schemas.FittingList) -> schemas.FittingListResponse:
+    geode_object = geode_functions.geode_object_from_string(params.geode_object_type)
+    systems = geographic_coordinate_systems(geode_object.is_3d())
+    with _bad_request():
+        # Data that cannot hold a CRS, like grids, are left out when assigning too,
+        # And so are data with 1D CRSs only
+        loaded = [load_crs_object(data_id)[1] for data_id in params.ids if supports_crs(data_id)]
+        geode_objects = [geode_object for geode_object in loaded if georeferenceable(geode_object)]
+    # No list: none of the data can be checked
+    if not geode_objects:
+        return schemas.FittingListResponse()
+    crs_list = [
+        CRS(name=systems[code].name, code=systems[code].code, authority=systems[code].authority)
+        for code in fitting_crs(geode_objects)
+        if code in systems
+    ]
+    return schemas.FittingListResponse(crs_list=crs_list)
 
 
 @typed_route(routes, schemas.active_route)
