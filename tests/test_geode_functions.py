@@ -11,6 +11,7 @@ from opengeodeweb_microservice.database.data_types import GeodeObjectType_values
 from opengeodeweb_back import geode_functions
 from opengeodeweb_back.geode_objects import geode_objects
 from opengeodeweb_back.geode_objects.geode_horizon_stack3d import GeodeHorizonStack3D
+from opengeodeweb_back.geode_objects.geode_physical_problem import GeodePhysicalProblem
 from tests.geode_functions_helpers import (
     allowed_objects,
     check_save_and_output_extensions,
@@ -28,6 +29,21 @@ def test_geode_objects() -> None:
 def test_horizon_stack_has_no_bounding_box_viewable() -> None:
     with pytest.raises(NotImplementedError):
         GeodeHorizonStack3D().save_bounding_box_viewable(str(output_folder / "bounding_box"))
+
+
+def test_physical_problem_has_no_bounding_box_viewable() -> None:
+    with pytest.raises(NotImplementedError):
+        GeodePhysicalProblem().save_bounding_box_viewable(str(output_folder / "bounding_box"))
+
+
+def test_physical_problem_keeps_its_id_and_model() -> None:
+    physical_problem = GeodePhysicalProblem.load_one(str(data_folder / "test.og_phpb"))
+    assert physical_problem.identifier.name() == "test"
+    assert physical_problem.physical_problem.model_id().string() == (
+        "00000000-4335-411d-8000-000079b34fe5"
+    )
+    assert not physical_problem.is_viewable()
+    assert physical_problem.mesh_components() == {}
 
 
 def test_input_output() -> None:
@@ -88,6 +104,7 @@ def test_loadable_family() -> None:
         "CrossSection": "Section",
         "ImplicitCrossSection": "Section",
         "HorizonStack3D": "HorizonsStack",
+        "PhysicalProblem": "PhysicalProblem",
     }
     assert set(expected) == set(geode_objects)
     for object_type, geode_object in geode_objects.items():

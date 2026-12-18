@@ -15,6 +15,7 @@ from .geode_implicit_cross_section import GeodeImplicitCrossSection
 from .geode_implicit_structural_model import GeodeImplicitStructuralModel
 from .geode_light_regular_grid2d import GeodeLightRegularGrid2D
 from .geode_light_regular_grid3d import GeodeLightRegularGrid3D
+from .geode_physical_problem import GeodePhysicalProblem
 
 # Local application imports
 from .geode_point_set2d import GeodePointSet2D
@@ -65,4 +66,5 @@ geode_objects: dict[GeodeObjectType, type[GeodeObject]] = {
     "ImplicitStructuralModel": GeodeImplicitStructuralModel,
     "ImplicitCrossSection": GeodeImplicitCrossSection,
     "HorizonStack3D": GeodeHorizonStack3D,
+    "PhysicalProblem": GeodePhysicalProblem,
 }
