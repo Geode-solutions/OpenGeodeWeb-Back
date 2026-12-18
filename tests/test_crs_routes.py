@@ -62,33 +62,36 @@ NZTM_POINTS: list[dict[str, float]] = [
 ]
 
 
-def test_geographic_list_fitting_the_data(client: FlaskClient) -> None:
+def test_fitting_list(client: FlaskClient) -> None:
+    route = "/opengeodeweb_back/crs/fitting_list"
     data_id = create_point_set(client, NZTM_POINTS)
 
     crs_list = fitting_list(client, [data_id])
-    fitting = [crs for crs in crs_list if crs["fits"]]
-    codes = [f"{crs['authority']}:{crs['code']}" for crs in fitting]
-    # The whole list, the fitting CRS first
-    assert len(crs_list) == len(crs_functions.geographic_coordinate_systems(is_3d=True))
-    assert crs_list[: len(fitting)] == fitting
-    assert len(fitting) < 300
+    assert crs_list is not None
+    codes = [f"{crs['authority']}:{crs['code']}" for crs in crs_list]
+    assert len(codes) < 300
     # A national grid comes before the world-wide CRS
     assert codes.index("EPSG:2193") < codes.index("EPSG:3857")
     assert not {"EPSG:4326", "EPSG:4167", "EPSG:2154", "EPSG:9528"} & set(codes)
 
+    test_utils.test_route_wrong_params(
+        client, route, {"geode_object_type": "PointSet3D", "ids": [data_id]}
+    )
 
-def test_geographic_list_fits_every_data(client: FlaskClient) -> None:
+
+def test_fitting_list_fits_every_data(client: FlaskClient) -> None:
     new_zealand_id = create_point_set(client, NZTM_POINTS)
     france_id = create_point_set(client, [{"x": 652000, "y": 6862000, "z": 0}])
     [grid] = test_utils.check_save_viewable_file(client, "LightRegularGrid3D", "test.og_lrgd3d")
 
     def codes(ids: list[str]) -> set[str]:
-        return {crs["code"] for crs in fitting_list(client, ids) if crs["fits"]}
+        return {crs["code"] for crs in fitting_list(client, ids) or []}
 
     assert "2154" in codes([france_id])
     assert codes([new_zealand_id, france_id]) == codes([new_zealand_id]) & codes([france_id])
-    # A grid cannot hold a CRS: left out
+    # A grid cannot hold a CRS: left out, and alone it cannot be checked
     assert codes([new_zealand_id, grid["id"]]) == codes([new_zealand_id])
+    assert fitting_list(client, [grid["id"]]) is None
 
 
 def test_active(client: FlaskClient) -> None:

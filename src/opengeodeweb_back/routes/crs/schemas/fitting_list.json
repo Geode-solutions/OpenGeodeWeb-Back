@@ -1,0 +1,37 @@
+{
+  "route": "/fitting_list",
+  "methods": [
+    "POST"
+  ],
+  "type": "object",
+  "properties": {
+    "geode_object_type": {
+      "title": "GeodeObjectType"
+    },
+    "ids": {
+      "type": "array",
+      "items": {
+        "title": "DataId"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "geode_object_type",
+    "ids"
+  ],
+  "additionalProperties": false,
+  "response": {
+    "type": "object",
+    "properties": {
+      "crs_list": {
+        "type": "array",
+        "items": {
+          "title": "CRS"
+        }
+      }
+    },
+    "additionalProperties": false
+  }
+}

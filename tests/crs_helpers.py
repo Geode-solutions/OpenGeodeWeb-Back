@@ -43,13 +43,13 @@ def create_point_set(client: FlaskClient, points: list[dict[str, float]] | None 
     return data_id
 
 
-def fitting_list(client: FlaskClient, ids: list[str]) -> list[dict[str, Any]]:
+def fitting_list(client: FlaskClient, ids: list[str]) -> list[dict[str, Any]] | None:
     response = client.post(
-        "/opengeodeweb_back/crs/geographic_list",
+        "/opengeodeweb_back/crs/fitting_list",
         json={"geode_object_type": "PointSet3D", "ids": ids},
     )
     assert response.status_code == 200
-    crs_list: list[dict[str, Any]] = response.get_json()["crs_list"]
+    crs_list: list[dict[str, Any]] | None = response.get_json().get("crs_list")
     return crs_list
 
 

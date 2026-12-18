@@ -22,7 +22,6 @@ from opengeodeweb_back.crs.crs_functions import (
     supports_crs,
 )
 from opengeodeweb_back.routes.crs import schemas
-from opengeodeweb_back.routes.crs.schemas.geographic_list import CRSList
 from opengeodeweb_back.schema_types import CRS
 from opengeodeweb_back.typed_route import typed_route
 
@@ -62,30 +61,31 @@ def _saved_response(data_id: str, data: Data, geode_object: CrsGeodeObject) -> d
 @typed_route(routes, schemas.geographic_list_route)
 def geographic_list(params: schemas.GeographicList) -> schemas.GeographicListResponse:
     geode_object = geode_functions.geode_object_from_string(params.geode_object_type)
+    crs_list = [
+        CRS(name=info.name, code=info.code, authority=info.authority)
+        for info in geographic_coordinate_systems(geode_object.is_3d()).values()
+    ]
+    return schemas.GeographicListResponse(crs_list=crs_list)
+
+
+@typed_route(routes, schemas.fitting_list_route)
+def fitting_list(params: schemas.FittingList) -> schemas.FittingListResponse:
+    geode_object = geode_functions.geode_object_from_string(params.geode_object_type)
     systems = geographic_coordinate_systems(geode_object.is_3d())
     with _bad_request():
         # Data that cannot hold a CRS, like grids, are left out when assigning too
         geode_objects = [
-            load_crs_object(data_id)[1] for data_id in params.ids or [] if supports_crs(data_id)
+            load_crs_object(data_id)[1] for data_id in params.ids if supports_crs(data_id)
         ]
+    # No list: none of the data can be checked
     if not geode_objects:
-        crs_list = [
-            CRSList(name=info.name, code=info.code, authority=info.authority)
-            for info in systems.values()
-        ]
-        return schemas.GeographicListResponse(crs_list=crs_list)
-    fitting = dict.fromkeys(code for code in fitting_crs(geode_objects) if code in systems)
+        return schemas.FittingListResponse()
     crs_list = [
-        CRSList(
-            name=systems[code].name,
-            code=systems[code].code,
-            authority=systems[code].authority,
-            fits=code in fitting,
-        )
-        # The fitting CRS first, in their own order
-        for code in fitting | dict.fromkeys(systems)
+        CRS(name=systems[code].name, code=systems[code].code, authority=systems[code].authority)
+        for code in fitting_crs(geode_objects)
+        if code in systems
     ]
-    return schemas.GeographicListResponse(crs_list=crs_list)
+    return schemas.FittingListResponse(crs_list=crs_list)
 
 
 @typed_route(routes, schemas.active_route)
