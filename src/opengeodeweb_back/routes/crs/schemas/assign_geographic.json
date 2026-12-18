@@ -44,6 +44,12 @@
       "crs": {
         "title": "CRS"
       },
+      "default_crs": {
+        "title": "DefaultCRS"
+      },
+      "binary_light_viewable": {
+        "type": "string"
+      },
       "implausible": {
         "type": "boolean"
       },
@@ -60,6 +66,12 @@
             },
             "crs": {
               "title": "CRS"
+            },
+            "default_crs": {
+              "title": "DefaultCRS"
+            },
+            "binary_light_viewable": {
+              "type": "string"
             },
             "implausible": {
               "type": "boolean"

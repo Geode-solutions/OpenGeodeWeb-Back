@@ -1,0 +1,39 @@
+{
+  "route": "/set_active",
+  "methods": [
+    "POST"
+  ],
+  "type": "object",
+  "properties": {
+    "id": {
+      "title": "DataId"
+    },
+    "dimension": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "crs_name": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "id",
+    "dimension",
+    "crs_name"
+  ],
+  "additionalProperties": false,
+  "response": {
+    "type": "object",
+    "properties": {
+      "default_crs": {
+        "title": "DefaultCRS"
+      }
+    },
+    "required": [
+      "default_crs"
+    ],
+    "additionalProperties": false
+  }
+}

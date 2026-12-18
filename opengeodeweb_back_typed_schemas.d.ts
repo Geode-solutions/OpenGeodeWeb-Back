@@ -2,7 +2,7 @@
 import type json from "./opengeodeweb_back_schemas.json";
 
 import type { DataId, GeodeId } from "@geode/opengeodeweb-microservice/schema_types";
-import type { AttributeInfo, AttributeName, BlockId, CRS, CollectionComponent, ComponentLightViewable, Filename, MeshComponent, Point3D } from "@geode/opengeodeweb-back/schema_types";
+import type { AttributeInfo, AttributeName, BlockId, CRS, CollectionComponent, ComponentLightViewable, DefaultCRS, Filename, MeshComponent, Point3D } from "@geode/opengeodeweb-back/schema_types";
 import type { GeodeObjectType, ViewerObjectType } from "@geode/opengeodeweb-microservice/data_types";
 
 export interface BasemapDeleteParams {
@@ -37,6 +37,7 @@ export interface BasemapBuildResponse {
     bounds:                 MeshBounds;
     columns:                number;
     crs?:                   CRS;
+    default_crs?:           DefaultCRS;
     geode_id:               GeodeId;
     geode_object_type:      GeodeObjectType;
     id:                     DataId;
@@ -74,6 +75,7 @@ export interface CreatePolygonalSurfaceResponse {
     binary_light_viewable?: string;
     collection_components?: CollectionComponent[];
     crs?:                   CRS;
+    default_crs?:           DefaultCRS;
     geode_id:               GeodeId;
     geode_object_type:      GeodeObjectType;
     id:                     DataId;
@@ -96,6 +98,7 @@ export interface CreatePointSetResponse {
     binary_light_viewable?: string;
     collection_components?: CollectionComponent[];
     crs?:                   CRS;
+    default_crs?:           DefaultCRS;
     geode_id:               GeodeId;
     geode_object_type:      GeodeObjectType;
     id:                     DataId;
@@ -118,6 +121,7 @@ export interface CreateHorizonStackResponse {
     binary_light_viewable?: string;
     collection_components?: CollectionComponent[];
     crs?:                   CRS;
+    default_crs?:           DefaultCRS;
     geode_id:               GeodeId;
     geode_object_type:      GeodeObjectType;
     id:                     DataId;
@@ -141,6 +145,7 @@ export interface CreateEdgedCurveResponse {
     binary_light_viewable?: string;
     collection_components?: CollectionComponent[];
     crs?:                   CRS;
+    default_crs?:           DefaultCRS;
     geode_id:               GeodeId;
     geode_object_type:      GeodeObjectType;
     id:                     DataId;
@@ -151,6 +156,16 @@ export interface CreateEdgedCurveResponse {
     nb_vertices?:           number;
     viewable_file?:         string;
     viewer_object_type:     ViewerObjectType;
+}
+
+export interface CRSSetActiveParams {
+    crs_name:  string;
+    dimension: number;
+    id:        DataId;
+}
+
+export interface CRSSetActiveResponse {
+    default_crs: DefaultCRS;
 }
 
 export interface CRSGeographicListParams {
@@ -170,6 +185,22 @@ export interface CRSFittingListResponse {
     crs_list?: CRS[];
 }
 
+export interface CRSCRSListParams {
+    id: DataId;
+}
+
+export interface CRSCRSListResponse {
+    crs_list:     CRSListEntry[];
+    default_crs?: DefaultCRS;
+}
+
+export interface CRSListEntry {
+    active:    boolean;
+    crs_info?: CRS;
+    dimension: number;
+    name:      string;
+}
+
 export interface CRSConvertGeographicParams {
     authority:   string;
     code:        string;
@@ -181,12 +212,14 @@ export interface CRSConvertGeographicParams {
 export interface CRSConvertGeographicResponse {
     binary_light_viewable?: string;
     crs?:                   CRS;
+    default_crs?:           DefaultCRS;
     linked?:                CRSConvertGeographicResponseLinked[];
 }
 
 export interface CRSConvertGeographicResponseLinked {
     binary_light_viewable?: string;
     crs?:                   CRS;
+    default_crs?:           DefaultCRS;
     id:                     DataId;
 }
 
@@ -200,17 +233,21 @@ export interface CRSAssignGeographicParams {
 }
 
 export interface CRSAssignGeographicResponse {
-    crs?:         CRS;
-    implausible?: boolean;
-    linked?:      CRSAssignGeographicResponseLinked[];
-    unsupported?: boolean;
+    binary_light_viewable?: string;
+    crs?:                   CRS;
+    default_crs?:           DefaultCRS;
+    implausible?:           boolean;
+    linked?:                CRSAssignGeographicResponseLinked[];
+    unsupported?:           boolean;
 }
 
 export interface CRSAssignGeographicResponseLinked {
-    crs?:         CRS;
-    id:           DataId;
-    implausible?: boolean;
-    unsupported?: boolean;
+    binary_light_viewable?: string;
+    crs?:                   CRS;
+    default_crs?:           DefaultCRS;
+    id:                     DataId;
+    implausible?:           boolean;
+    unsupported?:           boolean;
 }
 
 export interface CRSAlignParams {
@@ -237,12 +274,14 @@ export interface TargetPoint {
 export interface CRSAlignResponse {
     binary_light_viewable?: string;
     crs?:                   CRS;
+    default_crs?:           DefaultCRS;
     linked?:                CRSAlignResponseLinked[];
 }
 
 export interface CRSAlignResponseLinked {
     binary_light_viewable?: string;
     crs?:                   CRS;
+    default_crs?:           DefaultCRS;
     id:                     DataId;
 }
 
@@ -331,6 +370,7 @@ export interface SaveViewableFileItem {
     binary_light_viewable?: string;
     collection_components?: CollectionComponent[];
     crs?:                   CRS;
+    default_crs?:           DefaultCRS;
     geode_id:               GeodeId;
     geode_object_type:      GeodeObjectType;
     id:                     DataId;
@@ -671,8 +711,10 @@ export interface Schemas {
       readonly edged_curve: (typeof json)["opengeodeweb_back"]["create"]["edged_curve"] & TypedSchema<CreateEdgedCurveParams, CreateEdgedCurveResponse>;
     };
     readonly crs: {
+      readonly set_active: (typeof json)["opengeodeweb_back"]["crs"]["set_active"] & TypedSchema<CRSSetActiveParams, CRSSetActiveResponse>;
       readonly geographic_list: (typeof json)["opengeodeweb_back"]["crs"]["geographic_list"] & TypedSchema<CRSGeographicListParams, CRSGeographicListResponse>;
       readonly fitting_list: (typeof json)["opengeodeweb_back"]["crs"]["fitting_list"] & TypedSchema<CRSFittingListParams, CRSFittingListResponse>;
+      readonly crs_list: (typeof json)["opengeodeweb_back"]["crs"]["crs_list"] & TypedSchema<CRSCRSListParams, CRSCRSListResponse>;
       readonly convert_geographic: (typeof json)["opengeodeweb_back"]["crs"]["convert_geographic"] & TypedSchema<CRSConvertGeographicParams, CRSConvertGeographicResponse>;
       readonly assign_geographic: (typeof json)["opengeodeweb_back"]["crs"]["assign_geographic"] & TypedSchema<CRSAssignGeographicParams, CRSAssignGeographicResponse>;
       readonly align: (typeof json)["opengeodeweb_back"]["crs"]["align"] & TypedSchema<CRSAlignParams, CRSAlignResponse>;

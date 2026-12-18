@@ -8,15 +8,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Third party imports
+import numpy as np
 import pytest
 
 # Local application imports
 from opengeodeweb_microservice.database.data import Data
 
 from opengeodeweb_back import geode_functions, test_utils
+from opengeodeweb_back.background_save import write_native
 from opengeodeweb_back.crs import crs_alignment, crs_functions
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_point_set3d import GeodePointSet3D
+from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 from tests.crs_helpers import (
     LAMBERT,
     active_crs,
@@ -652,7 +655,12 @@ def test_assign_only_plausible(client: FlaskClient) -> None:
     assert body["implausible"] is True
     assert "crs" not in body
     [linked] = body["linked"]
-    assert linked == {"id": plausible_id, "crs": LAMBERT, "implausible": False}
+    assert linked == {
+        "id": plausible_id,
+        "crs": LAMBERT,
+        "default_crs": {"name": "EPSG:2154", "dimension": 3},
+        "implausible": False,
+    }
     # The refused data was not written
     assert active_crs(client, local_id) is None
     assert active_crs(client, plausible_id) == LAMBERT
@@ -750,4 +758,281 @@ def test_assign_linked_skips_data_without_crs_support(client: FlaskClient) -> No
     other_id = create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
     response = client.post(route, json={"id": grid["id"], "linked_ids": [other_id], **LAMBERT})
     assert response.get_json()["unsupported"] is True
-    assert response.get_json()["linked"] == [{"id": other_id, "crs": LAMBERT, "implausible": False}]
+    assert response.get_json()["linked"] == [
+        {
+            "id": other_id,
+            "crs": LAMBERT,
+            "default_crs": {"name": "EPSG:2154", "dimension": 3},
+            "implausible": False,
+        }
+    ]
+
+
+def wire_points(client: FlaskClient, data_id: str) -> list[list[float]]:
+    with client.application.app_context():
+        wire = geode_functions.load_geode_object(data_id)
+    assert isinstance(wire, GeodeWire)
+    points = []
+    for mesh in wire.crs_meshes():
+        manager = mesh.coordinate_reference_system_manager3D()
+        if manager.nb_coordinate_reference_systems() > 0:
+            crs = manager.active_coordinate_reference_system()
+            points.extend(crs.point(vertex) for vertex in range(mesh.nb_vertices()))
+    return [[point.value(i) for i in range(3)] for point in points]
+
+
+def test_convert_well(client: FlaskClient) -> None:
+    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    original = wire_points(client, well["id"])
+    for crs, name in ((UTM, "EPSG:32631"), (LAMBERT, "EPSG:2154")):
+        response = client.post(
+            "/opengeodeweb_back/crs/convert_geographic", json={"id": well["id"], **crs}
+        )
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body["crs"] == crs
+        assert body["default_crs"] == {"name": name, "dimension": 3}
+        assert type(body["binary_light_viewable"]) is str
+        if crs == UTM:
+            converted = wire_points(client, well["id"])
+            assert converted[0] == pytest.approx([452013.623, 5411682.073, 80], abs=1e-2)
+    assert wire_points(client, well["id"]) == pytest.approx(np.array(original), abs=1e-3)
+
+
+def test_assign_well(client: FlaskClient) -> None:
+    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    original = wire_points(client, well["id"])
+    response = client.post(
+        "/opengeodeweb_back/crs/assign_geographic", json={"id": well["id"], **UTM}
+    )
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["crs"] == UTM
+    assert body["default_crs"] == {"name": "EPSG:32631", "dimension": 3}
+    # The viewables name the points after the CRS: they are written again
+    assert type(body["binary_light_viewable"]) is str
+    assert wire_points(client, well["id"]) == original
+
+
+def test_assign_linked_well(client: FlaskClient) -> None:
+    point_set_id = create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
+    [wire] = test_utils.check_save_viewable_file(client, "Wire", "test.og_wire")
+    response = client.post(
+        "/opengeodeweb_back/crs/assign_geographic",
+        json={"id": point_set_id, "linked_ids": [wire["id"]], "only_plausible": True, **LAMBERT},
+    )
+    assert response.status_code == 200
+    # The 3D position of the wire is near the origin, not its measured depths
+    assert response.get_json()["linked"] == [{"id": wire["id"], "implausible": True}]
+
+
+def test_align_linked_wire(client: FlaskClient) -> None:
+    # A re-aligned model restarts from its original coordinates, its wire from the displayed ones:
+    # both must follow the same move
+    [brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
+    [wire] = test_utils.check_save_viewable_file(client, "Wire", "test.og_wire")
+    original = wire_points(client, wire["id"])
+    picked = [{**point, "picked": True} for point in TARGET]
+    other_target = [{"x": 500, "y": 700}, {"x": 500, "y": 720}, {"x": 480, "y": 700}]
+    for source, target in ((SOURCE, TARGET), (picked, other_target), (SOURCE, TARGET)):
+        response = post_align(
+            client,
+            brep["id"],
+            linked_ids=[wire["id"]],
+            source_points=source,
+            target_points=target,
+        )
+        assert response.status_code == 200
+        [linked] = response.get_json()["linked"]
+        assert linked["crs"] == LAMBERT
+        assert linked["default_crs"] == {"name": "EPSG:2154", "dimension": 3}
+    realigned = wire_points(client, wire["id"])
+    [fresh_wire] = test_utils.check_save_viewable_file(client, "Wire", "test.og_wire")
+    response = post_align(client, fresh_wire["id"], source_points=SOURCE, target_points=TARGET)
+    assert response.status_code == 200
+    aligned = wire_points(client, fresh_wire["id"])
+    assert realigned == pytest.approx(np.array(aligned), abs=1e-6)
+    # Only XY move
+    assert [point[2] for point in aligned] == [point[2] for point in original]
+
+
+LIST_ROUTE = "/opengeodeweb_back/crs/list"
+SET_ACTIVE_ROUTE = "/opengeodeweb_back/crs/set_active"
+
+
+def _converted_point_set(client: FlaskClient) -> str:
+    [point_set] = test_utils.check_save_viewable_file(client, "PointSet3D", "test.og_pts3d")
+    client.post("/opengeodeweb_back/crs/assign_geographic", json={"id": point_set["id"], **LAMBERT})
+    client.post("/opengeodeweb_back/crs/convert_geographic", json={"id": point_set["id"], **UTM})
+    data_id: str = point_set["id"]
+    return data_id
+
+
+def test_list_point_set(client: FlaskClient) -> None:
+    [point_set] = test_utils.check_save_viewable_file(client, "PointSet3D", "test.og_pts3d")
+    full_data: test_utils.JsonData = {"id": point_set["id"]}
+    response = client.post(LIST_ROUTE, json=full_data)
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "crs_list": [{"name": "points", "dimension": 3, "active": True}],
+        "default_crs": {"name": "points", "dimension": 3},
+    }
+    test_utils.test_route_wrong_params(client, LIST_ROUTE, full_data)
+
+
+def test_list_after_convert(client: FlaskClient) -> None:
+    point_set_id = _converted_point_set(client)
+    crs_list = client.post(LIST_ROUTE, json={"id": point_set_id}).get_json()["crs_list"]
+    entries = {entry["name"]: entry for entry in crs_list}
+    assert {"EPSG:2154", "EPSG:32631"} <= set(entries)
+    assert entries["EPSG:2154"] == {
+        "name": "EPSG:2154",
+        "dimension": 3,
+        "active": False,
+        "crs_info": LAMBERT,
+    }
+    assert entries["EPSG:32631"] == {
+        "name": "EPSG:32631",
+        "dimension": 3,
+        "active": True,
+        "crs_info": UTM,
+    }
+    assert {entry["dimension"] for entry in crs_list} == {3}
+
+
+def test_set_active(client: FlaskClient) -> None:
+    point_set_id = _converted_point_set(client)
+    full_data: test_utils.JsonData = {"id": point_set_id, "dimension": 3, "crs_name": "EPSG:2154"}
+    response = client.post(SET_ACTIVE_ROUTE, json=full_data)
+    assert response.status_code == 200
+    body = response.get_json()
+    crs_list = client.post(LIST_ROUTE, json={"id": point_set_id}).get_json()["crs_list"]
+    entries = {entry["name"]: entry for entry in crs_list}
+    assert entries["EPSG:2154"]["active"] is True
+    assert entries["EPSG:32631"]["active"] is False
+    # The viewables hold every CRS: the front only shows the activated one
+    assert body == {"default_crs": {"name": "EPSG:2154", "dimension": 3}}
+    assert active_crs(client, point_set_id) == LAMBERT
+    test_utils.test_route_wrong_params(client, SET_ACTIVE_ROUTE, full_data)
+
+
+def test_set_active_already_active(client: FlaskClient) -> None:
+    point_set_id = _converted_point_set(client)
+    listed = client.post(LIST_ROUTE, json={"id": point_set_id}).get_json()
+    response = client.post(
+        SET_ACTIVE_ROUTE, json={"id": point_set_id, "dimension": 3, "crs_name": "EPSG:32631"}
+    )
+    assert response.status_code == 200
+    assert response.get_json()["default_crs"] == listed["default_crs"]
+    assert client.post(LIST_ROUTE, json={"id": point_set_id}).get_json() == listed
+
+
+def test_set_active_errors(client: FlaskClient) -> None:
+    [point_set] = test_utils.check_save_viewable_file(client, "PointSet3D", "test.og_pts3d")
+    response = client.post(
+        SET_ACTIVE_ROUTE, json={"id": point_set["id"], "dimension": 3, "crs_name": "unknown"}
+    )
+    assert response.status_code == 400
+    assert "No 3D CRS named unknown" in response.get_json()["description"]
+    # The name exists, but not among the CRSs of that dimension
+    response = client.post(
+        SET_ACTIVE_ROUTE, json={"id": point_set["id"], "dimension": 1, "crs_name": "points"}
+    )
+    assert response.status_code == 400
+    response = client.post(
+        SET_ACTIVE_ROUTE, json={"id": point_set["id"], "dimension": 4, "crs_name": "points"}
+    )
+    assert response.status_code == 400
+
+    [grid] = test_utils.check_save_viewable_file(client, "LightRegularGrid3D", "test.og_lrgd3d")
+    assert client.post(LIST_ROUTE, json={"id": grid["id"]}).status_code == 400
+    assert client.post(LIST_ROUTE, json={"id": "0" * 32}).status_code == 404
+
+
+def test_list_model_union(client: FlaskClient) -> None:
+    [brep] = test_utils.check_save_viewable_file(client, "BRep", "cube.og_brep")
+    brep_id = brep["id"]
+    # Components may hold different CRSs: one corner lacks the "local" CRS
+    with client.application.app_context():
+        data, geode_object = crs_functions.load_crs_object(brep_id)
+        assert isinstance(geode_object, GeodeBRep)
+        identity = frame((0, 0), (1, 0), (0, 1))
+        geode_object.create_crs(
+            "local",
+            crs_alignment.coordinate_system(identity),
+            crs_alignment.coordinate_system(identity),
+        )
+        # Creating a CRS activates it
+        geode_object.set_active_crs_of_dimension("points", 3)
+        corner = next(iter(geode_object.brep.corners()))
+        geode_object.builder().corner_mesh_builder(
+            corner
+        ).main_coordinate_reference_system_manager_builder().delete_coordinate_reference_system(
+            "local"
+        )
+        write_native(geode_object, geode_functions.data_file_path(brep_id, data.native_file))
+
+    crs_list = client.post(LIST_ROUTE, json={"id": brep_id}).get_json()["crs_list"]
+    assert {"name": "local", "dimension": 3, "active": False} in crs_list
+    response = client.post(
+        SET_ACTIVE_ROUTE, json={"id": brep_id, "dimension": 3, "crs_name": "local"}
+    )
+    assert response.status_code == 200
+    crs_list = client.post(LIST_ROUTE, json={"id": brep_id}).get_json()["crs_list"]
+    # The corner without "local" keeps "points" active
+    assert {"name": "local", "dimension": 3, "active": True} in crs_list
+    assert {"name": "points", "dimension": 3, "active": False} in crs_list
+
+
+def test_list_well(client: FlaskClient) -> None:
+    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    # The project takes this CRS
+    assert well["crs"] == LAMBERT
+    assert well["default_crs"] == {"name": "position_3D", "dimension": 3}
+    body = client.post(LIST_ROUTE, json={"id": well["id"]}).get_json()
+    assert body["crs_list"] == [
+        {"name": "position_3D", "dimension": 3, "active": True, "crs_info": LAMBERT},
+        {"name": "points", "dimension": 1, "active": True},
+    ]
+    assert body["default_crs"] == {"name": "position_3D", "dimension": 3}
+    # Any dimension can be activated: the front shows it, the default CRS keeps its rule
+    response = client.post(
+        SET_ACTIVE_ROUTE, json={"id": well["id"], "dimension": 1, "crs_name": "points"}
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"default_crs": {"name": "position_3D", "dimension": 3}}
+
+
+def test_georeference_only_1d_crs(client: FlaskClient) -> None:
+    [well] = test_utils.check_save_viewable_file(client, "Well", "test.og_well")
+    with client.application.app_context():
+        data, geode_object = crs_functions.load_crs_object(well["id"])
+        geode_object.delete_crs("position_3D")
+        write_native(geode_object, geode_functions.data_file_path(well["id"], data.native_file))
+    for route in ("assign_geographic", "convert_geographic"):
+        response = client.post(f"/opengeodeweb_back/crs/{route}", json={"id": well["id"], **UTM})
+        assert response.status_code == 400
+        assert "no 2D or 3D CRS" in response.get_json()["description"]
+    # Linked to another data, it is left as it is instead of failing the batch
+    [point_set] = test_utils.check_save_viewable_file(client, "PointSet3D", "test.og_pts3d")
+    response = client.post(
+        "/opengeodeweb_back/crs/assign_geographic",
+        json={"id": point_set["id"], "linked_ids": [well["id"]], **LAMBERT},
+    )
+    assert response.status_code == 200
+    assert response.get_json()["linked"] == [{"id": well["id"], "unsupported": True}]
+    response = client.post("/opengeodeweb_back/crs/active", json={"id": well["id"]})
+    assert response.get_json() == {"crs_name": "points"}
+
+
+def test_default_crs_in_data_response(client: FlaskClient) -> None:
+    [point_set] = test_utils.check_save_viewable_file(client, "PointSet3D", "test.og_pts3d")
+    assert point_set["default_crs"] == {"name": "points", "dimension": 3}
+    response = client.post(
+        "/opengeodeweb_back/crs/assign_geographic", json={"id": point_set["id"], **LAMBERT}
+    )
+    assert response.get_json()["default_crs"] == {"name": "EPSG:2154", "dimension": 3}
+    response = client.post(
+        "/opengeodeweb_back/crs/convert_geographic", json={"id": point_set["id"], **UTM}
+    )
+    assert response.get_json()["default_crs"] == {"name": "EPSG:32631", "dimension": 3}

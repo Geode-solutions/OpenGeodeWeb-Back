@@ -92,6 +92,9 @@
       "crs": {
         "title": "CRS"
       },
+      "default_crs": {
+        "title": "DefaultCRS"
+      },
       "linked": {
         "type": "array",
         "items": {
@@ -105,6 +108,9 @@
             },
             "crs": {
               "title": "CRS"
+            },
+            "default_crs": {
+              "title": "DefaultCRS"
             }
           },
           "required": [
