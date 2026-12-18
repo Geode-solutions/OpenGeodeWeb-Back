@@ -183,7 +183,8 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "PhysicalProblem"
               ]
             },
             "viewable_file": {
@@ -444,7 +445,8 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "PhysicalProblem"
               ]
             },
             "viewable_file": {
@@ -719,7 +721,8 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "PhysicalProblem"
               ]
             },
             "viewable_file": {
@@ -961,7 +964,8 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "PhysicalProblem"
               ]
             },
             "viewable_file": {
@@ -1249,7 +1253,8 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "PhysicalProblem"
               ]
             },
             "viewable_file": {
@@ -1440,7 +1445,8 @@
               "CrossSection",
               "ImplicitStructuralModel",
               "ImplicitCrossSection",
-              "HorizonStack3D"
+              "HorizonStack3D",
+              "PhysicalProblem"
             ]
           }
         },
@@ -2399,7 +2405,8 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "PhysicalProblem"
           ]
         },
         "filename": {
@@ -2475,7 +2482,8 @@
                     "CrossSection",
                     "ImplicitStructuralModel",
                     "ImplicitCrossSection",
-                    "HorizonStack3D"
+                    "HorizonStack3D",
+                    "PhysicalProblem"
                   ]
                 },
                 "viewable_file": {
@@ -3757,7 +3765,8 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "PhysicalProblem"
           ]
         },
         "filename": {
@@ -3827,7 +3836,8 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "PhysicalProblem"
           ]
         }
       },
@@ -3869,7 +3879,8 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "PhysicalProblem"
               ]
             }
           },
@@ -3904,7 +3915,8 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "PhysicalProblem"
               ]
             }
           }
@@ -4093,7 +4105,8 @@
             "CrossSection",
             "ImplicitStructuralModel",
             "ImplicitCrossSection",
-            "HorizonStack3D"
+            "HorizonStack3D",
+            "PhysicalProblem"
           ]
         },
         "filename": {
@@ -4355,7 +4368,8 @@
                 "CrossSection",
                 "ImplicitStructuralModel",
                 "ImplicitCrossSection",
-                "HorizonStack3D"
+                "HorizonStack3D",
+                "PhysicalProblem"
               ]
             }
           }
