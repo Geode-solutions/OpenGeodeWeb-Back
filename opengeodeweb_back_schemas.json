@@ -1528,7 +1528,8 @@
               "CrossSection",
               "ImplicitStructuralModel",
               "ImplicitCrossSection",
-              "HorizonStack3D"
+              "HorizonStack3D",
+              "PhysicalProblem"
             ]
           },
           "ids": {
