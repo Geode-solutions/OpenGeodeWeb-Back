@@ -20,6 +20,7 @@ from opengeodeweb_back.crs.crs_functions import (
     georeferenced_managers,
     original_coordinates,
 )
+from opengeodeweb_back.geode_objects.crs_coordinates import manager_dimension
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -138,7 +139,9 @@ def _restart_alignment(geode_object: CrsGeodeObject) -> bool:
         return False
     if not has_original_coordinates(geode_object):
         return True
-    geode_object.set_active_crs(ORIGINAL_CRS)
+    geode_object.set_active_crs_of_dimension(
+        ORIGINAL_CRS, manager_dimension(geode_object.crs_manager())
+    )
     _delete_other_crs(geode_object, ORIGINAL_CRS)
     return False
 

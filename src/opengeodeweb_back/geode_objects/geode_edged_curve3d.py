@@ -121,10 +121,6 @@ class GeodeEdgedCurve3D(GeodeGraph):
         crs_builder = self.builder().main_coordinate_reference_system_manager_builder()
         delete_crs_with_coordinates(self.edged_curve, crs_builder, crs_name)
 
-    def set_active_crs(self, crs_name: str) -> None:
-        crs_builder = self.builder().main_coordinate_reference_system_manager_builder()
-        crs_builder.set_active_coordinate_reference_system(crs_name)
-
     def set_active_crs_of_dimension(self, crs_name: str, dimension: int) -> None:
         set_active_crs_of_dimension(self.edged_curve, self.builder(), crs_name, dimension)
 

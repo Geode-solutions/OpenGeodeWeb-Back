@@ -163,9 +163,6 @@ class GeodeWire(GeodeModel):
         meshes.extend(line.mesh() for line in self.wire.lines())
         return meshes
 
-    def set_active_crs(self, crs_name: str) -> None:
-        self.set_active_crs_of_dimension(crs_name, 3)
-
     def set_active_crs_of_dimension(self, crs_name: str, dimension: int) -> None:
         for mesh, mesh_builder in self._mesh_builders():
             set_active_crs_of_dimension(mesh, mesh_builder, crs_name, dimension)
@@ -202,6 +199,9 @@ class GeodeWire(GeodeModel):
         coordinates before the move are not kept.
         """
         del crs_name
+        # The same frame moves nothing: an identity copy is all the other objects would keep
+        if input_crs.string() == output_crs.string():
+            return
         for mesh, mesh_builder in self._mesh_builders():
             if mesh.coordinate_reference_system_manager3D().nb_coordinate_reference_systems() == 0:
                 continue

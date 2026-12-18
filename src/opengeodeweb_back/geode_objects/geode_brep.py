@@ -175,11 +175,6 @@ class GeodeBRep(GeodeModel):
             crs_builder = mesh_builder.main_coordinate_reference_system_manager_builder()
             delete_crs_with_coordinates(mesh, crs_builder, crs_name)
 
-    def set_active_crs(self, crs_name: str) -> None:
-        for _, mesh_builder in self._mesh_builders():
-            crs_builder = mesh_builder.main_coordinate_reference_system_manager_builder()
-            crs_builder.set_active_coordinate_reference_system(crs_name)
-
     def set_active_crs_of_dimension(self, crs_name: str, dimension: int) -> None:
         for mesh, mesh_builder in self._mesh_builders():
             set_active_crs_of_dimension(mesh, mesh_builder, crs_name, dimension)
