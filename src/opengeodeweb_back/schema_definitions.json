@@ -173,7 +173,8 @@
       "CrossSection",
       "ImplicitStructuralModel",
       "ImplicitCrossSection",
-      "HorizonStack3D"
+      "HorizonStack3D",
+      "PhysicalProblem"
     ]
   },
   "GeodeObjectType": {
@@ -204,7 +205,8 @@
       "CrossSection",
       "ImplicitStructuralModel",
       "ImplicitCrossSection",
-      "HorizonStack3D"
+      "HorizonStack3D",
+      "PhysicalProblem"
     ]
   },
   "GeodePointMeshType": {
