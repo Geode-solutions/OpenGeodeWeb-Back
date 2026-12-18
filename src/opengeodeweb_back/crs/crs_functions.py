@@ -218,20 +218,27 @@ def _overlaps(
     return longitudes[1] >= west or longitudes[0] <= east
 
 
+def xy_bounds(geode_object: CrsGeodeObject) -> tuple[float, float, float, float] | None:
+    """(x_min, y_min, x_max, y_max) of the data, None without any finite coordinate."""
+    # Empty meshes, like blocks of a model built from surfaces, have no bounding box
+    boxes = [mesh.bounding_box() for mesh in geode_object.crs_meshes() if mesh.nb_vertices() > 0]
+    if not boxes:
+        return None
+    bounds = (
+        min(box.min().value(0) for box in boxes),
+        min(box.min().value(1) for box in boxes),
+        max(box.max().value(0) for box in boxes),
+        max(box.max().value(1) for box in boxes),
+    )
+    return bounds if all(math.isfinite(value) for value in bounds) else None
+
+
 def coordinates_implausible(
     geode_object: CrsGeodeObject, info: og_geosciences.GeographicCoordinateSystemInfo
 ) -> bool:
     """Whether the data XY extent, read in info, misses the area where info is used."""
-    # Empty meshes, like blocks of a model built from surfaces, have no bounding box
-    boxes = [mesh.bounding_box() for mesh in geode_object.crs_meshes() if mesh.nb_vertices() > 0]
-    # Without mesh, the infinite bounds below mark the data as implausible
-    bounds = (
-        min((box.min().value(0) for box in boxes), default=math.inf),
-        min((box.min().value(1) for box in boxes), default=math.inf),
-        max((box.max().value(0) for box in boxes), default=math.inf),
-        max((box.max().value(1) for box in boxes), default=math.inf),
-    )
-    if not all(math.isfinite(value) for value in bounds):
+    bounds = xy_bounds(geode_object)
+    if bounds is None:
         return True
     try:
         corners = convert_xy_corners(bounds, info, WGS84)

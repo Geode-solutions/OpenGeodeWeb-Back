@@ -64,6 +64,7 @@ export interface MapElement {
 }
 
 export interface CreatePolygonalSurfaceParams {
+    crs?:     CRS;
     name:     string;
     points:   Point3D[];
     polygons: Array<number[]>;
@@ -86,6 +87,7 @@ export interface CreatePolygonalSurfaceResponse {
 }
 
 export interface CreatePointSetParams {
+    crs?:   CRS;
     name:   string;
     points: Point3D[];
 }
@@ -129,6 +131,7 @@ export interface CreateHorizonStackResponse {
 }
 
 export interface CreateEdgedCurveParams {
+    crs?:   CRS;
     edges:  Array<number[]>;
     name:   string;
     points: Point3D[];
@@ -156,6 +159,15 @@ export interface CRSGeographicListParams {
 
 export interface CRSGeographicListResponse {
     crs_list: CRS[];
+}
+
+export interface CRSFittingListParams {
+    geode_object_type: GeodeObjectType;
+    ids:               DataId[];
+}
+
+export interface CRSFittingListResponse {
+    crs_list?: CRS[];
 }
 
 export interface CRSConvertGeographicParams {
@@ -660,6 +672,7 @@ export interface Schemas {
     };
     readonly crs: {
       readonly geographic_list: (typeof json)["opengeodeweb_back"]["crs"]["geographic_list"] & TypedSchema<CRSGeographicListParams, CRSGeographicListResponse>;
+      readonly fitting_list: (typeof json)["opengeodeweb_back"]["crs"]["fitting_list"] & TypedSchema<CRSFittingListParams, CRSFittingListResponse>;
       readonly convert_geographic: (typeof json)["opengeodeweb_back"]["crs"]["convert_geographic"] & TypedSchema<CRSConvertGeographicParams, CRSConvertGeographicResponse>;
       readonly assign_geographic: (typeof json)["opengeodeweb_back"]["crs"]["assign_geographic"] & TypedSchema<CRSAssignGeographicParams, CRSAssignGeographicResponse>;
       readonly align: (typeof json)["opengeodeweb_back"]["crs"]["align"] & TypedSchema<CRSAlignParams, CRSAlignResponse>;
