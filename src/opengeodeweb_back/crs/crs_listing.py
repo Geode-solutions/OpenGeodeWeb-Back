@@ -25,28 +25,30 @@ DIMENSIONS = (3, 2, 1)
 def crs_entries(geode_object: CrsGeodeObject) -> list[dict[str, Any]]:
     """Every CRS of the data by dimension, union over its meshes: model components may differ.
 
-    A CRS is active when it is the active one of its dimension on every mesh holding it.
+    The active CRS of a dimension is the one active on most meshes, as for default_crs.
     """
+    meshes = geode_object.crs_meshes()
+    active_names = {dimension: _active_name(meshes, dimension) for dimension in DIMENSIONS}
     entries: dict[tuple[int, str], dict[str, Any]] = {}
-    for mesh in geode_object.crs_meshes():
+    for mesh in meshes:
         for dimension in DIMENSIONS:
             manager = crs_manager_of_dimension(mesh, dimension)
-            if manager.nb_coordinate_reference_systems() == 0:
-                continue
-            active_name = manager.active_coordinate_reference_system_name()
             for name in manager.coordinate_reference_system_names():
-                entry = entries.get((dimension, name))
-                if entry is None:
-                    entry = {"name": name, "dimension": dimension, "active": True}
-                    info = crs_geographic_info(manager.find_coordinate_reference_system(name))
-                    if info is not None:
-                        entry["crs_info"] = {
-                            "authority": info.authority,
-                            "code": info.code,
-                            "name": info.name,
-                        }
-                    entries[dimension, name] = entry
-                entry["active"] = entry["active"] and name == active_name
+                if (dimension, name) in entries:
+                    continue
+                entry: dict[str, Any] = {
+                    "name": name,
+                    "dimension": dimension,
+                    "active": name == active_names[dimension],
+                }
+                info = crs_geographic_info(manager.find_coordinate_reference_system(name))
+                if info is not None:
+                    entry["crs_info"] = {
+                        "authority": info.authority,
+                        "code": info.code,
+                        "name": info.name,
+                    }
+                entries[dimension, name] = entry
     return [entries[key] for key in sorted(entries, key=lambda key: (-key[0], key[1]))]
 
 

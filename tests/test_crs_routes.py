@@ -923,7 +923,7 @@ def test_list_model_union(client: FlaskClient) -> None:
             crs_alignment.coordinate_system(identity),
         )
         # Creating a CRS activates it
-        geode_object.set_active_crs("points")
+        geode_object.set_active_crs_of_dimension("points", 3)
         corner = next(iter(geode_object.brep.corners()))
         geode_object.builder().corner_mesh_builder(
             corner
@@ -955,12 +955,12 @@ def test_list_well(client: FlaskClient) -> None:
         {"name": "points", "dimension": 1, "active": True},
     ]
     assert body["default_crs"] == {"name": "position_3D", "dimension": 3}
-    # Any dimension can be shown
+    # Any dimension can be activated: the front shows it, the default CRS keeps its rule
     response = client.post(
         SET_ACTIVE_ROUTE, json={"id": well["id"], "dimension": 1, "crs_name": "points"}
     )
     assert response.status_code == 200
-    assert response.get_json() == {"default_crs": {"name": "points", "dimension": 1}}
+    assert response.get_json() == {"default_crs": {"name": "position_3D", "dimension": 3}}
 
 
 def test_georeference_only_1d_crs(client: FlaskClient) -> None:
@@ -973,6 +973,16 @@ def test_georeference_only_1d_crs(client: FlaskClient) -> None:
         response = client.post(f"/opengeodeweb_back/crs/{route}", json={"id": well["id"], **UTM})
         assert response.status_code == 400
         assert "no 2D or 3D CRS" in response.get_json()["description"]
+    # Linked to another data, it is left as it is instead of failing the batch
+    [point_set] = test_utils.check_save_viewable_file(client, "PointSet3D", "test.og_pts3d")
+    response = client.post(
+        "/opengeodeweb_back/crs/assign_geographic",
+        json={"id": point_set["id"], "linked_ids": [well["id"]], **LAMBERT},
+    )
+    assert response.status_code == 200
+    assert response.get_json()["linked"] == [{"id": well["id"], "unsupported": True}]
+    response = client.post("/opengeodeweb_back/crs/active", json={"id": well["id"]})
+    assert response.get_json() == {"crs_name": "points"}
 
 
 def test_default_crs_in_data_response(client: FlaskClient) -> None:

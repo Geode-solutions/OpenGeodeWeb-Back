@@ -12,9 +12,10 @@ from opengeodeweb_back import geode_functions, utils_functions
 from opengeodeweb_back.crs import crs_alignment, crs_assignment, crs_listing
 from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import (
-    CRS_GEODE_OBJECTS,
+    active_crs,
+    check_not_linked_to_itself,
     geographic_coordinate_systems,
-    geographic_info,
+    georeferenceable,
     known_info,
     linked_objects,
     load_crs_object,
@@ -59,6 +60,13 @@ def _saved_response(data_id: str, data: Data, geode_object: CrsGeodeObject) -> d
     )
 
 
+def _linked_responses(linked: list[tuple[str, Data, CrsGeodeObject]]) -> list[dict[str, Any]]:
+    return [
+        {"id": linked_id, **_saved_response(linked_id, linked_data, linked_object)}
+        for linked_id, linked_data, linked_object in linked
+    ]
+
+
 @typed_route(routes, schemas.geographic_list_route)
 def geographic_list(params: schemas.GeographicList) -> schemas.GeographicListResponse:
     geode_object = geode_functions.geode_object_from_string(params.geode_object_type)
@@ -71,22 +79,13 @@ def geographic_list(params: schemas.GeographicList) -> schemas.GeographicListRes
 
 @typed_route(routes, schemas.active_route)
 def active(params: schemas.Active) -> schemas.ActiveResponse:
-    geode_object = geode_functions.load_geode_object(params.id)
-    if not isinstance(geode_object, CRS_GEODE_OBJECTS):
-        flask.abort(400, f"{params.id} does not support coordinate reference systems")
-    try:
-        crs_manager = geode_object.crs_manager()
-    except CrsError:
-        # Only 1D CRSs, which are never geographic
-        default = crs_listing.default_crs(geode_object)
-        return schemas.ActiveResponse(crs_name=default["name"] if default is not None else "")
-    info = geographic_info(crs_manager)
-    crs_info = (
-        None if info is None else CRS(authority=info.authority, code=info.code, name=info.name)
-    )
+    with _bad_request():
+        _, geode_object = load_crs_object(params.id)
+    default = crs_listing.default_crs(geode_object)
+    info = active_crs(geode_object)
     return schemas.ActiveResponse(
-        crs_name=crs_manager.active_coordinate_reference_system_name(),
-        crs_info=crs_info,
+        crs_name=default["name"] if default is not None else "",
+        crs_info=None if info is None else CRS(**info),
     )
 
 
@@ -108,9 +107,10 @@ def set_active(params: schemas.SetActive) -> schemas.SetActiveResponse:
         data, geode_object = load_crs_object(params.id)
         crs_listing.set_active(geode_object, params.dimension, params.crs_name)
         crs_assignment.save_native(params.id, data, geode_object)
-    # The viewables hold every CRS: the viewer shows the activated one without new ones
+    # The viewables hold every CRS: the viewer shows the activated one without new ones.
+    # The default CRS keeps its rule: the activated CRS is shown by the front
     return schemas.SetActiveResponse.from_dict(
-        {"default_crs": {"name": params.crs_name, "dimension": params.dimension}}
+        {"default_crs": crs_listing.default_crs(geode_object)}
     )
 
 
@@ -118,16 +118,21 @@ def set_active(params: schemas.SetActive) -> schemas.SetActiveResponse:
 def assign_geographic(params: schemas.AssignGeographic) -> schemas.AssignGeographicResponse:
     linked_ids = params.linked_ids or []
     with _bad_request():
-        if params.id in linked_ids:
-            msg = "The data cannot also be linked to itself"
-            raise CrsError(msg)
+        check_not_linked_to_itself(params.id, linked_ids)
         # Data that cannot hold a CRS, like grids, are left as they are instead of failing the batch
         unsupported = {data_id for data_id in [params.id, *linked_ids] if not supports_crs(data_id)}
-        targets = [
+        loaded = [
             (data_id, *load_crs_object(data_id))
             for data_id in [params.id, *linked_ids]
             if data_id not in unsupported
         ]
+        # So are linked data with 1D CRSs only: the main data reports why it cannot be georeferenced
+        unsupported.update(
+            data_id
+            for data_id, _, geode_object in loaded
+            if data_id != params.id and not georeferenceable(geode_object)
+        )
+        targets = [target for target in loaded if target[0] not in unsupported]
         entries = (
             crs_assignment.assign_all(
                 targets, params.authority, params.code, only_plausible=bool(params.only_plausible)
@@ -153,10 +158,7 @@ def convert_geographic(params: schemas.ConvertGeographic) -> schemas.ConvertGeog
             crs_assignment.convert(linked_object, params.authority, params.code)
     response = _saved_response(params.id, data, geode_object)
     if linked:
-        response["linked"] = [
-            {"id": linked_id, **_saved_response(linked_id, linked_data, linked_object)}
-            for linked_id, linked_data, linked_object in linked
-        ]
+        response["linked"] = _linked_responses(linked)
     return schemas.ConvertGeographicResponse.from_dict(response)
 
 
@@ -198,8 +200,5 @@ def align(params: schemas.Align) -> schemas.AlignResponse:
             crs_alignment.apply_alignment(linked_object, linked_alignment)
     response = _saved_response(params.id, data, geode_object)
     if linked:
-        response["linked"] = [
-            {"id": linked_id, **_saved_response(linked_id, linked_data, linked_object)}
-            for linked_id, linked_data, linked_object in linked
-        ]
+        response["linked"] = _linked_responses(linked)
     return schemas.AlignResponse.from_dict(response)
