@@ -25,6 +25,8 @@ from opengeodeweb_back.geode_objects.crs_coordinates import (
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_edged_curve2d import GeodeEdgedCurve2D
 from opengeodeweb_back.geode_objects.geode_edged_curve3d import GeodeEdgedCurve3D
+from opengeodeweb_back.geode_objects.geode_light_regular_grid2d import GeodeLightRegularGrid2D
+from opengeodeweb_back.geode_objects.geode_light_regular_grid3d import GeodeLightRegularGrid3D
 from opengeodeweb_back.geode_objects.geode_point_set2d import GeodePointSet2D
 from opengeodeweb_back.geode_objects.geode_point_set3d import GeodePointSet3D
 from opengeodeweb_back.geode_objects.geode_section import GeodeSection
@@ -133,12 +135,40 @@ def crs_geographic_info(
     return None
 
 
+def grid_geographic_info(
+    grid: GeodeLightRegularGrid2D | GeodeLightRegularGrid3D,
+) -> og_geosciences.GeographicCoordinateSystemInfo | None:
+    """The geographic info of the active grid CRS, None when it is not geographic.
+
+    Light regular grids hold their CRS in a grid CRS manager, not in a mesh CRS manager.
+    """
+    manager = grid.light_regular_grid.grid_coordinate_reference_system_manager()
+    if not manager.active_coordinate_reference_system_name():
+        return None
+    crs = manager.active_coordinate_reference_system()
+    if isinstance(
+        crs,
+        og_geosciences.GeographicGridCoordinateSystem2D
+        | og_geosciences.GeographicGridCoordinateSystem3D,
+    ):
+        return crs.info()
+    return None
+
+
+def _active_geographic_info(
+    geode_object: GeodeObject,
+) -> og_geosciences.GeographicCoordinateSystemInfo | None:
+    if isinstance(geode_object, GeodeLightRegularGrid2D | GeodeLightRegularGrid3D):
+        return grid_geographic_info(geode_object)
+    if isinstance(geode_object, CRS_GEODE_OBJECTS):
+        return geographic_info(geode_object.crs_manager())
+    return None
+
+
 def active_crs(geode_object: GeodeObject) -> dict[str, str] | None:
     """{authority, code, name} of the active geographic CRS, None otherwise."""
-    if not isinstance(geode_object, CRS_GEODE_OBJECTS):
-        return None
     try:
-        info = geographic_info(geode_object.crs_manager())
+        info = _active_geographic_info(geode_object)
     except (CrsError, ValueError, RuntimeError) as error:
         # The CRS is extra information: a data with 1D CRSs only, a model without component
         # mesh, or a CRS the geosciences library cannot read, must not fail the data response
