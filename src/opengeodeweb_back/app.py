@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import flask
 import flask_cors  # type: ignore[import-untyped]
+import waitress
 from flask import Flask, Response
 from flask_cors import cross_origin
 from opengeodeweb_microservice.database import connection
@@ -30,6 +31,10 @@ logger = logging.getLogger(__name__)
 
 # Below nginx's default 60 s proxy_read_timeout, which closes idle streams
 EVENTS_KEEP_ALIVE_SECONDS = 15
+
+# Each open /events stream holds a thread for as long as it stays connected: waitress's
+# Default of 4 would leave no thread for the other requests with a few tabs open
+SERVER_THREADS = 16
 
 
 def _register_request_hooks(app: flask.Flask) -> None:
@@ -294,12 +299,23 @@ def run_server(app: Flask) -> None:
     logger.info("Database initialized at: %s", db_path)
 
     flask_cors.CORS(app, origins=args.allowed_origins)
-    app.run(
-        debug=app.config.get("FLASK_DEBUG"),
-        host=app.config.get("HOST"),
-        port=app.config.get("PORT"),
-        ssl_context=app.config.get("SSL"),
-    )
+    # Werkzeug's server is for development only: it reloads on code changes and shows the
+    # Debugger. Waitress keeps its threads in a single process, as the event stream and the
+    # Request counters of kill_task live in this process's memory
+    if app.config.get("FLASK_DEBUG"):
+        app.run(
+            debug=True,
+            host=app.config.get("HOST"),
+            port=app.config.get("PORT"),
+            ssl_context=app.config.get("SSL"),
+        )
+    else:
+        waitress.serve(
+            app,
+            host=app.config.get("HOST"),
+            port=app.config.get("PORT"),
+            threads=SERVER_THREADS,
+        )
 
 
 def run_opengeodeweb_back() -> None:
