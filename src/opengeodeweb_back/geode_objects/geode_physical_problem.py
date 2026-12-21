@@ -18,7 +18,12 @@ if TYPE_CHECKING:
 
 
 class GeodePhysicalProblem(GeodeModel):
-    """Physical problem of a simulation, set up on a model: not viewable, it has no components."""
+    """Physical problem of a simulation, set up on a model: not viewable, it has no components.
+
+    It subclasses GeodeModel, like GeodeHorizonStack3D: the database only knows the image, mesh
+    and model viewer types, and its type is listed among the model types. The overrides below
+    give the empty values of a model without components.
+    """
 
     physical_problem: og_geosciences.PhysicalProblem
 
@@ -40,6 +45,8 @@ class GeodePhysicalProblem(GeodeModel):
     @override
     @classmethod
     def is_3d(cls) -> bool:
+        # It has no geometry: only the coordinate system routes read it, and it has none.
+        # It is set up on a BRep, a 3D model, hence True.
         return True
 
     @override
