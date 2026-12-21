@@ -7,6 +7,7 @@ import geode_viewables as viewables
 
 # Third party imports
 import opengeode as og
+import opengeode_geosciences as og_geosciences
 
 # Local application imports
 from .geode_grid3d import GeodeGrid3D
@@ -100,3 +101,18 @@ class GeodeLightRegularGrid3D(GeodeGrid3D):
     @override
     def cell_attribute_manager(self) -> og.AttributeManager:
         return self.light_regular_grid.cell_attribute_manager()
+
+    def grid_crs_manager(self) -> og.GridCoordinateReferenceSystemManager3D:
+        return self.light_regular_grid.grid_coordinate_reference_system_manager()
+
+    def set_active_grid_crs(self, crs_name: str) -> None:
+        og.GridCoordinateReferenceSystemManagerBuilder3D(
+            self.light_regular_grid
+        ).set_active_coordinate_reference_system(crs_name)
+
+    def convert_grid_crs(
+        self, crs_name: str, info: og_geosciences.GeographicCoordinateSystemInfo
+    ) -> None:
+        og_geosciences.convert_light_regular_grid_coordinate_reference_system3D(
+            self.light_regular_grid, crs_name, info
+        )

@@ -92,7 +92,7 @@ def test_fitting_list_fits_every_data(client: FlaskClient) -> None:
 
     assert "2154" in codes([france_id])
     assert codes([new_zealand_id, france_id]) == codes([new_zealand_id]) & codes([france_id])
-    # A grid cannot hold a CRS: left out, and alone it cannot be checked
+    # A grid cannot be assigned a CRS: left out, and alone it cannot be checked
     assert codes([new_zealand_id, grid["id"]]) == codes([new_zealand_id])
     assert fitting_list(client, [grid["id"]]) is None
 
@@ -151,7 +151,7 @@ def test_crs_errors(client: FlaskClient) -> None:
     grid_id = grid["id"]
     response = client.post(active_route, json={"id": grid_id})
     assert response.status_code == 400
-    # Assigning leaves a data that cannot hold a CRS as it is, like a linked one
+    # Assigning leaves a data that cannot be assigned a CRS as it is, like a linked one
     response = client.post(assign_route, json={"id": grid_id, **LAMBERT})
     assert response.status_code == 200
     assert response.get_json() == {"unsupported": True}
@@ -747,7 +747,7 @@ def test_assign_and_convert_linked_errors(client: FlaskClient) -> None:
 def test_assign_linked_skips_data_without_crs_support(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/crs/assign_geographic"
     point_set_id = create_point_set(client, [{"x": 650000, "y": 6860000, "z": 0}])
-    # A grid cannot hold a CRS: a batch of mixed data is assigned without it
+    # A grid cannot be assigned a CRS: a batch of mixed data is assigned without it
     [grid] = test_utils.check_save_viewable_file(client, "LightRegularGrid3D", "test.og_lrgd3d")
     response = client.post(route, json={"id": point_set_id, "linked_ids": [grid["id"]], **LAMBERT})
     assert response.status_code == 200

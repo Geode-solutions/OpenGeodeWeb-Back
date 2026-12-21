@@ -140,3 +140,12 @@ def delete_active_grid_crs(grid: GeodeLightRegularGrid2D | GeodeLightRegularGrid
         og.GridCoordinateReferenceSystemManagerBuilder3D(
             grid.light_regular_grid
         ).delete_coordinate_reference_system(name)
+
+
+def grid_origin(client: FlaskClient, data_id: str) -> list[float]:
+    """The origin of the stored grid, in its active grid CRS."""
+    with client.application.app_context():
+        geode_object = geode_functions.load_geode_object(data_id)
+    assert isinstance(geode_object, GeodeLightRegularGrid3D)
+    origin = geode_object.light_regular_grid.grid_coordinate_system().origin()
+    return [origin.value(0), origin.value(1), origin.value(2)]
