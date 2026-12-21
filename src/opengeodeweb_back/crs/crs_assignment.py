@@ -14,6 +14,7 @@ from opengeodeweb_back import geode_functions, utils_functions
 from opengeodeweb_back.background_save import wait_saved, write_native
 from opengeodeweb_back.crs.crs_error import CrsError
 from opengeodeweb_back.crs.crs_functions import (
+    GRID_GEODE_OBJECTS,
     ORIGINAL_CRS,
     active_crs,
     coordinate_system,
@@ -21,25 +22,37 @@ from opengeodeweb_back.crs.crs_functions import (
     geographic_info,
     georeferenced_managers,
     georeferences_the_points,
+    grid_geographic_info,
     known_info,
 )
 from opengeodeweb_back.crs.crs_listing import default_crs
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import opengeode_geosciences as og_geosciences
     from opengeodeweb_microservice.database.data import Data
 
-    from opengeodeweb_back.crs.crs_functions import CrsGeodeObject
+    from opengeodeweb_back.crs.crs_functions import (
+        ConvertibleGeodeObject,
+        CrsGeodeObject,
+        GridGeodeObject,
+    )
 
 logger = logging.getLogger(__name__)
 
 
-def prepare_crs_name(geode_object: CrsGeodeObject, crs_name: str) -> None:
-    crs_manager = geode_object.crs_manager()
-    info = geographic_info(crs_manager)
-    if info is not None and info.authority_code() == crs_name:
+def _check_not_active(
+    active: og_geosciences.GeographicCoordinateSystemInfo | None, crs_name: str
+) -> None:
+    if active is not None and active.authority_code() == crs_name:
         msg = f"{crs_name} is already the active CRS"
         raise CrsError(msg)
+
+
+def prepare_crs_name(geode_object: CrsGeodeObject, crs_name: str) -> None:
+    crs_manager = geode_object.crs_manager()
+    _check_not_active(geographic_info(crs_manager), crs_name)
     # A registered inactive CRS may hold coordinates derived from an outdated label: recompute it
     if crs_manager.coordinate_reference_system_exists(crs_name):
         geode_object.delete_crs(crs_name)
@@ -124,17 +137,45 @@ def save_native(data_id: str, data: Data, geode_object: CrsGeodeObject) -> None:
     write_native(geode_object, geode_functions.data_file_path(data_id, data.native_file))
 
 
-def convert(geode_object: CrsGeodeObject, authority: str, code: str) -> None:
-    if geographic_info(geode_object.crs_manager()) is None:
-        msg = "Assign a geographic CRS before converting"
-        raise CrsError(msg)
-    info = known_info(geode_object, authority, code)
-    prepare_crs_name(geode_object, info.authority_code())
+def _run_conversion(conversion: Callable[[], None], crs_name: str) -> None:
     try:
-        geode_object.convert_crs(info.authority_code(), info)
+        conversion()
     except RuntimeError as error:
         # Usually PROJ rejecting coordinates outside the source or target CRS domain: the
         # Message tells, and the log keeps the trace for any other OpenGeode error
-        logger.exception("Conversion to %s failed", info.authority_code())
-        msg = f"Coordinates cannot be converted to {info.authority_code()}: {error}"
+        logger.exception("Conversion to %s failed", crs_name)
+        msg = f"Coordinates cannot be converted to {crs_name}: {error}"
         raise CrsError(msg) from error
+
+
+def _check_geographic(
+    active: og_geosciences.GeographicCoordinateSystemInfo | None,
+) -> og_geosciences.GeographicCoordinateSystemInfo:
+    if active is None:
+        msg = "Assign a geographic CRS before converting"
+        raise CrsError(msg)
+    return active
+
+
+def _convert_grid(grid: GridGeodeObject, authority: str, code: str) -> None:
+    active = _check_geographic(grid_geographic_info(grid))
+    info = known_info(grid, authority, code)
+    crs_name = info.authority_code()
+    _check_not_active(active, crs_name)
+    if grid.grid_crs_manager().coordinate_reference_system_exists(crs_name):
+        # A grid CRS is never relabeled, grids cannot be assigned one: a registered one keeps
+        # Its exact grid geometry, where converting again would add the conversion error
+        grid.set_active_grid_crs(crs_name)
+        return
+    _run_conversion(lambda: grid.convert_grid_crs(crs_name, info), crs_name)
+
+
+def convert(geode_object: ConvertibleGeodeObject, authority: str, code: str) -> None:
+    if isinstance(geode_object, GRID_GEODE_OBJECTS):
+        _convert_grid(geode_object, authority, code)
+        return
+    _check_geographic(geographic_info(geode_object.crs_manager()))
+    info = known_info(geode_object, authority, code)
+    crs_name = info.authority_code()
+    prepare_crs_name(geode_object, crs_name)
+    _run_conversion(lambda: geode_object.convert_crs(crs_name, info), crs_name)
