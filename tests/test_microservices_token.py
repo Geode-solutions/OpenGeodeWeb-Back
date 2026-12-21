@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 # Local application imports
-from opengeodeweb_back.app import MICROSERVICES_TOKEN_ENV, configure_microservices_token
+from opengeodeweb_back.app import MICROSERVICES_AUTH_ENV, configure_microservices_token
 from tests.event_helpers import chunk, read_next_chunk
 
 if TYPE_CHECKING:
@@ -106,10 +106,10 @@ def test_no_token_configured_allows_all(client: FlaskClient) -> None:
 @pytest.mark.usefixtures("restored_token")
 def test_configure_reads_env(client: FlaskClient, caplog: pytest.LogCaptureFixture) -> None:
     app = client.application
-    configure_microservices_token(app, {MICROSERVICES_TOKEN_ENV: TOKEN})
+    configure_microservices_token(app, {MICROSERVICES_AUTH_ENV: TOKEN})
     assert app.config["MICROSERVICES_TOKEN"] == TOKEN
 
     with caplog.at_level(logging.WARNING):
         configure_microservices_token(app, {})
     assert not app.config["MICROSERVICES_TOKEN"]
-    assert MICROSERVICES_TOKEN_ENV in caplog.text
+    assert MICROSERVICES_AUTH_ENV in caplog.text

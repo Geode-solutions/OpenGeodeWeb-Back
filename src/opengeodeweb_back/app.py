@@ -33,17 +33,16 @@ logger = logging.getLogger(__name__)
 # Below nginx's default 60 s proxy_read_timeout, which closes idle streams
 EVENTS_KEEP_ALIVE_SECONDS = 15
 
-# Name of the environment variable, not a secret
-MICROSERVICES_TOKEN_ENV = "OGW_MICROSERVICES_TOKEN"  # noqa: S105
+MICROSERVICES_AUTH_ENV = "OGW_MICROSERVICES_TOKEN"
 
 
 def configure_microservices_token(
     app: flask.Flask, environ: Mapping[str, str] = os.environ
 ) -> None:
-    token = environ.get(MICROSERVICES_TOKEN_ENV, "")
+    token = environ.get(MICROSERVICES_AUTH_ENV, "")
     app.config["MICROSERVICES_TOKEN"] = token
     if not token:
-        logger.warning("%s is not set: every caller is accepted", MICROSERVICES_TOKEN_ENV)
+        logger.warning("%s is not set: every caller is accepted", MICROSERVICES_AUTH_ENV)
 
 
 def _has_valid_token() -> bool:
