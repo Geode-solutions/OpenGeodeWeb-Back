@@ -1,4 +1,4 @@
-"""Helpers of the CRS route tests: point sets, align requests and loaded coordinates."""
+"""Helpers of the CRS tests: point sets, grids, align requests and loaded coordinates."""
 
 from __future__ import annotations
 
@@ -7,10 +7,13 @@ from typing import TYPE_CHECKING, Any
 
 # Third party imports
 import opengeode as og
+import opengeode_geosciences as og_geosciences
 
 # Local application imports
 from opengeodeweb_back import geode_functions
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
+from opengeodeweb_back.geode_objects.geode_light_regular_grid2d import GeodeLightRegularGrid2D
+from opengeodeweb_back.geode_objects.geode_light_regular_grid3d import GeodeLightRegularGrid3D
 from opengeodeweb_back.geode_objects.geode_point_set3d import GeodePointSet3D
 
 if TYPE_CHECKING:
@@ -98,3 +101,42 @@ def frame(*xy: tuple[float, float]) -> list[og.Point2D]:
 def raise_unreadable_crs(*_args: object) -> None:
     msg = "unreadable CRS"
     raise RuntimeError(msg)
+
+
+def light_regular_grid(dimension: int) -> GeodeLightRegularGrid2D | GeodeLightRegularGrid3D:
+    """A grid of 2 cells per axis near Paris, in Lambert-93 coordinates, with no geographic CRS."""
+    if dimension == 2:
+        return GeodeLightRegularGrid2D(
+            og.LightRegularGrid2D(og.Point2D([651000.0, 6862000.0]), [2, 2], [1.0, 1.0])
+        )
+    return GeodeLightRegularGrid3D(
+        og.LightRegularGrid3D(og.Point3D([651000.0, 6862000.0, 0.0]), [2, 2, 2], [1.0, 1.0, 1.0])
+    )
+
+
+def assign_grid_crs(
+    grid: GeodeLightRegularGrid2D | GeodeLightRegularGrid3D,
+    info: og_geosciences.GeographicCoordinateSystemInfo,
+) -> None:
+    if isinstance(grid, GeodeLightRegularGrid2D):
+        og_geosciences.assign_light_regular_grid_geographic_coordinate_system_info2D(
+            grid.light_regular_grid, info.authority_code(), info
+        )
+    else:
+        og_geosciences.assign_light_regular_grid_geographic_coordinate_system_info3D(
+            grid.light_regular_grid, info.authority_code(), info
+        )
+
+
+def delete_active_grid_crs(grid: GeodeLightRegularGrid2D | GeodeLightRegularGrid3D) -> None:
+    """Leave the grid without active grid CRS."""
+    manager = grid.light_regular_grid.grid_coordinate_reference_system_manager()
+    name = manager.active_coordinate_reference_system_name()
+    if isinstance(grid, GeodeLightRegularGrid2D):
+        og.GridCoordinateReferenceSystemManagerBuilder2D(
+            grid.light_regular_grid
+        ).delete_coordinate_reference_system(name)
+    else:
+        og.GridCoordinateReferenceSystemManagerBuilder3D(
+            grid.light_regular_grid
+        ).delete_coordinate_reference_system(name)
