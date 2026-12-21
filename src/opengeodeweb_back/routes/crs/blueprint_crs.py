@@ -19,6 +19,7 @@ from opengeodeweb_back.crs.crs_functions import (
     georeferenceable,
     known_info,
     linked_objects,
+    load_convertible_object,
     load_crs_object,
     supports_crs,
 )
@@ -27,11 +28,11 @@ from opengeodeweb_back.schema_types import CRS
 from opengeodeweb_back.typed_route import typed_route
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
 
     from opengeodeweb_microservice.database.data import Data
 
-    from opengeodeweb_back.crs.crs_functions import CrsGeodeObject
+    from opengeodeweb_back.crs.crs_functions import ConvertibleGeodeObject
 
 routes = flask.Blueprint("crs", __name__, url_prefix="/crs")
 
@@ -52,7 +53,9 @@ def _crs_response(saved: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _saved_response(data_id: str, data: Data, geode_object: CrsGeodeObject) -> dict[str, Any]:
+def _saved_response(
+    data_id: str, data: Data, geode_object: ConvertibleGeodeObject
+) -> dict[str, Any]:
     # The front rebuilds the local actors from the new light viewables
     return _crs_response(
         utils_functions.save_all_viewables_and_return_info(
@@ -61,7 +64,9 @@ def _saved_response(data_id: str, data: Data, geode_object: CrsGeodeObject) -> d
     )
 
 
-def _linked_responses(linked: list[tuple[str, Data, CrsGeodeObject]]) -> list[dict[str, Any]]:
+def _linked_responses(
+    linked: Sequence[tuple[str, Data, ConvertibleGeodeObject]],
+) -> list[dict[str, Any]]:
     return [
         {"id": linked_id, **_saved_response(linked_id, linked_data, linked_object)}
         for linked_id, linked_data, linked_object in linked
@@ -83,7 +88,7 @@ def fitting_list(params: schemas.FittingList) -> schemas.FittingListResponse:
     geode_object = geode_functions.geode_object_from_string(params.geode_object_type)
     systems = geographic_coordinate_systems(geode_object.is_3d())
     with _bad_request():
-        # Data that cannot hold a CRS, like grids, are left out when assigning too,
+        # Data that cannot be assigned a CRS, like grids, are left out when assigning too,
         # And so are data with 1D CRSs only
         loaded = [load_crs_object(data_id)[1] for data_id in params.ids if supports_crs(data_id)]
         geode_objects = [geode_object for geode_object in loaded if georeferenceable(geode_object)]
@@ -140,7 +145,7 @@ def assign_geographic(params: schemas.AssignGeographic) -> schemas.AssignGeograp
     linked_ids = params.linked_ids or []
     with _bad_request():
         check_not_linked_to_itself(params.id, linked_ids)
-        # Data that cannot hold a CRS, like grids, are left as they are instead of failing the batch
+        # Data that cannot be assigned a CRS, like grids, are left as they are: the batch goes on
         unsupported = {data_id for data_id in [params.id, *linked_ids] if not supports_crs(data_id)}
         loaded = [
             (data_id, *load_crs_object(data_id))
@@ -171,8 +176,9 @@ def assign_geographic(params: schemas.AssignGeographic) -> schemas.AssignGeograp
 @typed_route(routes, schemas.convert_geographic_route)
 def convert_geographic(params: schemas.ConvertGeographic) -> schemas.ConvertGeographicResponse:
     with _bad_request():
-        data, geode_object = load_crs_object(params.id)
-        linked = linked_objects(params.id, params.linked_ids)
+        # Grids are converted too: a project CRS change moves every georeferenced data
+        data, geode_object = load_convertible_object(params.id)
+        linked = linked_objects(params.id, params.linked_ids, load_convertible_object)
         # Every data is converted in memory before any file is written
         crs_assignment.convert(geode_object, params.authority, params.code)
         for _, _, linked_object in linked:
@@ -189,7 +195,7 @@ def align(params: schemas.Align) -> schemas.AlignResponse:
         data, geode_object = load_crs_object(params.id)
         info = known_info(geode_object, params.authority, params.code)
         # Linked data share the local frame of the aligned one
-        linked = linked_objects(params.id, params.linked_ids)
+        linked = linked_objects(params.id, params.linked_ids, load_crs_object)
         target_points = crs_alignment.points(params.target_points)
         alignment = crs_alignment.Alignment(
             *crs_alignment.coordinate_systems(
