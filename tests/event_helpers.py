@@ -15,11 +15,13 @@ CHUNK_TIMEOUT_SECONDS = 2.0
 
 # Opens a new event stream and reads its first chunk in a daemon thread: the test client
 # Already reads that chunk inside client.get, which blocks until something is published.
-def read_next_chunk(client: FlaskClient) -> queue.Queue[bytes]:
+def read_next_chunk(
+    client: FlaskClient, headers: dict[str, str] | None = None
+) -> queue.Queue[bytes]:
     result: queue.Queue[bytes] = queue.Queue()
 
     def read() -> None:
-        result.put(next(client.get("/events").iter_encoded()))
+        result.put(next(client.get("/events", headers=headers).iter_encoded()))
 
     threading.Thread(target=read, daemon=True).start()
     return result

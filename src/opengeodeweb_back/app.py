@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import logging
+import os
 import queue
 import threading
 from pathlib import Path
@@ -24,12 +26,38 @@ from opengeodeweb_back.routes.create import blueprint_create
 from opengeodeweb_back.routes.crs import blueprint_crs
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Mapping
 
 logger = logging.getLogger(__name__)
 
 # Below nginx's default 60 s proxy_read_timeout, which closes idle streams
 EVENTS_KEEP_ALIVE_SECONDS = 15
+
+# Name of the environment variable, not a secret
+MICROSERVICES_TOKEN_ENV = "OGW_MICROSERVICES_TOKEN"  # noqa: S105
+
+
+def configure_microservices_token(
+    app: flask.Flask, environ: Mapping[str, str] = os.environ
+) -> None:
+    token = environ.get(MICROSERVICES_TOKEN_ENV, "")
+    app.config["MICROSERVICES_TOKEN"] = token
+    if not token:
+        logger.warning("%s is not set: every caller is accepted", MICROSERVICES_TOKEN_ENV)
+
+
+def _has_valid_token() -> bool:
+    token = str(flask.current_app.config.get("MICROSERVICES_TOKEN", ""))
+    if not token or flask.request.endpoint == "health":
+        return True
+    scheme, _, credentials = flask.request.headers.get("Authorization", "").partition(" ")
+    return scheme.lower() == "bearer" and hmac.compare_digest(credentials.encode(), token.encode())
+
+
+# Rejected requests are not published as events nor counted as activity: they must not
+# Keep the server alive
+def _is_rejected() -> bool:
+    return bool(flask.g.get("rejected", False))
 
 
 def _register_request_hooks(app: flask.Flask) -> None:
@@ -39,11 +67,16 @@ def _register_request_hooks(app: flask.Flask) -> None:
             response = flask.make_response()
             response.headers["Access-Control-Allow-Methods"] = "GET,POST,PUT,DELETE,OPTIONS"
             return response
+        if not _has_valid_token():
+            flask.g.rejected = True
+            flask.abort(401)
         utils_functions.before_request(flask.current_app)
         return None
 
     @app.teardown_request
     def teardown_request(exception: BaseException | None) -> None:
+        if _is_rejected():
+            return
         utils_functions.teardown_request(flask.current_app, exception)
 
 
@@ -106,7 +139,7 @@ def _register_event_stream(app: flask.Flask) -> None:
     @app.after_request
     def after_request(response: flask.Response) -> flask.Response:
         endpoint = flask.request.endpoint.replace(".", "/") if flask.request.endpoint else None
-        if endpoint is None or endpoint == "events":
+        if endpoint is None or endpoint == "events" or _is_rejected():
             return response
 
         if wants_event_stream():
@@ -293,6 +326,7 @@ def run_server(app: Flask) -> None:
     connection.init_database(db_path)
     logger.info("Database initialized at: %s", db_path)
 
+    configure_microservices_token(app)
     flask_cors.CORS(app, origins=args.allowed_origins)
     app.run(
         debug=app.config.get("FLASK_DEBUG"),
