@@ -53,8 +53,8 @@ def _has_valid_token() -> bool:
     return scheme.lower() == "bearer" and hmac.compare_digest(credentials.encode(), token.encode())
 
 
-# Rejected requests are not published as events nor counted as activity: they must not
-# Keep the server alive
+# Rejected requests are neither published as events nor counted as activity.
+# Otherwise, an unauthenticated caller could keep the server alive.
 def _is_rejected() -> bool:
     return bool(flask.g.get("rejected", False))
 
