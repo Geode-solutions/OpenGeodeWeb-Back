@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 # Third party imports
 import flask
+import opengeode as og
 import pytest
 from opengeodeweb_microservice.database.data import Data
 from werkzeug.exceptions import HTTPException
@@ -132,6 +133,50 @@ def test_handle_exception(client: FlaskClient) -> None:
     assert type(data["description"]) is str
     assert type(data["name"]) is str
     assert type(data["code"]) is int
+
+
+def _unexpected_exception_response(
+    client: FlaskClient, exception: Exception
+) -> tuple[int, dict[str, object]]:
+    with client.application.app_context():
+        response = utils_functions.handle_unexpected_exception(exception)
+    return response.status_code, response.get_json()
+
+
+def test_data_error_is_a_bad_request(client: FlaskClient) -> None:
+    with pytest.raises(og.OpenGeodeDataError) as error:
+        og.load_brep("missing.og_brep")
+    status, body = _unexpected_exception_response(client, error.value)
+    assert status == 400
+    assert body["code"] == 400
+    assert body["name"] == "Bad Request"
+    assert "does not exist" in str(body["description"])
+
+
+def test_internal_error_stays_a_500(client: FlaskClient) -> None:
+    status, body = _unexpected_exception_response(client, og.OpenGeodeInternalError("boom"))
+    assert status == 500
+    assert body == {"code": 500, "name": "Internal Server Error", "description": "boom"}
+
+
+def test_description_holds_the_causes(client: FlaskClient) -> None:
+    exception = og.OpenGeodeInternalError("outer")
+    exception.__cause__ = og.OpenGeodeDataError("inner")
+    status, body = _unexpected_exception_response(client, exception)
+    assert status == 500
+    assert body["description"] == "outer: inner"
+
+
+def test_cause_already_in_the_message_is_not_repeated(client: FlaskClient) -> None:
+    exception = og.OpenGeodeInternalError("Cannot save: inner")
+    exception.__cause__ = og.OpenGeodeDataError("inner")
+    _, body = _unexpected_exception_response(client, exception)
+    assert body["description"] == "Cannot save: inner"
+
+
+def test_empty_message_gives_the_exception_name(client: FlaskClient) -> None:
+    _, body = _unexpected_exception_response(client, NotImplementedError())
+    assert body["description"] == "NotImplementedError"
 
 
 def test_create_data_folder_from_id(client: FlaskClient) -> None:

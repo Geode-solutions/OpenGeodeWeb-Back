@@ -207,10 +207,27 @@ def handle_exception(exception: HTTPException) -> flask.Response:
     return response
 
 
+def exception_description(exception: Exception) -> str:
+    description = str(exception) or type(exception).__name__
+    # The reason of a C++ error may only be in the errors that caused it
+    cause = exception.__cause__
+    while isinstance(cause, og.OpenGeodeError):
+        message = str(cause)
+        if message not in description:
+            description = f"{description}: {message}"
+        cause = cause.__cause__
+    return description
+
+
 def handle_unexpected_exception(exception: Exception) -> flask.Response:
     logger.error("Unexpected error: %s", exception, exc_info=exception)
-    error = ErrorResponse(code=500, name="Internal Server Error", description=str(exception))
-    return flask.make_response(error.to_dict(), 500)
+    # A C++ data error comes from the user's input, not from the server
+    if isinstance(exception, og.OpenGeodeDataError):
+        code, name = 400, "Bad Request"
+    else:
+        code, name = 500, "Internal Server Error"
+    error = ErrorResponse(code=code, name=name, description=exception_description(exception))
+    return flask.make_response(error.to_dict(), code)
 
 
 def create_data_folder_from_id(data_id: str) -> str:
