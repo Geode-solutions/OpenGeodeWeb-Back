@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # Standard library imports
 import base64
+import logging
 import os
 import re
 import shutil
@@ -177,6 +178,18 @@ def test_cause_already_in_the_message_is_not_repeated(client: FlaskClient) -> No
 def test_empty_message_gives_the_exception_name(client: FlaskClient) -> None:
     _, body = _unexpected_exception_response(client, NotImplementedError())
     assert body["description"] == "NotImplementedError"
+
+
+def test_only_an_unexpected_error_is_logged_as_an_error(
+    client: FlaskClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        _unexpected_exception_response(client, og.OpenGeodeDataError("bad file"))
+        _unexpected_exception_response(client, og.OpenGeodeInternalError("boom"))
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("WARNING", "Data error: bad file"),
+        ("ERROR", "Unexpected error: boom"),
+    ]
 
 
 def test_create_data_folder_from_id(client: FlaskClient) -> None:

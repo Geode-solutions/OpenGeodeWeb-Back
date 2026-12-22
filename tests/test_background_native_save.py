@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Third party imports
+import opengeode as og
 import pytest
 from opengeodeweb_microservice.database import connection
 from opengeodeweb_microservice.database.background_task import BackgroundTask
@@ -45,6 +46,7 @@ from tests.native_save_helpers import (
     NativeSave,
     RecordedTasks,
     TaskRow,
+    abort_description,
     assert_nothing_left,
     database_locked_error,
     export,
@@ -385,6 +387,27 @@ def test_import_commits_pending_task(client: FlaskClient, native_save: NativeSav
     rows = in_thread(native_save.threads, lambda: task_rows(item["id"])).result()
     entry = registered(item["id"])
     assert rows == [(entry.task_id, "pending", None)]
+
+
+def test_failed_native_save_tells_its_causes(client: FlaskClient, native_save: NativeSave) -> None:
+    """Every wait, and the task read by the other processes, give the causes of a C++ error."""
+    native_save.error = RuntimeError("disk exploded")
+    data_id = failed_item(client, native_save)["id"]
+    # Each wait retries the save, which now fails with this error
+    failure = og.OpenGeodeInternalError("cannot save")
+    failure.__cause__ = og.OpenGeodeDataError("disk full")
+    native_save.error = failure
+    one = f"Native file of {data_id} could not be saved: cannot save: disk full"
+    every = f"Native files could not be saved: {data_id} (cannot save: disk full)"
+    with client.application.app_context():
+        for wait, expected in (
+            (lambda: background_save.wait_saved("save_native", data_id), one),
+            (lambda: background_save.wait_all_saved("save_native"), every),
+            (lambda: background_save.wait_saves_of("save_native", [data_id], {}), every),
+        ):
+            assert abort_description(wait) == expected
+    assert background_save.drain_save_records()
+    assert [row[1:] for row in task_rows(data_id)] == [("failed", "cannot save: disk full")]
 
 
 def test_saved_task_is_deleted(client: FlaskClient, native_save: NativeSave) -> None:

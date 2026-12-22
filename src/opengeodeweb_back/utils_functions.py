@@ -38,6 +38,7 @@ from .background_save import (
 )
 from .crs.crs_functions import active_crs
 from .crs.crs_listing import default_crs
+from .exception_description import exception_description
 from .geode_objects import geode_objects
 from .geode_objects.geode_model import GeodeModel
 from .geode_objects.geode_vertex_set import GeodeVertexSet
@@ -207,26 +208,16 @@ def handle_exception(exception: HTTPException) -> flask.Response:
     return response
 
 
-def exception_description(exception: Exception) -> str:
-    description = str(exception) or type(exception).__name__
-    # The reason of a C++ error may only be in the errors that caused it
-    cause = exception.__cause__
-    while isinstance(cause, og.OpenGeodeError):
-        message = str(cause)
-        if message not in description:
-            description = f"{description}: {message}"
-        cause = cause.__cause__
-    return description
-
-
 def handle_unexpected_exception(exception: Exception) -> flask.Response:
-    logger.error("Unexpected error: %s", exception, exc_info=exception)
+    description = exception_description(exception)
     # A C++ data error usually comes from the data given by the user
     if isinstance(exception, og.OpenGeodeDataError):
+        logger.warning("Data error: %s", description, exc_info=exception)
         code, name = 400, "Bad Request"
     else:
+        logger.error("Unexpected error: %s", description, exc_info=exception)
         code, name = 500, "Internal Server Error"
-    error = ErrorResponse(code=code, name=name, description=exception_description(exception))
+    error = ErrorResponse(code=code, name=name, description=description)
     return flask.make_response(error.to_dict(), code)
 
 
