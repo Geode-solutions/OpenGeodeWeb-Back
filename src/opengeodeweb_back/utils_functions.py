@@ -221,7 +221,7 @@ def exception_description(exception: Exception) -> str:
 
 def handle_unexpected_exception(exception: Exception) -> flask.Response:
     logger.error("Unexpected error: %s", exception, exc_info=exception)
-    # A C++ data error comes from the user's input, not from the server
+    # A C++ data error usually comes from the data given by the user
     if isinstance(exception, og.OpenGeodeDataError):
         code, name = 400, "Bad Request"
     else:
