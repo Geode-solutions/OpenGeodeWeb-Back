@@ -76,6 +76,9 @@ from opengeodeweb_microservice.database.connection import (
 from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 
+# Local application imports
+from .exception_description import exception_description
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Mapping
 
@@ -441,7 +444,7 @@ def _record_save_outcome(key: _SaveKey, entry: _BackgroundSave) -> None:
         error = entry.outcome()
     if error is not None:
         # The entry stays: waits of this process retry it
-        BackgroundTask.record_failed(entry.task_id, str(error))
+        BackgroundTask.record_failed(entry.task_id, exception_description(error))
     else:
         BackgroundTask.record_finished(entry.task_id)
         _drop_save(key, entry)
@@ -833,7 +836,8 @@ def wait_saved(kind: BackgroundTaskKind, data_id: str) -> None:
     label = _FILE_LABELS[kind].capitalize()
     error = _local_save_error((kind, data_id))
     if error is not None:
-        flask.abort(500, f"{label} of {data_id} could not be saved: {error}")
+        description = exception_description(error)
+        flask.abort(500, f"{label} of {data_id} could not be saved: {description}")
     errors, pending = _settled_save_tasks(kind, [data_id], None)
     if data_id in errors:
         flask.abort(500, f"{label} of {data_id} could not be saved: {errors[data_id]}")
@@ -854,7 +858,7 @@ def wait_all_saved(kind: BackgroundTaskKind) -> None:
     with _saves_lock:
         local = [data_id for save_kind, data_id in _saves if save_kind == kind]
     errors = {
-        data_id: str(error)
+        data_id: exception_description(error)
         for data_id in local
         if (error := _local_save_error((kind, data_id))) is not None
     }
@@ -871,7 +875,7 @@ def wait_saves_of(
     Call it before writing to the database (see wait_saved).
     """
     errors = {
-        data_id: str(error)
+        data_id: exception_description(error)
         for data_id in data_ids
         if (error := _local_save_error((kind, data_id))) is not None
     }
