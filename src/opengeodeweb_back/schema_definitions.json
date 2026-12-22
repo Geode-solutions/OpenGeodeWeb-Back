@@ -194,7 +194,8 @@
       "ImplicitCrossSection",
       "HorizonStack3D",
       "Wire",
-      "Well"
+      "Well",
+      "PhysicalProblem"
     ]
   },
   "GeodeObjectType": {
@@ -227,7 +228,8 @@
       "ImplicitCrossSection",
       "HorizonStack3D",
       "Wire",
-      "Well"
+      "Well",
+      "PhysicalProblem"
     ]
   },
   "GeodePointMeshType": {
