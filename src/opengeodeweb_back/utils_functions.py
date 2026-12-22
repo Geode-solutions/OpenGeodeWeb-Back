@@ -38,6 +38,7 @@ from .background_save import (
 )
 from .crs.crs_functions import active_crs
 from .crs.crs_listing import default_crs
+from .exception_description import exception_description
 from .geode_objects import geode_objects
 from .geode_objects.geode_model import GeodeModel
 from .geode_objects.geode_vertex_set import GeodeVertexSet
@@ -208,9 +209,16 @@ def handle_exception(exception: HTTPException) -> flask.Response:
 
 
 def handle_unexpected_exception(exception: Exception) -> flask.Response:
-    logger.error("Unexpected error: %s", exception, exc_info=exception)
-    error = ErrorResponse(code=500, name="Internal Server Error", description=str(exception))
-    return flask.make_response(error.to_dict(), 500)
+    description = exception_description(exception)
+    # A C++ data error usually comes from the data given by the user
+    if isinstance(exception, og.OpenGeodeDataError):
+        logger.warning("Data error: %s", description, exc_info=exception)
+        code, name = 400, "Bad Request"
+    else:
+        logger.error("Unexpected error: %s", description, exc_info=exception)
+        code, name = 500, "Internal Server Error"
+    error = ErrorResponse(code=code, name=name, description=description)
+    return flask.make_response(error.to_dict(), code)
 
 
 def create_data_folder_from_id(data_id: str) -> str:
