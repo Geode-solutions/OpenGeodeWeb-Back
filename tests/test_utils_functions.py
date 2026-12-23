@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Third party imports
+import fastjsonschema  # type: ignore[import-untyped]
 import flask
 import opengeode as og
 import pytest
@@ -640,3 +641,38 @@ def test_send_file_single_returns_octet_binary(client: FlaskClient, tmp_path: Pa
             sent_path = Path(app.config["UPLOAD_FOLDER_PATH"]) / new_file_name
             assert sent_path.read_bytes() == b"hello 1"
             response.close()
+
+
+def test_validate_request_compiles_a_schema_once(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schema = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
+    compiled: list[object] = []
+    compile_schema = fastjsonschema.compile
+
+    def counting_compile(definition: object) -> object:
+        compiled.append(definition)
+        return compile_schema(definition)
+
+    monkeypatch.setattr(fastjsonschema, "compile", counting_compile)
+    app = client.application
+    with app.test_request_context(json={"name": "toto"}):
+        assert utils_functions.validate_request(flask.request, schema) == {"name": "toto"}
+    with app.test_request_context(json={}):
+        with pytest.raises(HTTPException) as error:
+            utils_functions.validate_request(flask.request, schema)
+        assert error.value.code == 400
+    assert len(compiled) == 1
+
+
+def test_validate_request_tells_apart_schemas_sharing_an_id(client: FlaskClient) -> None:
+    schema_id = "shared_schema_id"
+    name_schema = {"$id": schema_id, "type": "object", "required": ["name"]}
+    size_schema = {"$id": schema_id, "type": "object", "required": ["size"]}
+    with client.application.test_request_context(json={"name": "toto"}):
+        utils_functions.validate_request(flask.request, name_schema)
+        with pytest.raises(HTTPException) as error:
+            utils_functions.validate_request(flask.request, size_schema)
+        assert error.value.code == 400
+        assert error.value.description is not None
+        assert "size" in error.value.description
