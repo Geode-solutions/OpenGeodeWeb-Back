@@ -676,3 +676,18 @@ def test_validate_request_tells_apart_schemas_sharing_an_id(client: FlaskClient)
         assert error.value.code == 400
         assert error.value.description is not None
         assert "size" in error.value.description
+
+
+def test_validate_request_rejects_a_malformed_schema_on_every_call(client: FlaskClient) -> None:
+    schema = {"type": "not a type"}
+    descriptions = []
+    for _ in range(2):
+        with (
+            client.application.test_request_context(json={}),
+            pytest.raises(HTTPException) as error,
+        ):
+            utils_functions.validate_request(flask.request, schema)
+        assert error.value.code == 400
+        descriptions.append(error.value.description)
+    assert descriptions[0]
+    assert descriptions[0] == descriptions[1]
