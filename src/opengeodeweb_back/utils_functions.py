@@ -26,7 +26,7 @@ from opengeodeweb_microservice.database.connection import (
     get_session,
 )
 from opengeodeweb_microservice.database.data import Data
-from opengeodeweb_microservice.schemas import ErrorResponse, SchemaDict
+from opengeodeweb_microservice.schemas import ErrorResponse, SchemaDict, schema_validator
 
 # Local application imports
 from . import geode_functions
@@ -143,8 +143,7 @@ def validate_request(request: flask.Request, schema: SchemaDict) -> dict[str, An
     if json_data is None:
         json_data = {}
     try:
-        validate = fastjsonschema.compile(schema)
-        validate(json_data)
+        schema_validator(schema)(json_data)
     except fastjsonschema.JsonSchemaException as e:
         error_msg = str(e)
         logger.warning("Validation failed: %s", error_msg)

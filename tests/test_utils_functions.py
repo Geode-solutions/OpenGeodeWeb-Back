@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 # Third party imports
+import fastjsonschema  # type: ignore[import-untyped]
 import flask
 import opengeode as og
 import pytest
@@ -640,3 +641,40 @@ def test_send_file_single_returns_octet_binary(client: FlaskClient, tmp_path: Pa
             sent_path = Path(app.config["UPLOAD_FOLDER_PATH"]) / new_file_name
             assert sent_path.read_bytes() == b"hello 1"
             response.close()
+
+
+def test_validate_request_compiles_a_schema_once(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schema = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
+    compiled: list[object] = []
+    compile_schema = fastjsonschema.compile
+
+    def counting_compile(definition: object) -> object:
+        compiled.append(definition)
+        return compile_schema(definition)
+
+    monkeypatch.setattr(fastjsonschema, "compile", counting_compile)
+    app = client.application
+    with app.test_request_context(json={"name": "toto"}):
+        assert utils_functions.validate_request(flask.request, schema) == {"name": "toto"}
+    with app.test_request_context(json={}):
+        with pytest.raises(HTTPException) as error:
+            utils_functions.validate_request(flask.request, schema)
+        assert error.value.code == 400
+    assert len(compiled) == 1
+
+
+def test_validate_request_rejects_a_malformed_schema_on_every_call(client: FlaskClient) -> None:
+    schema = {"type": "not a type"}
+    descriptions = []
+    for _ in range(2):
+        with (
+            client.application.test_request_context(json={}),
+            pytest.raises(HTTPException) as error,
+        ):
+            utils_functions.validate_request(flask.request, schema)
+        assert error.value.code == 400
+        descriptions.append(error.value.description)
+    assert descriptions[0]
+    assert descriptions[0] == descriptions[1]
