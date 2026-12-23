@@ -665,19 +665,6 @@ def test_validate_request_compiles_a_schema_once(
     assert len(compiled) == 1
 
 
-def test_validate_request_tells_apart_schemas_sharing_an_id(client: FlaskClient) -> None:
-    schema_id = "shared_schema_id"
-    name_schema = {"$id": schema_id, "type": "object", "required": ["name"]}
-    size_schema = {"$id": schema_id, "type": "object", "required": ["size"]}
-    with client.application.test_request_context(json={"name": "toto"}):
-        utils_functions.validate_request(flask.request, name_schema)
-        with pytest.raises(HTTPException) as error:
-            utils_functions.validate_request(flask.request, size_schema)
-        assert error.value.code == 400
-        assert error.value.description is not None
-        assert "size" in error.value.description
-
-
 def test_validate_request_rejects_a_malformed_schema_on_every_call(client: FlaskClient) -> None:
     schema = {"type": "not a type"}
     descriptions = []

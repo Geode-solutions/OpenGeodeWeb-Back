@@ -26,7 +26,7 @@ from opengeodeweb_microservice.database.connection import (
     get_session,
 )
 from opengeodeweb_microservice.database.data import Data
-from opengeodeweb_microservice.schemas import ErrorResponse, SchemaDict
+from opengeodeweb_microservice.schemas import ErrorResponse, SchemaDict, schema_validator
 
 # Local application imports
 from . import geode_functions
@@ -137,26 +137,13 @@ def versions(list_packages: list[str]) -> list[dict[str, str]]:
     ]
 
 
-# Compiled request validators, by schema identity. The schema is stored too:
-# it keeps its id from being reused.
-_request_validators: dict[int, tuple[SchemaDict, Callable[[Any], Any]]] = {}
-
-
-def _request_validator(schema: SchemaDict) -> Callable[[Any], Any]:
-    cached = _request_validators.get(id(schema))
-    if cached is None:
-        cached = (schema, fastjsonschema.compile(schema))
-        _request_validators[id(schema)] = cached
-    return cached[1]
-
-
 def validate_request(request: flask.Request, schema: SchemaDict) -> dict[str, Any]:
     json_data = request.get_json(force=True, silent=True)
 
     if json_data is None:
         json_data = {}
     try:
-        _request_validator(schema)(json_data)
+        schema_validator(schema)(json_data)
     except fastjsonschema.JsonSchemaException as e:
         error_msg = str(e)
         logger.warning("Validation failed: %s", error_msg)
