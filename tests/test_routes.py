@@ -20,7 +20,8 @@ from opengeodeweb_microservice.database.connection import get_session
 # Local application imports
 from opengeodeweb_microservice.database.data import Data
 
-from opengeodeweb_back import background_save, geode_functions, test_utils
+from opengeodeweb_back import background_save, geode_functions, test_utils, utils_functions
+from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_edged_curve3d import (
     GeodeEdgedCurve3D,
 )
@@ -1080,19 +1081,52 @@ def test_vertex_attribute_range_time_series(client: FlaskClient) -> None:
 
 def test_model_component_vertex_attribute_range(client: FlaskClient) -> None:
     route = "/opengeodeweb_back/model_component_vertex_attribute_range"
-    model_id, by_type = load_brep_components(client)
+    model = GeodeBRep.load_one(str(data_dir / "cube.og_brep"))
+    model.builder().set_name("cube")
+    expected_values: dict[str, float] = {}
+    for index, corner in enumerate(model.brep.corners()):
+        value = 1.5 + 2.0 * index
+        attribute_manager = corner.mesh().vertex_attribute_manager()
+        attribute_id = attribute_manager.create_attribute_variable_double(
+            "temperature", og.AttributeValuesDouble(), og.AttributeProperties()
+        )
+        attribute_manager.find_attribute_variable_double(attribute_id).set_value(0, value)
+        expected_values[corner.id().string()] = value
+    assert len(expected_values) == 8
 
-    response = client.post(
-        route,
-        json={
-            "id": model_id,
-            "attribute_name": "unique vertices",
-            "component_ids": by_type["Corner"],
-        },
-    )
+    with client.application.app_context():
+        model_id = utils_functions.generate_files_from_object(model)["id"]
+        get_session().commit()
+        saved_model = geode_functions.load_geode_object(model_id)
+
+    # The attribute is saved with the model
+    assert isinstance(saved_model, GeodeBRep)
+    saved_values: dict[str, float] = {}
+    for corner in saved_model.brep.corners():
+        attribute_manager = corner.mesh().vertex_attribute_manager()
+        [attribute_id] = attribute_manager.attribute_ids_matching_name("temperature")
+        attribute = attribute_manager.find_read_only_attribute_double(attribute_id)
+        saved_values[corner.id().string()] = attribute.value(0)
+        [internal_id] = attribute_manager.attribute_ids_matching_name("unique vertices")
+        internal_attribute = attribute_manager.find_generic_attribute(internal_id)
+        assert not internal_attribute.properties().transferable
+    assert saved_values == expected_values
+
+    full_data: test_utils.JsonData = {
+        "id": model_id,
+        "attribute_name": "temperature",
+        "component_ids": list(expected_values),
+    }
+    response = client.post(route, json=full_data)
     assert response.status_code == 200
-    assert len(response.get_json()["min_values"]) == 1
-    assert len(response.get_json()["max_values"]) == 1
+    assert response.get_json()["min_values"] == [1.5]
+    assert response.get_json()["max_values"] == [15.5]
+
+    # Internal attributes are not transferable: they have no range
+    response = client.post(route, json=full_data | {"attribute_name": "unique vertices"})
+    assert response.status_code == 200
+    assert response.get_json()["min_values"] == []
+    assert response.get_json()["max_values"] == []
 
 
 def test_apply_time_series(client: FlaskClient) -> None:
