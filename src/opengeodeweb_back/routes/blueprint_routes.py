@@ -3,6 +3,7 @@ from __future__ import annotations
 # Standard library imports
 import contextlib
 import logging
+import lzma
 import math
 import os
 import sqlite3
@@ -1152,7 +1153,9 @@ def _read_snapshot(zip_archive: zipfile.ZipFile) -> dict[str, object]:
         raw = zip_archive.read("snapshot.json").decode("utf-8")
     except KeyError:
         return {}
-    snapshot: dict[str, object] = flask.json.loads(raw)
+    snapshot = flask.json.loads(raw)
+    if not isinstance(snapshot, dict):
+        flask.abort(400, "Vease file snapshot is not an object")
     return snapshot
 
 
@@ -1160,6 +1163,7 @@ def _read_snapshot(zip_archive: zipfile.ZipFile) -> dict[str, object]:
 UNREADABLE_VEASE_ERRORS = (
     zipfile.BadZipFile,
     zlib.error,
+    lzma.LZMAError,
     EOFError,
     NotImplementedError,  # unknown compression
     RuntimeError,  # encrypted entry
@@ -1178,7 +1182,12 @@ def _check_vease(vease: Path | typing.IO[bytes], project_folder: Path) -> dict[s
             if "project.db" not in members:
                 flask.abort(400, "Missing project.db at project root")
             # Reads every entry to check its CRC
-            if zip_archive.testzip() is not None:
+            try:
+                corrupt_member = zip_archive.testzip()
+            # Raised by bz2 on damaged data
+            except OSError:
+                flask.abort(400, "Vease file is corrupt")
+            if corrupt_member is not None:
                 flask.abort(400, "Vease file is corrupt")
             return _read_snapshot(zip_archive)
     except UNREADABLE_VEASE_ERRORS:

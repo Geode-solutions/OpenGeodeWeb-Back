@@ -1003,6 +1003,20 @@ def _zip_bytes(entries: dict[str, bytes]) -> bytes:
     return content.getvalue()
 
 
+def _damaged_zip_bytes(database: bytes, compression: int, offset: int) -> bytes:
+    """An archive whose second entry has bytes overwritten in its compressed data."""
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w", compression=compression) as zip_file:
+        zip_file.writestr("project.db", database)
+        zip_file.writestr("data/native.txt", b"native content" * 100)
+        entry = zip_file.getinfo("data/native.txt")
+    # The compressed data follows the local header of 30 bytes and the name
+    start = entry.header_offset + 30 + len(entry.filename) + offset
+    damaged = bytearray(content.getvalue())
+    damaged[start : start + 4] = b"\xff" * 4
+    return bytes(damaged)
+
+
 def _refused_vease(kind: str, folder: Path) -> bytes:
     valid = _vease_bytes({}, folder)
     database = (folder / "source_project.db").read_bytes()
@@ -1014,13 +1028,27 @@ def _refused_vease(kind: str, folder: Path) -> bytes:
         "no_database": _zip_bytes({"snapshot.json": b"{}"}),
         "bad_snapshot": _zip_bytes({"project.db": database, "snapshot.json": b"{"}),
         "unsafe_path": _zip_bytes({"project.db": database, "../outside.txt": b"outside"}),
+        "bad_bz2": _damaged_zip_bytes(database, zipfile.ZIP_BZIP2, offset=0),
+        # Past the 9 bytes of properties
+        "bad_lzma": _damaged_zip_bytes(database, zipfile.ZIP_LZMA, offset=9),
+        "snapshot_not_object": _zip_bytes({"project.db": database, "snapshot.json": b"[]"}),
     }[kind]
 
 
 @pytest.mark.parametrize("form", ["file", "filename"])
 @pytest.mark.parametrize(
     "kind",
-    ["not_a_zip", "truncated", "bad_crc", "no_database", "bad_snapshot", "unsafe_path"],
+    [
+        "not_a_zip",
+        "truncated",
+        "bad_crc",
+        "no_database",
+        "bad_snapshot",
+        "unsafe_path",
+        "bad_bz2",
+        "bad_lzma",
+        "snapshot_not_object",
+    ],
 )
 def test_import_project_route_refused_archive(  # noqa: PLR0913, PLR0917
     client: FlaskClient,
