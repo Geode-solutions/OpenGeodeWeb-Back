@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 import contextlib
 import http.client
+import io
+import itertools
 import json
 import os
 import shutil
@@ -11,7 +13,7 @@ import sqlite3
 import threading
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, Any, cast
 
 # Third party imports
 import opengeode as og
@@ -22,6 +24,7 @@ from opengeodeweb_microservice.database.connection import get_session
 
 # Local application imports
 from opengeodeweb_microservice.database.data import Data
+from werkzeug.test import EnvironBuilder
 
 from opengeodeweb_back import background_save, geode_functions, test_utils, utils_functions
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
@@ -45,6 +48,7 @@ from tests.routes_helpers import POROSITY, assert_attributes_response, load_brep
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
+    from werkzeug.wsgi import ClosingIterator
 
 base_dir = Path(__file__).resolve().parent
 data_dir = base_dir / "data"
@@ -813,6 +817,57 @@ def test_export_project_is_sent_without_length_by_the_server(
     assert response.getheader("new-file-name") == "streamed.vease"
     assert response.getheader("Access-Control-Expose-Headers") == "new-file-name"
     assert body == (project_folder / "streamed.vease").read_bytes()
+
+
+def test_export_project_keeps_the_headers_of_send_file(
+    client: FlaskClient, project_folder: Path
+) -> None:
+    filename = "headers.vease"
+    body = {"snapshot": {}, "filename": filename}
+    response = client.post("/opengeodeweb_back/export_project", json=body)
+    with client.application.test_request_context(method="POST"):
+        plain = utils_functions.send_file(
+            str(project_folder), [str(project_folder / filename)], filename
+        )
+        plain.close()
+
+    del plain.headers["Content-Length"]
+    assert dict(response.headers) == dict(plain.headers)
+    response.close()
+
+
+@pytest.mark.parametrize("chunks_read", [0, 1, None])
+def test_export_project_closes_its_file(
+    client: FlaskClient,
+    project_folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chunks_read: int | None,
+) -> None:
+    opened: list[IO[Any]] = []
+    original_open = io.open
+
+    def spied_open(*args: Any, **kwargs: Any) -> IO[Any]:  # noqa: ANN401
+        file: IO[Any] = original_open(*args, **kwargs)
+        if str(file.name).endswith("handles.vease") and file.mode == "rb":
+            opened.append(file)
+        return file
+
+    monkeypatch.setattr("io.open", spied_open)
+    monkeypatch.setattr("builtins.open", spied_open)
+    # Called as a server does: the test client always reads the start of the body
+    environ = EnvironBuilder(
+        "/opengeodeweb_back/export_project",
+        method="POST",
+        json={"snapshot": {}, "filename": "handles.vease"},
+    ).get_environ()
+    body = client.application(environ, lambda *_args: lambda _data: None)
+    sent = b"".join(itertools.islice(body, chunks_read))
+    cast("ClosingIterator", body).close()
+
+    assert bool(sent) == (chunks_read != 0)
+    assert (project_folder / "handles.vease").is_file()
+    assert opened
+    assert all(file.closed for file in opened)
 
 
 @pytest.fixture

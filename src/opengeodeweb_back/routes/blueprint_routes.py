@@ -983,19 +983,19 @@ def _remove_from_database_copy(database: Path, data_ids: set[str]) -> None:
         session.execute(delete(Data).where(Data.id.in_(data_ids)))
 
 
-def _file_chunks(file: typing.IO[bytes]) -> Generator[bytes]:
-    with file:
+def _file_chunks(path: Path) -> Generator[bytes]:
+    # Opened by the generator: a response closed before being read opens nothing
+    with path.open("rb") as file:
         while chunk := file.read(1024 * 1024):
             yield chunk
 
 
-def _streamed_attachment(path: Path) -> flask.Response:
-    # Cloud Run refuses fixed-length responses over 32 MiB. waitress gives a length to the files
-    # sent by flask.send_file: a generator has none, it is sent in chunks
-    response = flask.Response(_file_chunks(path.open("rb")), mimetype="application/octet-binary")
-    response.headers.set("Content-Disposition", "attachment", filename=path.name)
-    response.headers["new-file-name"] = path.name
-    response.headers["Access-Control-Expose-Headers"] = "new-file-name"
+def _without_length(response: flask.Response, path: Path) -> flask.Response:
+    # Cloud Run refuses fixed-length responses over 32 MiB. waitress gives a length to the file
+    # wrapper of send_file: a generator has none, it is sent in chunks
+    response.close()
+    response.response = _file_chunks(path)
+    del response.headers["Content-Length"]
     return response
 
 
@@ -1054,7 +1054,8 @@ def export_project() -> flask.Response:
 
             zip_file.writestr("snapshot.json", flask.json.dumps(params.snapshot))
 
-    return _streamed_attachment(export_vease_path)
+    response = utils_functions.send_file(project_folder, [str(export_vease_path)], filename)
+    return _without_length(response, export_vease_path.resolve())
 
 
 def _uploaded_vease_file() -> FileStorage:
