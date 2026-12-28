@@ -983,6 +983,22 @@ def _remove_from_database_copy(database: Path, data_ids: set[str]) -> None:
         session.execute(delete(Data).where(Data.id.in_(data_ids)))
 
 
+def _file_chunks(file: typing.IO[bytes]) -> Generator[bytes]:
+    with file:
+        while chunk := file.read(1024 * 1024):
+            yield chunk
+
+
+def _streamed_attachment(path: Path) -> flask.Response:
+    # Cloud Run refuses fixed-length responses over 32 MiB. waitress gives a length to the files
+    # sent by flask.send_file: a generator has none, it is sent in chunks
+    response = flask.Response(_file_chunks(path.open("rb")), mimetype="application/octet-binary")
+    response.headers.set("Content-Disposition", "attachment", filename=path.name)
+    response.headers["new-file-name"] = path.name
+    response.headers["Access-Control-Expose-Headers"] = "new-file-name"
+    return response
+
+
 @raw_route(routes, schemas.export_project_route)
 def export_project() -> flask.Response:
     params = parse_params(schemas.export_project_route)
@@ -1038,12 +1054,10 @@ def export_project() -> flask.Response:
 
             zip_file.writestr("snapshot.json", flask.json.dumps(params.snapshot))
 
-    return utils_functions.send_file(project_folder, [str(export_vease_path)], filename)
+    return _streamed_attachment(export_vease_path)
 
 
 def _uploaded_vease_file() -> FileStorage:
-    if "file" not in flask.request.files:
-        flask.abort(400, "No .vease file provided under 'file'")
     zip_file = flask.request.files["file"]
     if zip_file.filename is None:
         flask.abort(400, "Filename is required")
@@ -1051,6 +1065,19 @@ def _uploaded_vease_file() -> FileStorage:
     if not filename.lower().endswith(".vease"):
         flask.abort(400, "Uploaded file must be a .vease")
     return zip_file
+
+
+def _uploaded_vease_path() -> Path:
+    """File named by the JSON body, sent beforehand to upload_file."""
+    filename = parse_params(schemas.import_project_route).filename
+    if filename is None:
+        flask.abort(400, "No .vease file provided under 'file' or 'filename'")
+    if not filename.lower().endswith(".vease"):
+        flask.abort(400, "Uploaded file must be a .vease")
+    path = Path(geode_functions.upload_file_path(filename))
+    if not path.is_file():
+        flask.abort(400, f"Uploaded file not found: {filename}")
+    return path
 
 
 def _reset_data_folder(data_folder_path: Path) -> None:
@@ -1138,23 +1165,35 @@ def _read_snapshot(zip_archive: zipfile.ZipFile) -> dict[str, object]:
     return snapshot
 
 
-@raw_route(routes, schemas.import_project_route)
-def import_project() -> flask.Response:
-    zip_file = _uploaded_vease_file()
+def _import_vease(vease: Path | typing.IO[bytes]) -> flask.Response:
     data_folder_path = Path(flask.current_app.config["DATA_FOLDER_PATH"])
     # Recorded meanwhile, the outcome of a save could reopen the database being replaced:
     # it is recorded after, in the imported one
     with background_save.save_records_paused():
         _reset_data_folder(data_folder_path)
 
-        zip_file.stream.seek(0)
-        with zipfile.ZipFile(zip_file.stream) as zip_archive:
+        with zipfile.ZipFile(vease) as zip_archive:
             project_folder = data_folder_path.resolve()
             _extract_vease(zip_archive, project_folder)
             rows = _open_project_database(project_folder)
             _regenerate_missing_viewables(rows)
             snapshot = _read_snapshot(zip_archive)
     return flask.make_response(schemas.ImportProjectResponse(snapshot=snapshot).to_dict(), 200)
+
+
+@raw_route(routes, schemas.import_project_route)
+def import_project() -> flask.Response:
+    # Cloud Run refuses requests over 32 MiB: larger projects are first sent in chunks to
+    # upload_file, then named in a JSON body
+    if "file" in flask.request.files:
+        stream = _uploaded_vease_file().stream
+        stream.seek(0)
+        return _import_vease(stream)
+    vease_path = _uploaded_vease_path()
+    try:
+        return _import_vease(vease_path)
+    finally:
+        vease_path.unlink(missing_ok=True)
 
 
 @typed_route(routes, schemas.geode_object_inheritance_route)

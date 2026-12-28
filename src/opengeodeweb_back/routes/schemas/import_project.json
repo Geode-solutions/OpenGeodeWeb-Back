@@ -4,7 +4,11 @@
     "POST"
   ],
   "type": "object",
-  "properties": {},
+  "properties": {
+    "filename": {
+      "title": "Filename"
+    }
+  },
   "required": [],
   "additionalProperties": false,
   "response": {
