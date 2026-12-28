@@ -935,7 +935,7 @@ def test_import_project_route_uploaded_file_not_an_archive(
 
     response = client.post("/opengeodeweb_back/import_project", json={"filename": "project.vease"})
 
-    assert response.status_code >= 400
+    assert response.status_code == 400
     assert not list(upload_folder.iterdir())
 
 
@@ -966,6 +966,89 @@ def test_import_project_route_refused_filename(
     assert response.status_code == 400
     assert open_project.read_text() == "open project"
     assert all(path.is_file() for path in refused)
+
+
+@pytest.fixture
+def opened_project(client: FlaskClient, tmp_path: Path, project_folder: Path) -> str:
+    """A project imported beforehand, with a data of its own in its database."""
+    response = client.post(
+        "/opengeodeweb_back/import_project",
+        data={"file": (io.BytesIO(_vease_bytes({}, tmp_path)), "open.vease")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    data_id = "open_data"
+    with get_session() as session:
+        session.add(
+            Data(
+                id=data_id,
+                geode_id=DUMMY_GEODE_ID,
+                geode_object_type="BRep",
+                viewer_object_type="model",
+                viewer_elements_type="default",
+                native_file="native.txt",
+            )
+        )
+        session.commit()
+    (project_folder / data_id).mkdir()
+    (project_folder / data_id / "native.txt").write_text("open project")
+    return data_id
+
+
+def _zip_bytes(entries: dict[str, bytes]) -> bytes:
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as zip_file:
+        for name, data in entries.items():
+            zip_file.writestr(name, data)
+    return content.getvalue()
+
+
+def _refused_vease(kind: str, folder: Path) -> bytes:
+    valid = _vease_bytes({}, folder)
+    database = (folder / "source_project.db").read_bytes()
+    stored = _zip_bytes({"project.db": database, "data/native.txt": b"native content"})
+    return {
+        "not_a_zip": b"not an archive",
+        "truncated": valid[: len(valid) // 2],
+        "bad_crc": stored.replace(b"native content", b"native CONTENT"),
+        "no_database": _zip_bytes({"snapshot.json": b"{}"}),
+        "bad_snapshot": _zip_bytes({"project.db": database, "snapshot.json": b"{"}),
+        "unsafe_path": _zip_bytes({"project.db": database, "../outside.txt": b"outside"}),
+    }[kind]
+
+
+@pytest.mark.parametrize("form", ["file", "filename"])
+@pytest.mark.parametrize(
+    "kind",
+    ["not_a_zip", "truncated", "bad_crc", "no_database", "bad_snapshot", "unsafe_path"],
+)
+def test_import_project_route_refused_archive(  # noqa: PLR0913, PLR0917
+    client: FlaskClient,
+    tmp_path: Path,
+    upload_folder: Path,
+    project_folder: Path,
+    opened_project: str,
+    kind: str,
+    form: str,
+) -> None:
+    route = "/opengeodeweb_back/import_project"
+    vease = _refused_vease(kind, tmp_path)
+    if form == "file":
+        response = client.post(
+            route,
+            data={"file": (io.BytesIO(vease), "project.vease")},
+            content_type="multipart/form-data",
+        )
+    else:
+        (upload_folder / "project.vease").write_bytes(vease)
+        response = client.post(route, json={"filename": "project.vease"})
+
+    assert response.status_code == 400
+    assert (project_folder / opened_project / "native.txt").read_text() == "open project"
+    with get_session() as session:
+        assert [data.id for data in session.query(Data).all()] == [opened_project]
+    assert not (tmp_path / "outside.txt").exists()
+    assert not list(upload_folder.iterdir())
 
 
 @pytest.mark.usefixtures("closed_database")

@@ -10,6 +10,7 @@ import tempfile
 import time
 import typing
 import zipfile
+import zlib
 from pathlib import Path
 from threading import Timer
 from typing import TYPE_CHECKING, get_args
@@ -1101,19 +1102,8 @@ def _reset_data_folder(data_folder_path: Path) -> None:
         flask.abort(423, "Project files are locked; cannot overwrite")
 
 
-def _extract_vease(zip_archive: zipfile.ZipFile, project_folder: Path) -> None:
-    for member in zip_archive.namelist():
-        target = (project_folder / member).resolve()
-        if not target.is_relative_to(project_folder):
-            flask.abort(400, "Vease file contains unsafe paths")
-    zip_archive.extractall(project_folder)
-
-
 def _open_project_database(project_folder: Path) -> list[Data]:
     database_root_path = project_folder / "project.db"
-    if not database_root_path.is_file():
-        flask.abort(400, "Missing project.db at project root")
-
     connection.init_database(database_root_path, create_tables=False)
     # Absent from the database of an older project
     BackgroundTask.ensure_table()
@@ -1166,19 +1156,49 @@ def _read_snapshot(zip_archive: zipfile.ZipFile) -> dict[str, object]:
     return snapshot
 
 
+# What zipfile and json raise on a content they cannot read
+UNREADABLE_VEASE_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    EOFError,
+    NotImplementedError,  # unknown compression
+    RuntimeError,  # encrypted entry
+    ValueError,
+)
+
+
+def _check_vease(vease: Path | typing.IO[bytes], project_folder: Path) -> dict[str, object]:
+    """Refuses an archive which cannot be imported, returns its snapshot."""
+    try:
+        with zipfile.ZipFile(vease) as zip_archive:
+            members = zip_archive.namelist()
+            for member in members:
+                if not (project_folder / member).resolve().is_relative_to(project_folder):
+                    flask.abort(400, "Vease file contains unsafe paths")
+            if "project.db" not in members:
+                flask.abort(400, "Missing project.db at project root")
+            # Reads every entry to check its CRC
+            if zip_archive.testzip() is not None:
+                flask.abort(400, "Vease file is corrupt")
+            return _read_snapshot(zip_archive)
+    except UNREADABLE_VEASE_ERRORS:
+        flask.abort(400, "Vease file is corrupt or not readable")
+
+
 def _import_vease(vease: Path | typing.IO[bytes]) -> flask.Response:
     data_folder_path = Path(flask.current_app.config["DATA_FOLDER_PATH"])
+    project_folder = data_folder_path.resolve()
+    # Before the reset: a refused file leaves the open project as is
+    snapshot = _check_vease(vease, project_folder)
     # Recorded meanwhile, the outcome of a save could reopen the database being replaced:
     # it is recorded after, in the imported one
     with background_save.save_records_paused():
         _reset_data_folder(data_folder_path)
 
         with zipfile.ZipFile(vease) as zip_archive:
-            project_folder = data_folder_path.resolve()
-            _extract_vease(zip_archive, project_folder)
-            rows = _open_project_database(project_folder)
-            _regenerate_missing_viewables(rows)
-            snapshot = _read_snapshot(zip_archive)
+            zip_archive.extractall(project_folder)
+        rows = _open_project_database(project_folder)
+        _regenerate_missing_viewables(rows)
     return flask.make_response(schemas.ImportProjectResponse(snapshot=snapshot).to_dict(), 200)
 
 
