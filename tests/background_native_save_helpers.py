@@ -15,7 +15,7 @@ from tests.native_save_helpers import STILL_RUNNING_DELAY, TIMEOUT, task_rows
 
 if TYPE_CHECKING:
     import threading
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection, Mapping
 
     from flask.testing import FlaskClient
     from opengeodeweb_microservice.database.background_task import BackgroundTaskKind
@@ -109,3 +109,16 @@ def always_failing_finish(attempts: list[str], failure: OperationalError) -> Cal
         raise failure
 
     return finish
+
+
+def signaling_wait(
+    waiting: threading.Event,
+    original_wait: Callable[[BackgroundTaskKind, Collection[str], Mapping[str, str]], None],
+) -> Callable[[BackgroundTaskKind, Collection[str], Mapping[str, str]], None]:
+    """Sets waiting when a wait for the saves starts."""
+
+    def wait(kind: BackgroundTaskKind, data_ids: Collection[str], tasks: Mapping[str, str]) -> None:
+        waiting.set()
+        original_wait(kind, data_ids, tasks)
+
+    return wait
