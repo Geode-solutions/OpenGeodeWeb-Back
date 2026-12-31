@@ -3,22 +3,28 @@ from __future__ import annotations
 # Standard library imports
 import base64
 import contextlib
+import http.client
+import io
+import itertools
 import json
 import os
 import shutil
 import sqlite3
+import threading
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, Any, cast
 
 # Third party imports
 import opengeode as og
 import pytest
+import waitress
 from opengeodeweb_microservice.database import connection
 from opengeodeweb_microservice.database.connection import get_session
 
 # Local application imports
 from opengeodeweb_microservice.database.data import Data
+from werkzeug.test import EnvironBuilder
 
 from opengeodeweb_back import background_save, geode_functions, test_utils, utils_functions
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
@@ -42,6 +48,7 @@ from tests.routes_helpers import POROSITY, assert_attributes_response, load_brep
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
+    from werkzeug.wsgi import ClosingIterator
 
 base_dir = Path(__file__).resolve().parent
 data_dir = base_dir / "data"
@@ -779,6 +786,297 @@ def test_import_project_route(client: FlaskClient, tmp_path: Path) -> None:
         connection.init_database(Path(test_db_path), create_tables=True)
 
     client.application.config["DATA_FOLDER_PATH"] = original_data_folder
+
+
+def test_export_project_is_sent_without_length_by_the_server(
+    client: FlaskClient, project_folder: Path
+) -> None:
+    # The test client is not enough: waitress itself gives a length to the files it sends
+    server = waitress.create_server(client.application, host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        http_connection = http.client.HTTPConnection("127.0.0.1", server.effective_port, timeout=10)
+        with contextlib.closing(http_connection):
+            http_connection.request(
+                "POST",
+                "/opengeodeweb_back/export_project",
+                body=json.dumps({"snapshot": {}, "filename": "streamed.vease"}),
+                headers={"Content-Type": "application/json"},
+            )
+            response = http_connection.getresponse()
+            body = response.read()
+    finally:
+        server.close()
+        server.task_dispatcher.shutdown()
+
+    assert response.status == 200
+    assert response.getheader("Content-Length") is None
+    assert response.getheader("Transfer-Encoding") == "chunked"
+    assert response.getheader("Content-Disposition") == "attachment; filename=streamed.vease"
+    assert response.getheader("new-file-name") == "streamed.vease"
+    assert response.getheader("Access-Control-Expose-Headers") == "new-file-name"
+    assert body == (project_folder / "streamed.vease").read_bytes()
+
+
+def test_export_project_keeps_the_headers_of_send_file(
+    client: FlaskClient, project_folder: Path
+) -> None:
+    filename = "headers.vease"
+    body = {"snapshot": {}, "filename": filename}
+    response = client.post("/opengeodeweb_back/export_project", json=body)
+    with client.application.test_request_context(method="POST"):
+        plain = utils_functions.send_file(
+            str(project_folder), [str(project_folder / filename)], filename
+        )
+        plain.close()
+
+    del plain.headers["Content-Length"]
+    assert dict(response.headers) == dict(plain.headers)
+    response.close()
+
+
+@pytest.mark.parametrize("chunks_read", [0, 1, None])
+def test_export_project_closes_its_file(
+    client: FlaskClient,
+    project_folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chunks_read: int | None,
+) -> None:
+    opened: list[IO[Any]] = []
+    original_open = io.open
+
+    def spied_open(*args: Any, **kwargs: Any) -> IO[Any]:  # noqa: ANN401
+        file: IO[Any] = original_open(*args, **kwargs)
+        if str(file.name).endswith("handles.vease") and file.mode == "rb":
+            opened.append(file)
+        return file
+
+    monkeypatch.setattr("io.open", spied_open)
+    monkeypatch.setattr("builtins.open", spied_open)
+    # Called as a server does: the test client always reads the start of the body
+    environ = EnvironBuilder(
+        "/opengeodeweb_back/export_project",
+        method="POST",
+        json={"snapshot": {}, "filename": "handles.vease"},
+    ).get_environ()
+    body = client.application(environ, lambda *_args: lambda _data: None)
+    sent = b"".join(itertools.islice(body, chunks_read))
+    cast("ClosingIterator", body).close()
+
+    assert bool(sent) == (chunks_read != 0)
+    assert (project_folder / "handles.vease").is_file()
+    assert opened
+    assert all(file.closed for file in opened)
+
+
+@pytest.fixture
+def upload_folder(client: FlaskClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "uploads"
+    folder.mkdir()
+    monkeypatch.setitem(client.application.config, "UPLOAD_FOLDER_PATH", str(folder))
+    return folder
+
+
+@pytest.fixture
+def open_project(project_folder: Path) -> Path:
+    """A file of the project open before the import."""
+    project_folder.mkdir(parents=True)
+    marker = project_folder / "open_project.txt"
+    marker.write_text("open project")
+    return marker
+
+
+def _vease_bytes(snapshot: test_utils.JsonData, folder: Path) -> bytes:
+    database = folder / "source_project.db"
+    with contextlib.closing(sqlite3.connect(database)) as database_connection:
+        database_connection.execute(
+            "CREATE TABLE IF NOT EXISTS datas "
+            "(id TEXT PRIMARY KEY, geode_id TEXT, geode_object_type TEXT, "
+            "viewer_object_type TEXT, viewer_elements_type TEXT, native_file TEXT, "
+            "viewable_file TEXT, light_viewable_file TEXT)"
+        )
+        database_connection.commit()
+    vease = folder / "source.vease"
+    with zipfile.ZipFile(vease, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
+        zip_file.writestr("snapshot.json", json.dumps(snapshot))
+        zip_file.write(database, "project.db")
+    return vease.read_bytes()
+
+
+def test_import_project_route_uploaded_file(
+    client: FlaskClient, tmp_path: Path, upload_folder: Path, project_folder: Path
+) -> None:
+    snapshot = {"styles": {"1": {"visibility": True}}}
+    vease = _vease_bytes(snapshot, tmp_path)
+    half = len(vease) // 2
+    for chunk_index, chunk in enumerate((vease[:half], vease[half:])):
+        client.put(
+            "/opengeodeweb_back/upload_file"
+            f"?filename=project.vease&chunk_index={chunk_index}&total_chunks=2",
+            data=chunk,
+            content_type="application/octet-stream",
+        )
+    assert (upload_folder / "project.vease").read_bytes() == vease
+
+    response = client.post("/opengeodeweb_back/import_project", json={"filename": "project.vease"})
+
+    assert response.status_code == 200
+    assert response.get_json() == {"snapshot": snapshot}
+    assert (project_folder / "project.db").is_file()
+    assert not list(upload_folder.iterdir())
+
+
+@pytest.mark.usefixtures("project_folder")
+def test_import_project_route_uploaded_file_not_an_archive(
+    client: FlaskClient, upload_folder: Path
+) -> None:
+    (upload_folder / "project.vease").write_bytes(b"not an archive")
+
+    response = client.post("/opengeodeweb_back/import_project", json={"filename": "project.vease"})
+
+    assert response.status_code == 400
+    assert not list(upload_folder.iterdir())
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"filename": "unknown.vease"},
+        {"filename": "not_a_project.zip"},
+        {"filename": "../project.db"},
+        # Exists next to the uploads folder, where "../" would lead
+        {"filename": "../outside.vease"},
+    ],
+)
+def test_import_project_route_refused_filename(
+    client: FlaskClient,
+    tmp_path: Path,
+    upload_folder: Path,
+    open_project: Path,
+    body: test_utils.JsonData,
+) -> None:
+    refused = [upload_folder / "not_a_project.zip", tmp_path / "outside.vease"]
+    for path in refused:
+        path.write_bytes(_vease_bytes({}, tmp_path))
+
+    response = client.post("/opengeodeweb_back/import_project", json=body)
+
+    assert response.status_code == 400
+    assert open_project.read_text() == "open project"
+    assert all(path.is_file() for path in refused)
+
+
+@pytest.fixture
+def opened_project(client: FlaskClient, tmp_path: Path, project_folder: Path) -> str:
+    """A project imported beforehand, with a data of its own in its database."""
+    response = client.post(
+        "/opengeodeweb_back/import_project",
+        data={"file": (io.BytesIO(_vease_bytes({}, tmp_path)), "open.vease")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    data_id = "open_data"
+    with get_session() as session:
+        session.add(
+            Data(
+                id=data_id,
+                geode_id=DUMMY_GEODE_ID,
+                geode_object_type="BRep",
+                viewer_object_type="model",
+                viewer_elements_type="default",
+                native_file="native.txt",
+            )
+        )
+        session.commit()
+    (project_folder / data_id).mkdir()
+    (project_folder / data_id / "native.txt").write_text("open project")
+    return data_id
+
+
+def _zip_bytes(entries: dict[str, bytes]) -> bytes:
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as zip_file:
+        for name, data in entries.items():
+            zip_file.writestr(name, data)
+    return content.getvalue()
+
+
+def _damaged_zip_bytes(database: bytes, compression: int, offset: int) -> bytes:
+    """An archive whose second entry has bytes overwritten in its compressed data."""
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w", compression=compression) as zip_file:
+        zip_file.writestr("project.db", database)
+        zip_file.writestr("data/native.txt", b"native content" * 100)
+        entry = zip_file.getinfo("data/native.txt")
+    # The compressed data follows the local header of 30 bytes and the name
+    start = entry.header_offset + 30 + len(entry.filename) + offset
+    damaged = bytearray(content.getvalue())
+    damaged[start : start + 4] = b"\xff" * 4
+    return bytes(damaged)
+
+
+def _refused_vease(kind: str, folder: Path) -> bytes:
+    valid = _vease_bytes({}, folder)
+    database = (folder / "source_project.db").read_bytes()
+    stored = _zip_bytes({"project.db": database, "data/native.txt": b"native content"})
+    return {
+        "not_a_zip": b"not an archive",
+        "truncated": valid[: len(valid) // 2],
+        "bad_crc": stored.replace(b"native content", b"native CONTENT"),
+        "no_database": _zip_bytes({"snapshot.json": b"{}"}),
+        "bad_snapshot": _zip_bytes({"project.db": database, "snapshot.json": b"{"}),
+        "unsafe_path": _zip_bytes({"project.db": database, "../outside.txt": b"outside"}),
+        "bad_bz2": _damaged_zip_bytes(database, zipfile.ZIP_BZIP2, offset=0),
+        # Past the 9 bytes of properties
+        "bad_lzma": _damaged_zip_bytes(database, zipfile.ZIP_LZMA, offset=9),
+        "snapshot_not_object": _zip_bytes({"project.db": database, "snapshot.json": b"[]"}),
+    }[kind]
+
+
+@pytest.mark.parametrize("form", ["file", "filename"])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "not_a_zip",
+        "truncated",
+        "bad_crc",
+        "no_database",
+        "bad_snapshot",
+        "unsafe_path",
+        "bad_bz2",
+        "bad_lzma",
+        "snapshot_not_object",
+    ],
+)
+def test_import_project_route_refused_archive(  # noqa: PLR0913, PLR0917
+    client: FlaskClient,
+    tmp_path: Path,
+    upload_folder: Path,
+    project_folder: Path,
+    opened_project: str,
+    kind: str,
+    form: str,
+) -> None:
+    route = "/opengeodeweb_back/import_project"
+    vease = _refused_vease(kind, tmp_path)
+    if form == "file":
+        response = client.post(
+            route,
+            data={"file": (io.BytesIO(vease), "project.vease")},
+            content_type="multipart/form-data",
+        )
+    else:
+        (upload_folder / "project.vease").write_bytes(vease)
+        response = client.post(route, json={"filename": "project.vease"})
+
+    assert response.status_code == 400
+    assert (project_folder / opened_project / "native.txt").read_text() == "open project"
+    with get_session() as session:
+        assert [data.id for data in session.query(Data).all()] == [opened_project]
+    assert not (tmp_path / "outside.txt").exists()
+    assert not list(upload_folder.iterdir())
 
 
 @pytest.mark.usefixtures("closed_database")

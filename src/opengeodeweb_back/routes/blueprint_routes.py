@@ -3,6 +3,7 @@ from __future__ import annotations
 # Standard library imports
 import contextlib
 import logging
+import lzma
 import math
 import os
 import sqlite3
@@ -10,6 +11,7 @@ import tempfile
 import time
 import typing
 import zipfile
+import zlib
 from pathlib import Path
 from threading import Timer
 from typing import TYPE_CHECKING, get_args
@@ -983,6 +985,22 @@ def _remove_from_database_copy(database: Path, data_ids: set[str]) -> None:
         session.execute(delete(Data).where(Data.id.in_(data_ids)))
 
 
+def _file_chunks(path: Path) -> Generator[bytes]:
+    # Opened by the generator: a response closed before being read opens nothing
+    with path.open("rb") as file:
+        while chunk := file.read(1024 * 1024):
+            yield chunk
+
+
+def _without_length(response: flask.Response, path: Path) -> flask.Response:
+    # Cloud Run refuses fixed-length responses over 32 MiB. waitress gives a length to the file
+    # wrapper of send_file: a generator has none, it is sent in chunks
+    response.close()
+    response.response = _file_chunks(path)
+    del response.headers["Content-Length"]
+    return response
+
+
 @raw_route(routes, schemas.export_project_route)
 def export_project() -> flask.Response:
     params = parse_params(schemas.export_project_route)
@@ -1038,12 +1056,11 @@ def export_project() -> flask.Response:
 
             zip_file.writestr("snapshot.json", flask.json.dumps(params.snapshot))
 
-    return utils_functions.send_file(project_folder, [str(export_vease_path)], filename)
+    response = utils_functions.send_file(project_folder, [str(export_vease_path)], filename)
+    return _without_length(response, export_vease_path.resolve())
 
 
 def _uploaded_vease_file() -> FileStorage:
-    if "file" not in flask.request.files:
-        flask.abort(400, "No .vease file provided under 'file'")
     zip_file = flask.request.files["file"]
     if zip_file.filename is None:
         flask.abort(400, "Filename is required")
@@ -1051,6 +1068,19 @@ def _uploaded_vease_file() -> FileStorage:
     if not filename.lower().endswith(".vease"):
         flask.abort(400, "Uploaded file must be a .vease")
     return zip_file
+
+
+def _uploaded_vease_path() -> Path:
+    """File named by the JSON body, sent beforehand to upload_file."""
+    filename = parse_params(schemas.import_project_route).filename
+    if filename is None:
+        flask.abort(400, "No .vease file provided under 'file' or 'filename'")
+    if not filename.lower().endswith(".vease"):
+        flask.abort(400, "Uploaded file must be a .vease")
+    path = Path(geode_functions.upload_file_path(filename))
+    if not path.is_file():
+        flask.abort(400, f"Uploaded file not found: {filename}")
+    return path
 
 
 def _reset_data_folder(data_folder_path: Path) -> None:
@@ -1073,19 +1103,8 @@ def _reset_data_folder(data_folder_path: Path) -> None:
         flask.abort(423, "Project files are locked; cannot overwrite")
 
 
-def _extract_vease(zip_archive: zipfile.ZipFile, project_folder: Path) -> None:
-    for member in zip_archive.namelist():
-        target = (project_folder / member).resolve()
-        if not target.is_relative_to(project_folder):
-            flask.abort(400, "Vease file contains unsafe paths")
-    zip_archive.extractall(project_folder)
-
-
 def _open_project_database(project_folder: Path) -> list[Data]:
     database_root_path = project_folder / "project.db"
-    if not database_root_path.is_file():
-        flask.abort(400, "Missing project.db at project root")
-
     connection.init_database(database_root_path, create_tables=False)
     # Absent from the database of an older project
     BackgroundTask.ensure_table()
@@ -1134,27 +1153,77 @@ def _read_snapshot(zip_archive: zipfile.ZipFile) -> dict[str, object]:
         raw = zip_archive.read("snapshot.json").decode("utf-8")
     except KeyError:
         return {}
-    snapshot: dict[str, object] = flask.json.loads(raw)
+    snapshot = flask.json.loads(raw)
+    if not isinstance(snapshot, dict):
+        flask.abort(400, "Vease file snapshot is not an object")
     return snapshot
 
 
-@raw_route(routes, schemas.import_project_route)
-def import_project() -> flask.Response:
-    zip_file = _uploaded_vease_file()
+# What zipfile and json raise on a content they cannot read
+UNREADABLE_VEASE_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    NotImplementedError,  # unknown compression
+    RuntimeError,  # encrypted entry
+    ValueError,
+)
+
+
+def _check_vease(vease: Path | typing.IO[bytes], project_folder: Path) -> dict[str, object]:
+    """Refuses an archive which cannot be imported, returns its snapshot."""
+    try:
+        with zipfile.ZipFile(vease) as zip_archive:
+            members = zip_archive.namelist()
+            for member in members:
+                if not (project_folder / member).resolve().is_relative_to(project_folder):
+                    flask.abort(400, "Vease file contains unsafe paths")
+            if "project.db" not in members:
+                flask.abort(400, "Missing project.db at project root")
+            # Reads every entry to check its CRC
+            try:
+                corrupt_member = zip_archive.testzip()
+            # Raised by bz2 on damaged data
+            except OSError:
+                flask.abort(400, "Vease file is corrupt")
+            if corrupt_member is not None:
+                flask.abort(400, "Vease file is corrupt")
+            return _read_snapshot(zip_archive)
+    except UNREADABLE_VEASE_ERRORS:
+        flask.abort(400, "Vease file is corrupt or not readable")
+
+
+def _import_vease(vease: Path | typing.IO[bytes]) -> flask.Response:
     data_folder_path = Path(flask.current_app.config["DATA_FOLDER_PATH"])
+    project_folder = data_folder_path.resolve()
+    # Before the reset: a refused file leaves the open project as is
+    snapshot = _check_vease(vease, project_folder)
     # Recorded meanwhile, the outcome of a save could reopen the database being replaced:
     # it is recorded after, in the imported one
     with background_save.save_records_paused():
         _reset_data_folder(data_folder_path)
 
-        zip_file.stream.seek(0)
-        with zipfile.ZipFile(zip_file.stream) as zip_archive:
-            project_folder = data_folder_path.resolve()
-            _extract_vease(zip_archive, project_folder)
-            rows = _open_project_database(project_folder)
-            _regenerate_missing_viewables(rows)
-            snapshot = _read_snapshot(zip_archive)
+        with zipfile.ZipFile(vease) as zip_archive:
+            zip_archive.extractall(project_folder)
+        rows = _open_project_database(project_folder)
+        _regenerate_missing_viewables(rows)
     return flask.make_response(schemas.ImportProjectResponse(snapshot=snapshot).to_dict(), 200)
+
+
+@raw_route(routes, schemas.import_project_route)
+def import_project() -> flask.Response:
+    # Cloud Run refuses requests over 32 MiB: larger projects are first sent in chunks to
+    # upload_file, then named in a JSON body
+    if "file" in flask.request.files:
+        stream = _uploaded_vease_file().stream
+        stream.seek(0)
+        return _import_vease(stream)
+    vease_path = _uploaded_vease_path()
+    try:
+        return _import_vease(vease_path)
+    finally:
+        vease_path.unlink(missing_ok=True)
 
 
 @typed_route(routes, schemas.geode_object_inheritance_route)

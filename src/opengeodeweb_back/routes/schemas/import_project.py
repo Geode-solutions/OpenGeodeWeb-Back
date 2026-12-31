@@ -1,3 +1,4 @@
+from opengeodeweb_back.schema_types import Filename
 from pathlib import Path
 from opengeodeweb_microservice.schemas import Route, load_schema
 from typing import Any
@@ -11,7 +12,7 @@ class ImportProject(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
-    pass
+    filename: Filename | None = None
 
 
 @dataclass

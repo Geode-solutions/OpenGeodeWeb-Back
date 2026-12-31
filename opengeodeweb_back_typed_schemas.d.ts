@@ -557,6 +557,7 @@ export interface KillResponse {
 }
 
 export interface ImportProjectParams {
+    filename?: Filename;
 }
 
 export interface ImportProjectResponse {
