@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 # Standard library imports
-import time
 from typing import TYPE_CHECKING
 
 # Third party imports
@@ -9,10 +8,14 @@ import pytest
 
 # Local application imports
 from opengeodeweb_back import test_utils
+from opengeodeweb_back.crs import crs_area, crs_fitting
 from tests.crs_helpers import LAMBERT, create_point_set, fitting_codes, geographic_area
 
 if TYPE_CHECKING:
+    import opengeode_geosciences as og_geosciences
     from flask.testing import FlaskClient
+
+    from opengeodeweb_back.schema_types import GeographicArea
 
 AREA_ROUTE = "/opengeodeweb_back/crs/area"
 
@@ -90,14 +93,24 @@ def test_world_wide_area(client: FlaskClient, latitude: float) -> None:
     assert client.post(AREA_ROUTE, json={"area": world}).status_code == 400
 
 
-def test_fitting_list_in_an_area(client: FlaskClient) -> None:
+def test_fitting_list_in_an_area(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    converted: list[str] = []
+
+    def lands_in_area(
+        bounds: tuple[float, float, float, float],
+        info: og_geosciences.GeographicCoordinateSystemInfo,
+        area: GeographicArea,
+    ) -> bool:
+        converted.append(info.code)
+        return crs_area.lands_in_area(bounds, info, area)
+
+    monkeypatch.setattr(crs_fitting, "lands_in_area", lands_in_area)
     data_id = create_point_set(client, LAMBERT_POINT)
     every_code = fitting_codes(client, [data_id])
     assert len(every_code) > 100
-    start = time.perf_counter()
     codes = fitting_codes(client, [data_id], area=PAU)
-    # Generous on purpose: converting every candidate would take far longer
-    assert time.perf_counter() - start < 5
+    # Converting is slow: only a small part of the candidates is converted
+    assert 0 < len(converted) < len(every_code) / 2
     assert len(codes) < 20
     assert "EPSG:2154" in codes
     # The same numbers in the UTM zone of the area are in Scotland
