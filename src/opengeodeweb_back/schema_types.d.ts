@@ -7,63 +7,63 @@ export type Filename = string;
 import type { GeodeId } from "@geode/opengeodeweb-microservice/schema_types";
 
 export interface Point3D {
-  x: number;
-  y: number;
-  z: number;
+    x: number;
+    y: number;
+    z: number;
 }
 
 export interface AttributeInfo {
-  attribute_id: string;
-  attribute_name: AttributeName;
-  nb_items: number;
-  time_steps: number[];
+    attribute_id:   string;
+    attribute_name: AttributeName;
+    nb_items:       number;
+    time_steps:     number[];
 }
 
 export interface CRS {
-  authority: string;
-  code: string;
-  name: string;
+    authority: string;
+    code:      string;
+    name:      string;
 }
 
 export interface GeographicArea {
-  /**
-   * Longitude of the east side, in WGS 84 degrees from -180 to 180. Less than west when the
-   * area crosses the antimeridian.
-   */
-  east: number;
-  north: number; // Latitude of the north side, in WGS 84 degrees from -90 to 90.
-  south: number; // Latitude of the south side, in WGS 84 degrees from -90 to 90.
-  /**
-   * Longitude of the west side, in WGS 84 degrees from -180 to 180. Greater than east when
-   * the area crosses the antimeridian.
-   */
-  west: number;
+    /**
+     * Longitude of the east side, in WGS 84 degrees from -180 to 180. Less than west when the
+     * area crosses the antimeridian.
+     */
+    east:  number;
+    north: number; // Latitude of the north side, in WGS 84 degrees from -90 to 90.
+    south: number; // Latitude of the south side, in WGS 84 degrees from -90 to 90.
+    /**
+     * Longitude of the west side, in WGS 84 degrees from -180 to 180. Greater than east when
+     * the area crosses the antimeridian.
+     */
+    west:  number;
 }
 
 export interface DefaultCRS {
-  dimension: number;
-  name: string;
+    dimension: number;
+    name:      string;
 }
 
 export interface MeshComponent {
-  block_id: BlockId;
-  boundaries: GeodeId[];
-  geode_id: GeodeId;
-  internals: GeodeId[];
-  is_active: boolean;
-  name: string;
-  type: string;
+    block_id:   BlockId;
+    boundaries: GeodeId[];
+    geode_id:   GeodeId;
+    internals:  GeodeId[];
+    is_active:  boolean;
+    name:       string;
+    type:       string;
 }
 
 export interface CollectionComponent {
-  geode_id: GeodeId;
-  is_active: boolean;
-  items: GeodeId[];
-  name: string;
-  type: string;
+    geode_id:  GeodeId;
+    is_active: boolean;
+    items:     GeodeId[];
+    name:      string;
+    type:      string;
 }
 
 export interface ComponentLightViewable {
-  binary_light_viewable: string;
-  geode_id: GeodeId;
+    binary_light_viewable: string;
+    geode_id:              GeodeId;
 }

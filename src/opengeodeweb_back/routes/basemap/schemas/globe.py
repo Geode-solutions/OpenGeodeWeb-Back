@@ -1,8 +1,8 @@
-from dataclasses import dataclass
 from pathlib import Path
-
+from opengeodeweb_microservice.schemas import Route, load_schema
 from dataclasses_json import DataClassJsonMixin
-from opengeodeweb_microservice.schemas import Route, load_schema, print_dataclass
+from opengeodeweb_microservice.schemas import print_dataclass
+from dataclasses import dataclass
 
 
 @dataclass
@@ -13,6 +13,7 @@ class Globe(DataClassJsonMixin):
     """Describe the satellite imagery of a web map: the credit to show on it and its deepest
     zoom. Its tiles come one by one from the basemap/tile route.
     """
+    pass
 
 
 @dataclass
