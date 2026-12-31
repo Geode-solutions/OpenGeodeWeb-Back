@@ -63,6 +63,33 @@ def test_area_errors(client: FlaskClient) -> None:
     assert "Unknown CRS EPSG:999999" in response.get_json()["description"]
 
 
+@pytest.mark.parametrize("code", ["3857", "4326"])
+def test_area_cut_in_two_by_the_crs(client: FlaskClient, code: str) -> None:
+    # The two sides of the antimeridian are at the two ends of these CRSs
+    crs = {"authority": "EPSG", "code": code, "name": "Cut at the antimeridian"}
+    response = client.post(AREA_ROUTE, json={"area": FIJI, "crs": crs})
+    assert response.status_code == 400
+    assert f"EPSG:{code}" in response.get_json()["description"]
+    # An area on one side only is kept
+    assert client.post(AREA_ROUTE, json={"area": PUKEKOHE, "crs": crs}).status_code == 200
+
+
+@pytest.mark.parametrize("code", ["32701", "2193"])
+def test_area_across_the_antimeridian_in_a_given_crs(client: FlaskClient, code: str) -> None:
+    crs = {"authority": "EPSG", "code": code, "name": "Continuous at the antimeridian"}
+    response = client.post(AREA_ROUTE, json={"area": FIJI, "crs": crs})
+    assert response.status_code == 200
+    bounds = response.get_json()["bounds"]
+    assert 0 < bounds["x_max"] - bounds["x_min"] < 300_000
+
+
+@pytest.mark.parametrize("latitude", [80.0, 90.0])
+def test_world_wide_area(client: FlaskClient, latitude: float) -> None:
+    # Both sides are the same meridian: the bounds would have no width
+    world = geographic_area(-180.0, -latitude, 180.0, latitude)
+    assert client.post(AREA_ROUTE, json={"area": world}).status_code == 400
+
+
 def test_fitting_list_in_an_area(client: FlaskClient) -> None:
     data_id = create_point_set(client, LAMBERT_POINT)
     every_code = fitting_codes(client, [data_id])

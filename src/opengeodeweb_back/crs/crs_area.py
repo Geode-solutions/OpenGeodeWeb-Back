@@ -29,6 +29,10 @@ UTM_ZONE_WIDTH = 6
 UTM_ZONES = 60
 # The user framed the area by eye: data landing up to half its size away is accepted
 MARGIN_RATIO = 0.5
+# Distortion makes the two halves of an area differ, but not that much
+MAX_HALVES_RATIO = 3.0
+# Metres or degrees: bounds closer than that only differ by the rounding of the conversion
+MIN_SIZE = 1e-6
 
 
 def known_crs(authority: str, code: str) -> og_geosciences.GeographicCoordinateSystemInfo:
@@ -45,20 +49,46 @@ def utm_crs(area: GeographicArea) -> og_geosciences.GeographicCoordinateSystemIn
     return known_crs("EPSG", f"{hemisphere}{zone:02}")
 
 
+def _cut_in_two(area: GeographicArea, info: og_geosciences.GeographicCoordinateSystemInfo) -> bool:
+    """Whether the west and east sides of the area are not on each side of its centre in info.
+
+    A CRS is cut along a meridian: the two sides of an area over it land far from each other.
+    Distances are compared, not x: some CRSs have axes going west or south.
+    """
+    latitude = (area.south + area.north) / 2
+    longitude = area.west + longitude_width(area.west, area.east) / 2
+    if longitude > MAX_LONGITUDE:
+        longitude -= FULL_TURN
+    west, center, *_ = convert_xy_corners((area.west, latitude, longitude, latitude), WGS84, info)
+    _, east, *_ = convert_xy_corners((longitude, latitude, area.east, latitude), WGS84, info)
+    halves = (math.dist(west, center), math.dist(center, east))
+    return max(halves) > min(math.dist(west, east), MAX_HALVES_RATIO * min(halves))
+
+
 def area_bounds(
     area: GeographicArea, info: og_geosciences.GeographicCoordinateSystemInfo
 ) -> tuple[float, float, float, float]:
-    """(x_min, y_min, x_max, y_max) of the four corners of the area in info."""
-    message = f"The area is outside the domain of {info.authority_code()}"
+    """(x_min, y_min, x_max, y_max) of the four corners of the area in info.
+
+    Raises CrsError when info cannot represent the area in one piece.
+    """
+    message = f"{info.authority_code()} cannot represent the area"
     try:
         corners = convert_xy_corners((area.west, area.south, area.east, area.north), WGS84, info)
+        cut = _cut_in_two(area, info)
     except RuntimeError as error:  # PROJ rejects coordinates outside the CRS domain
         raise CrsError(message) from error
     xs = [x for x, _ in corners]
     ys = [y for _, y in corners]
-    if not all(math.isfinite(value) for value in (*xs, *ys)):
+    bounds = (min(xs), min(ys), max(xs), max(ys))
+    x_min, y_min, x_max, y_max = bounds
+    if (
+        cut
+        or not all(math.isfinite(value) for value in (*xs, *ys))
+        or min(x_max - x_min, y_max - y_min) < MIN_SIZE
+    ):
         raise CrsError(message)
-    return min(xs), min(ys), max(xs), max(ys)
+    return bounds
 
 
 def used_in_area(info: og_geosciences.GeographicCoordinateSystemInfo, area: GeographicArea) -> bool:
