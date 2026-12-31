@@ -192,3 +192,18 @@ def not_found_except(down: str) -> Callable[[urllib.request.Request], Answer]:
         raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), None)
 
     return answer
+
+
+def satellite_only(
+    satellite: bytes, *, geology_fails: bool
+) -> Callable[[urllib.request.Request], Answer]:
+    """The satellite sources serve their tiles, the geology ones fail or have none here."""
+
+    def answer(request: urllib.request.Request, **_kwargs: object) -> Answer:
+        if not urllib.parse.urlparse(request.full_url).netloc.startswith("geology_"):
+            return Answer(satellite)
+        if geology_fails:
+            raise TimeoutError
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), None)
+
+    return answer

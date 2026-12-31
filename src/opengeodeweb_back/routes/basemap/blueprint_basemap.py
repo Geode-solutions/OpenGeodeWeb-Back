@@ -134,6 +134,7 @@ def build(params: schemas.Build) -> schemas.BuildResponse:
     response["columns"] = tiles.x_max - tiles.x_min + 1
     response["rows"] = tiles.y_max - tiles.y_min + 1
     response["maps"] = [{"map": name, "sources": names} for name, names in layers.items()]
+    response["failed_maps"] = basemap_providers.failed_maps(maps, layers, failed)
     response["attribution"] = basemap_providers.attribution(drawn)
     response["zoom"] = tiles.z
     response["bounds"] = _mesh_bounds(mesh)

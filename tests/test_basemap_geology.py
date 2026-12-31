@@ -30,6 +30,7 @@ from tests.geology_helpers import (
     recording_hosts_together,
     refusing_once,
     registry,
+    satellite_only,
     tile_image,
     two_sources,
 )
@@ -448,6 +449,22 @@ def test_an_unfinished_source_may_have_the_geology(
     monkeypatch.setattr(basemap_tiles, "FETCH_DEADLINE_SECONDS", 0.1)
     assert build(client, maps=["geology"]).status_code == 502
     released.set()
+
+
+@pytest.mark.parametrize("failed_maps", [["geology"], []])
+def test_a_build_names_the_missing_maps_whose_sources_failed(
+    client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    failed_maps: list[str],
+) -> None:
+    geology_servers(monkeypatch, tmp_path)
+    satellite = tile_image("RGB", (200, 120, 40), "PNG")
+    server = satellite_only(satellite, geology_fails=bool(failed_maps))
+    monkeypatch.setattr(urllib.request, "urlopen", server)
+    body = build(client, maps=["satellite", "geology"]).get_json()
+    assert [entry["map"] for entry in body["maps"]] == ["satellite"]
+    assert body["failed_maps"] == failed_maps
 
 
 # A tile with data of every shipped geology source, z/x/y in Web Mercator

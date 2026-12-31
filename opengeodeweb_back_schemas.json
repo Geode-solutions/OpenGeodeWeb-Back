@@ -377,6 +377,13 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "failed_maps": {
+              "description": "The maps left out while one of their sources failed: they may exist here",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
@@ -391,6 +398,7 @@
             "rows",
             "attribution",
             "maps",
+            "failed_maps",
             "zoom",
             "bounds"
           ],

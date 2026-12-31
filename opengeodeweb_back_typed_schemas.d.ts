@@ -64,6 +64,7 @@ export interface BasemapBuildResponse {
     columns:                number;
     crs?:                   CRS;
     default_crs?:           DefaultCRS;
+    failed_maps:            string[]; // The maps left out while one of their sources failed: they may exist here
     geode_id:               GeodeId;
     geode_object_type:      GeodeObjectType;
     id:                     DataId;

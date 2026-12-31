@@ -130,6 +130,16 @@ def map_layers(maps: list[str], served: Container[str]) -> dict[str, list[str]]:
     return {name: sources for name, sources in layers.items() if sources}
 
 
+def failed_maps(maps: list[str], drawn: Container[str], failed: Container[str]) -> list[str]:
+    """The maps not drawn while one of their sources failed: that source may have them."""
+    return [
+        name
+        for name in maps
+        if name not in drawn
+        and any(source in failed for layer in MAPS[name] for source in layer.sources)
+    ]
+
+
 def max_zoom(sources: Iterable[str]) -> int:
     # The grid follows the finest source: coarser ones are overzoomed
     return max(SOURCES[source].max_zoom for source in sources)
