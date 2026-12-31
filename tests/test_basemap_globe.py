@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # Standard library imports
+import logging
 import urllib.request
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,7 @@ from PIL import Image
 # Local application imports
 from opengeodeweb_back import test_utils
 from opengeodeweb_back.basemap.basemap_providers import SOURCES
+from opengeodeweb_back.routes.basemap import schemas
 from tests.basemap_helpers import TILES_FOLDER, recording_not_found, serve
 
 if TYPE_CHECKING:
@@ -29,6 +31,9 @@ def test_globe_gives_the_credit_and_the_zoom(client: FlaskClient) -> None:
         "attribution": SOURCES["eox_s2cloudless_2016"].attribution,
         "max_zoom": 17,
     }
+    # The zoom limit of the tile route is written in its schema too
+    tile_schema = schemas.tile_route.schema
+    assert tile_schema["properties"]["z"]["maximum"] == SOURCES["eox_s2cloudless_2016"].max_zoom
 
 
 @pytest.mark.usefixtures("local_tiles")
@@ -54,12 +59,16 @@ def test_jpeg_tile(client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_pat
 
 
 @pytest.mark.usefixtures("local_tiles")
-def test_missing_tile(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_tile(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     requests: list[str] = []
     monkeypatch.setattr(urllib.request, "urlopen", recording_not_found(requests))
     response = client.post(TILE_ROUTE, json={"z": 1, "x": 1, "y": 1})
     assert response.status_code == 404
     assert len(requests) == 1
+    # Panning the globe during an outage must not flood the log
+    assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
 
 
 @pytest.mark.usefixtures("local_tiles")

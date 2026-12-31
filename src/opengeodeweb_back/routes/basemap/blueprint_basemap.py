@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 # Third party imports
 import flask
 from opengeodeweb_microservice.database.connection import get_session
+from opengeodeweb_microservice.schemas import ErrorResponse
 
 # Local application imports
 from opengeodeweb_back import geode_functions, utils_functions
@@ -151,6 +152,8 @@ def tile() -> flask.Response:
     tiles = basemap_tiles.TileRange(z, x, x, y, y)
     image = basemap_tiles.fetch_tiles(basemap_providers.GLOBE_SOURCE, tiles)[(x, y)]
     if image is None:
-        flask.abort(404, f"No tile {z}/{x}/{y}")
+        # Not aborted: the error handler would log one error per tile of the globe in an outage
+        error = ErrorResponse(code=404, name="Not Found", description=f"No tile {z}/{x}/{y}")
+        return flask.make_response(error.to_dict(), 404)
     is_png = image.startswith(basemap_tiles.PNG_SIGNATURE)
     return flask.Response(image, mimetype="image/png" if is_png else "image/jpeg")
