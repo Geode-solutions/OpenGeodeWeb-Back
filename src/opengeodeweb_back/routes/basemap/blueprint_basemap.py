@@ -14,7 +14,7 @@ from opengeodeweb_back import geode_functions, utils_functions
 from opengeodeweb_back.basemap import basemap_mesh, basemap_providers, basemap_tiles
 from opengeodeweb_back.crs.crs_functions import geographic_coordinate_systems
 from opengeodeweb_back.routes.basemap import schemas
-from opengeodeweb_back.typed_route import typed_route
+from opengeodeweb_back.typed_route import parse_params, raw_route, typed_route
 
 if TYPE_CHECKING:
     import opengeode_geosciences as og_geosciences
@@ -134,3 +134,23 @@ def delete(params: schemas.Delete) -> schemas.DeleteResponse:
     get_session().delete(data)
     utils_functions.remove_data_folder(params.id)
     return schemas.DeleteResponse(id=params.id)
+
+
+@typed_route(routes, schemas.globe_route)
+def globe(_params: schemas.Globe) -> schemas.GlobeResponse:
+    source = basemap_providers.SOURCES[basemap_providers.GLOBE_SOURCE]
+    return schemas.GlobeResponse(attribution=source.attribution, max_zoom=source.max_zoom)
+
+
+@raw_route(routes, schemas.tile_route)
+def tile() -> flask.Response:
+    params = parse_params(schemas.tile_route)
+    z, x, y = params.z, params.x, params.y
+    if max(x, y) >= 1 << z:
+        flask.abort(400, f"Tile {z}/{x}/{y} is outside the grid")
+    tiles = basemap_tiles.TileRange(z, x, x, y, y)
+    image = basemap_tiles.fetch_tiles(basemap_providers.GLOBE_SOURCE, tiles)[(x, y)]
+    if image is None:
+        flask.abort(404, f"No tile {z}/{x}/{y}")
+    is_png = image.startswith(basemap_tiles.PNG_SIGNATURE)
+    return flask.Response(image, mimetype="image/png" if is_png else "image/jpeg")

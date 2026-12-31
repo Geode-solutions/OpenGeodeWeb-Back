@@ -101,6 +101,9 @@ MAPS: dict[str, tuple[Layer, ...]] = {
     "routes": (Layer(("ign_roads", "eox_overlay")),),
 }
 
+# The imagery of the web map (globe): 2016 is under CC BY 4.0, never move to a later year
+GLOBE_SOURCE = "eox_s2cloudless_2016"
+
 
 def url_template(source: str) -> str:
     # Local servers for tests: one variable per source, else one for all where {source} is replaced
