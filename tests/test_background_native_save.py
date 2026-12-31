@@ -34,6 +34,7 @@ from tests.background_native_save_helpers import (
     recording_closed_database,
     recording_exit,
     resave_at_once,
+    signaling_wait,
 )
 from tests.native_save_helpers import (
     ASSIGN_ROUTE,
@@ -281,16 +282,26 @@ def test_export_names_every_failed_native_save(
 
 
 def test_export_skips_data_committed_while_waiting(
-    client: FlaskClient, native_save: NativeSave, tmp_path: Path
+    client: FlaskClient,
+    native_save: NativeSave,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """Data committed while export_project waits for a save is not exported: one snapshot."""
     imported_item(client, native_save)
+    # The export copies the database, then waits for the saves
+    database_copied = threading.Event()
+    monkeypatch.setattr(
+        background_save,
+        "wait_saves_of",
+        signaling_wait(database_copied, background_save.wait_saves_of),
+    )
     filename = "snapshot.vease"
     export = in_thread(
         native_save.threads,
         lambda: client.post(EXPORT_ROUTE, json={"snapshot": {}, "filename": filename}),
     )
-    assert export.is_running_after(STILL_RUNNING_DELAY), "export did not wait for the save"
+    assert database_copied.wait(TIMEOUT), "export did not reach the wait for the saves"
     late_id = uuid.uuid4().hex
     with connection.new_session() as session, session.begin():
         session.add(
