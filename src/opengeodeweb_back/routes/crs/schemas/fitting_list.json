@@ -3,10 +3,12 @@
   "methods": [
     "POST"
   ],
+  "description": "List the CRSs in which the coordinates of every given data fall in the area where the CRS is used, smallest area of use first.",
   "type": "object",
   "properties": {
     "geode_object_type": {
-      "title": "GeodeObjectType"
+      "title": "GeodeObjectType",
+      "description": "Type of the data, which tells whether the 2D or the 3D CRSs are listed."
     },
     "ids": {
       "type": "array",
@@ -14,7 +16,12 @@
         "title": "DataId"
       },
       "minItems": 1,
-      "uniqueItems": true
+      "uniqueItems": true,
+      "description": "Ids of the data, all read in the same CRS. Data that cannot be assigned a CRS, like grids, are ignored."
+    },
+    "area": {
+      "title": "GeographicArea",
+      "description": "Only list the CRSs placing every data in this geographic area, or near it: up to half its width and height away. Ignored when no CRS does. By default, the whole Earth."
     }
   },
   "required": [
@@ -29,9 +36,11 @@
         "type": "array",
         "items": {
           "title": "CRS"
-        }
+        },
+        "description": "The fitting CRSs, smallest area of use first. Absent when none of the data can be assigned a CRS."
       }
     },
-    "additionalProperties": false
+    "additionalProperties": false,
+    "description": "The CRSs fitting the data."
   }
 }

@@ -68,6 +68,9 @@ class BuildResponse(DataClassJsonMixin):
     attribution: str
     bounds: MeshBounds
     columns: int
+    failed_maps: list[str]
+    """The maps left out while one of their sources failed: they may exist here"""
+
     geode_id: GeodeId
     geode_object_type: GeodeObjectType
     id: DataId

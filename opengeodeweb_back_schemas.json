@@ -1,6 +1,73 @@
 {
   "opengeodeweb_back": {
     "basemap": {
+      "tile": {
+        "$id": "opengeodeweb_back/basemap/tile",
+        "route": "/tile",
+        "methods": [
+          "POST"
+        ],
+        "description": "Get one 256 px satellite tile of the Web Mercator tile grid, as a JPEG or PNG image. Answers 404 when there is no tile, and 400 when the tile is outside the grid.",
+        "type": "object",
+        "properties": {
+          "z": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 17,
+            "description": "Zoom level, from 0 (one tile for the whole world) to 17. The grid has 2^z columns and 2^z rows."
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Column of the tile, from 0 at longitude -180 degrees to 2^z - 1, growing eastward."
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Row of the tile, from 0 at the north edge of the grid to 2^z - 1, growing southward."
+          }
+        },
+        "required": [
+          "z",
+          "x",
+          "y"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "format": "binary",
+          "description": "Bytes of the tile image. The Content-Type header is image/jpeg or image/png."
+        }
+      },
+      "globe": {
+        "$id": "opengeodeweb_back/basemap/globe",
+        "route": "/globe",
+        "methods": [
+          "POST"
+        ],
+        "description": "Describe the satellite imagery of a web map: the credit to show on it and its deepest zoom. Its tiles come one by one from the basemap/tile route.",
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "properties": {
+            "attribution": {
+              "type": "string",
+              "description": "Credit of the imagery provider, as plain text. It must stay visible on the map."
+            },
+            "max_zoom": {
+              "type": "integer",
+              "description": "Deepest zoom level the imagery has tiles for, in the Web Mercator tile grid."
+            }
+          },
+          "required": [
+            "attribution",
+            "max_zoom"
+          ],
+          "additionalProperties": false
+        }
+      },
       "delete": {
         "$id": "opengeodeweb_back/basemap/delete",
         "route": "/delete",
@@ -310,6 +377,13 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "failed_maps": {
+              "description": "The maps left out while one of their sources failed: they may exist here",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
@@ -324,6 +398,7 @@
             "rows",
             "attribution",
             "maps",
+            "failed_maps",
             "zoom",
             "bounds"
           ],
@@ -1669,10 +1744,12 @@
         "methods": [
           "POST"
         ],
+        "description": "List the CRSs in which the coordinates of every given data fall in the area where the CRS is used, smallest area of use first.",
         "type": "object",
         "properties": {
           "geode_object_type": {
             "title": "GeodeObjectType",
+            "description": "Type of the data, which tells whether the 2D or the 3D CRSs are listed.",
             "type": "string",
             "enum": [
               "RasterImage2D",
@@ -1715,7 +1792,46 @@
               "maxLength": 32
             },
             "minItems": 1,
-            "uniqueItems": true
+            "uniqueItems": true,
+            "description": "Ids of the data, all read in the same CRS. Data that cannot be assigned a CRS, like grids, are ignored."
+          },
+          "area": {
+            "title": "GeographicArea",
+            "description": "Only list the CRSs placing every data in this geographic area, or near it: up to half its width and height away. Ignored when no CRS does. By default, the whole Earth.",
+            "type": "object",
+            "properties": {
+              "west": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180,
+                "description": "Longitude of the west side, in WGS 84 degrees from -180 to 180. Greater than east when the area crosses the antimeridian."
+              },
+              "south": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90,
+                "description": "Latitude of the south side, in WGS 84 degrees from -90 to 90."
+              },
+              "east": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180,
+                "description": "Longitude of the east side, in WGS 84 degrees from -180 to 180. Less than west when the area crosses the antimeridian."
+              },
+              "north": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90,
+                "description": "Latitude of the north side, in WGS 84 degrees from -90 to 90."
+              }
+            },
+            "required": [
+              "west",
+              "south",
+              "east",
+              "north"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -1751,10 +1867,12 @@
                   "name"
                 ],
                 "additionalProperties": false
-              }
+              },
+              "description": "The fitting CRSs, smallest area of use first. Absent when none of the data can be assigned a CRS."
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "description": "The CRSs fitting the data."
         }
       },
       "crs_list": {
@@ -2197,6 +2315,150 @@
             }
           },
           "required": [],
+          "additionalProperties": false
+        }
+      },
+      "area": {
+        "$id": "opengeodeweb_back/crs/area",
+        "route": "/area",
+        "methods": [
+          "POST"
+        ],
+        "description": "Get a CRS suited to a geographic area, and the bounds of the area in this CRS. Answers 400 when the CRS is unknown, or cannot represent the area.",
+        "type": "object",
+        "properties": {
+          "area": {
+            "title": "GeographicArea",
+            "description": "The geographic area, in WGS 84 degrees.",
+            "type": "object",
+            "properties": {
+              "west": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180,
+                "description": "Longitude of the west side, in WGS 84 degrees from -180 to 180. Greater than east when the area crosses the antimeridian."
+              },
+              "south": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90,
+                "description": "Latitude of the south side, in WGS 84 degrees from -90 to 90."
+              },
+              "east": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180,
+                "description": "Longitude of the east side, in WGS 84 degrees from -180 to 180. Less than west when the area crosses the antimeridian."
+              },
+              "north": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90,
+                "description": "Latitude of the north side, in WGS 84 degrees from -90 to 90."
+              }
+            },
+            "required": [
+              "west",
+              "south",
+              "east",
+              "north"
+            ],
+            "additionalProperties": false
+          },
+          "crs": {
+            "title": "CRS",
+            "description": "The CRS to give the bounds in. By default, the WGS 84 UTM zone of the centre of the area.",
+            "type": "object",
+            "properties": {
+              "authority": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "authority",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "area"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "description": "The CRS and the bounds of the area.",
+          "properties": {
+            "crs": {
+              "title": "CRS",
+              "description": "The given CRS, or the WGS 84 UTM zone of the centre of the area.",
+              "type": "object",
+              "properties": {
+                "authority": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "authority",
+                "code",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "bounds": {
+              "title": "AreaBounds",
+              "type": "object",
+              "description": "Bounds of the four corners of the area, in the units of the CRS.",
+              "properties": {
+                "x_min": {
+                  "type": "number",
+                  "description": "Lowest X coordinate."
+                },
+                "y_min": {
+                  "type": "number",
+                  "description": "Lowest Y coordinate."
+                },
+                "x_max": {
+                  "type": "number",
+                  "description": "Highest X coordinate."
+                },
+                "y_max": {
+                  "type": "number",
+                  "description": "Highest Y coordinate."
+                }
+              },
+              "required": [
+                "x_min",
+                "y_min",
+                "x_max",
+                "y_max"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "crs",
+            "bounds"
+          ],
           "additionalProperties": false
         }
       },

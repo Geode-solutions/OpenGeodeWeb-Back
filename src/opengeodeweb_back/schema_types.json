@@ -80,6 +80,42 @@
     ],
     "additionalProperties": false
   },
+  "GeographicArea": {
+    "type": "object",
+    "properties": {
+      "west": {
+        "type": "number",
+        "minimum": -180,
+        "maximum": 180,
+        "description": "Longitude of the west side, in WGS 84 degrees from -180 to 180. Greater than east when the area crosses the antimeridian."
+      },
+      "south": {
+        "type": "number",
+        "minimum": -90,
+        "maximum": 90,
+        "description": "Latitude of the south side, in WGS 84 degrees from -90 to 90."
+      },
+      "east": {
+        "type": "number",
+        "minimum": -180,
+        "maximum": 180,
+        "description": "Longitude of the east side, in WGS 84 degrees from -180 to 180. Less than west when the area crosses the antimeridian."
+      },
+      "north": {
+        "type": "number",
+        "minimum": -90,
+        "maximum": 90,
+        "description": "Latitude of the north side, in WGS 84 degrees from -90 to 90."
+      }
+    },
+    "required": [
+      "west",
+      "south",
+      "east",
+      "north"
+    ],
+    "additionalProperties": false
+  },
   "DefaultCRS": {
     "type": "object",
     "properties": {

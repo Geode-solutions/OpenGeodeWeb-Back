@@ -3,18 +3,19 @@ from __future__ import annotations
 # Standard library imports
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 # Third party imports
 import flask
 from opengeodeweb_microservice.database.connection import get_session
+from opengeodeweb_microservice.schemas import ErrorResponse
 
 # Local application imports
 from opengeodeweb_back import geode_functions, utils_functions
 from opengeodeweb_back.basemap import basemap_mesh, basemap_providers, basemap_tiles
 from opengeodeweb_back.crs.crs_functions import geographic_coordinate_systems
 from opengeodeweb_back.routes.basemap import schemas
-from opengeodeweb_back.typed_route import typed_route
+from opengeodeweb_back.typed_route import parse_params, raw_route, typed_route
 
 if TYPE_CHECKING:
     import opengeode_geosciences as og_geosciences
@@ -46,6 +47,20 @@ def padded(bounds: tuple[float, float, float, float]) -> tuple[float, float, flo
         center_x + half_width,
         center_y + half_height,
     )
+
+
+def _not_found(description: str) -> flask.Response:
+    # Not an exception: the error handler would log an error, while nothing failed
+    error = ErrorResponse(code=404, name="Not Found", description=description)
+    return flask.make_response(error.to_dict(), 404)
+
+
+def _abort_without_tile(maps: list[str], zoom: int, failed: set[str]) -> NoReturn:
+    if not failed:
+        # Every source answered: asking again would give the same answer
+        flask.abort(_not_found(f"No map here: no source covers this area ({', '.join(maps)})"))
+    logger.warning("No basemap tile downloaded (maps %s, zoom %d)", maps, zoom)
+    flask.abort(502, "Basemap unavailable: no tile could be downloaded")
 
 
 def _crs(params: CRS) -> og_geosciences.GeographicCoordinateSystemInfo:
@@ -104,13 +119,13 @@ def build(params: schemas.Build) -> schemas.BuildResponse:
     fetched = [layer for name in maps for layer in basemap_providers.MAPS[name]]
     try:
         tiles = _tile_range(params, crs, [source for layer in fetched for source in layer.sources])
-        images = basemap_tiles.fetch_layers(fetched, tiles)
+        failed: set[str] = set()
+        images = basemap_tiles.fetch_layers(fetched, tiles, failed)
         # Outside France the IGN sources have no tile: the others still make the map
         layers = basemap_providers.map_layers(maps, images)
         drawn = [source for names in layers.values() for source in names]
         if not drawn:
-            logger.warning("No basemap tile downloaded (maps %s, zoom %d)", maps, tiles.z)
-            flask.abort(502, "Basemap unavailable: no tile could be downloaded")
+            _abort_without_tile(maps, tiles.z, failed)
         mesh = basemap_mesh.build_mesh(tiles, crs, params.z)
     except basemap_mesh.OutsideProjectionError as error:
         flask.abort(400, str(error))
@@ -119,6 +134,7 @@ def build(params: schemas.Build) -> schemas.BuildResponse:
     response["columns"] = tiles.x_max - tiles.x_min + 1
     response["rows"] = tiles.y_max - tiles.y_min + 1
     response["maps"] = [{"map": name, "sources": names} for name, names in layers.items()]
+    response["failed_maps"] = basemap_providers.failed_maps(maps, layers, failed)
     response["attribution"] = basemap_providers.attribution(drawn)
     response["zoom"] = tiles.z
     response["bounds"] = _mesh_bounds(mesh)
@@ -134,3 +150,24 @@ def delete(params: schemas.Delete) -> schemas.DeleteResponse:
     get_session().delete(data)
     utils_functions.remove_data_folder(params.id)
     return schemas.DeleteResponse(id=params.id)
+
+
+@typed_route(routes, schemas.globe_route)
+def globe(_params: schemas.Globe) -> schemas.GlobeResponse:
+    source = basemap_providers.SOURCES[basemap_providers.GLOBE_SOURCE]
+    return schemas.GlobeResponse(attribution=source.attribution, max_zoom=source.max_zoom)
+
+
+@raw_route(routes, schemas.tile_route)
+def tile() -> flask.Response:
+    params = parse_params(schemas.tile_route)
+    z, x, y = params.z, params.x, params.y
+    if max(x, y) >= 1 << z:
+        flask.abort(400, f"Tile {z}/{x}/{y} is outside the grid")
+    tiles = basemap_tiles.TileRange(z, x, x, y, y)
+    image = basemap_tiles.fetch_tiles(basemap_providers.GLOBE_SOURCE, tiles)[(x, y)]
+    if image is None:
+        # An outage would otherwise log one error per tile of the globe
+        return _not_found(f"No tile {z}/{x}/{y}")
+    is_png = image.startswith(basemap_tiles.PNG_SIGNATURE)
+    return flask.Response(image, mimetype="image/png" if is_png else "image/jpeg")

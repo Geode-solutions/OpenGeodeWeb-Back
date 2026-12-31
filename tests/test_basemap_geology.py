@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # Standard library imports
 import dataclasses
+import logging
 import math
 import threading
 import urllib.error
@@ -14,6 +15,7 @@ import pytest
 
 # Local application imports
 from opengeodeweb_back.basemap import basemap_providers, basemap_tiles, geology_registry
+from tests.basemap_helpers import build, hanging_until, recording_not_found, serve
 from tests.geology_helpers import (
     always_refused,
     down_after_one,
@@ -21,18 +23,22 @@ from tests.geology_helpers import (
     geology_source,
     maintenance_page,
     national_down,
+    not_found_except,
     one_tile,
     paused_clock,
     recording_answer,
     recording_hosts_together,
     refusing_once,
     registry,
+    satellite_only,
     tile_image,
     two_sources,
 )
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from flask.testing import FlaskClient
 
 ENTRY = {
     "id": "geology_test",
@@ -377,6 +383,88 @@ def test_only_the_geology_map_is_filled_tile_by_tile() -> None:
         if name != "geology"
         for layer in layers
     )
+
+
+def geology_servers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    serve(monkeypatch, tmp_path / "cache", "https://{source}.test/{z}/{x}/{y}.png")
+    paused_clock(monkeypatch)
+
+
+def test_a_place_without_geology_is_not_found(
+    client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    geology_servers(monkeypatch, tmp_path)
+    requests: list[str] = []
+    monkeypatch.setattr(urllib.request, "urlopen", recording_not_found(requests))
+    # The second build reads the answers from the cache
+    for _ in range(2):
+        response = build(client, maps=["geology"])
+        assert response.status_code == 404
+        assert response.get_json() == {
+            "code": 404,
+            "name": "Not Found",
+            "description": "No map here: no source covers this area (geology)",
+        }
+    assert len(requests) == len(set(requests)) > 0
+    # Not an error of the server
+    assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
+
+
+def test_a_place_with_empty_tiles_only_is_not_found(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    geology_servers(monkeypatch, tmp_path)
+    source = basemap_providers.Source("u", 15, "a", empty_tile="transparent")
+    monkeypatch.setitem(basemap_providers.SOURCES, "geology_t", source)
+    layer = basemap_providers.Layer(("geology_t",), tile_by_tile=True)
+    monkeypatch.setitem(basemap_providers.MAPS, "geology", (layer,))
+    clear = tile_image("RGBA", (0, 0, 0, 0), "PNG")
+    monkeypatch.setattr(urllib.request, "urlopen", recording_answer([], clear))
+    assert build(client, maps=["geology"]).status_code == 404
+
+
+def test_a_failed_source_may_have_the_geology(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    geology_servers(monkeypatch, tmp_path)
+    # The other sources of Paris answer that they have no tile
+    monkeypatch.setattr(urllib.request, "urlopen", not_found_except("geology_egdi_1m"))
+    # Failed, then paused after several failures
+    for _ in range(2):
+        response = build(client, maps=["geology"])
+        assert response.status_code == 502
+        assert "no tile could be downloaded" in response.get_json()["description"]
+    assert basemap_tiles.BREAKER.paused("geology_egdi_1m")
+
+
+def test_an_unfinished_source_may_have_the_geology(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    geology_servers(monkeypatch, tmp_path)
+    released = threading.Event()
+    monkeypatch.setattr(urllib.request, "urlopen", hanging_until(released))
+    monkeypatch.setattr(basemap_tiles, "FETCH_DEADLINE_SECONDS", 0.1)
+    assert build(client, maps=["geology"]).status_code == 502
+    released.set()
+
+
+@pytest.mark.parametrize("failed_maps", [["geology"], []])
+def test_a_build_names_the_missing_maps_whose_sources_failed(
+    client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    failed_maps: list[str],
+) -> None:
+    geology_servers(monkeypatch, tmp_path)
+    satellite = tile_image("RGB", (200, 120, 40), "PNG")
+    server = satellite_only(satellite, geology_fails=bool(failed_maps))
+    monkeypatch.setattr(urllib.request, "urlopen", server)
+    body = build(client, maps=["satellite", "geology"]).get_json()
+    assert [entry["map"] for entry in body["maps"]] == ["satellite"]
+    assert body["failed_maps"] == failed_maps
 
 
 # A tile with data of every shipped geology source, z/x/y in Web Mercator

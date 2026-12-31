@@ -45,6 +45,27 @@ class CRS(DataClassJsonMixin):
 
 
 @dataclass
+class GeographicArea(DataClassJsonMixin):
+    def __post_init__(self) -> None:
+        print_dataclass(self)
+
+    east: float
+    """Longitude of the east side, in WGS 84 degrees from -180 to 180. Less than west when the
+    area crosses the antimeridian.
+    """
+    north: float
+    """Latitude of the north side, in WGS 84 degrees from -90 to 90."""
+
+    south: float
+    """Latitude of the south side, in WGS 84 degrees from -90 to 90."""
+
+    west: float
+    """Longitude of the west side, in WGS 84 degrees from -180 to 180. Greater than east when
+    the area crosses the antimeridian.
+    """
+
+
+@dataclass
 class DefaultCRS(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
@@ -97,6 +118,7 @@ __all__ = [
     "ComponentLightViewable",
     "DefaultCRS",
     "Filename",
+    "GeographicArea",
     "MeshComponent",
     "Point3D",
 ]

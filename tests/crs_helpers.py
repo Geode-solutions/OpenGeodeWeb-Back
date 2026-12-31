@@ -46,14 +46,28 @@ def create_point_set(client: FlaskClient, points: list[dict[str, float]] | None 
     return data_id
 
 
-def fitting_list(client: FlaskClient, ids: list[str]) -> list[dict[str, Any]] | None:
-    response = client.post(
-        "/opengeodeweb_back/crs/fitting_list",
-        json={"geode_object_type": "PointSet3D", "ids": ids},
-    )
+def fitting_list(
+    client: FlaskClient, ids: list[str], area: dict[str, float] | None = None
+) -> list[dict[str, Any]] | None:
+    params: dict[str, Any] = {"geode_object_type": "PointSet3D", "ids": ids}
+    if area is not None:
+        params["area"] = area
+    response = client.post("/opengeodeweb_back/crs/fitting_list", json=params)
     assert response.status_code == 200
     crs_list: list[dict[str, Any]] | None = response.get_json().get("crs_list")
     return crs_list
+
+
+def fitting_codes(
+    client: FlaskClient, ids: list[str], area: dict[str, float] | None = None
+) -> list[str]:
+    return [
+        f"{crs['authority']}:{crs['code']}" for crs in fitting_list(client, ids, area=area) or []
+    ]
+
+
+def geographic_area(west: float, south: float, east: float, north: float) -> dict[str, float]:
+    return {"west": west, "south": south, "east": east, "north": north}
 
 
 def post_align(client: FlaskClient, data_id: str, **params: object) -> TestResponse:

@@ -101,6 +101,9 @@ MAPS: dict[str, tuple[Layer, ...]] = {
     "routes": (Layer(("ign_roads", "eox_overlay")),),
 }
 
+# The imagery of the web map (globe): 2016 is under CC BY 4.0, never move to a later year
+GLOBE_SOURCE = "eox_s2cloudless_2016"
+
 
 def url_template(source: str) -> str:
     # Local servers for tests: one variable per source, else one for all where {source} is replaced
@@ -125,6 +128,16 @@ def map_layers(maps: list[str], served: Container[str]) -> dict[str, list[str]]:
         for name in maps
     }
     return {name: sources for name, sources in layers.items() if sources}
+
+
+def failed_maps(maps: list[str], drawn: Container[str], failed: Container[str]) -> list[str]:
+    """The maps not drawn while one of their sources failed: that source may have them."""
+    return [
+        name
+        for name in maps
+        if name not in drawn
+        and any(source in failed for layer in MAPS[name] for source in layer.sources)
+    ]
 
 
 def max_zoom(sources: Iterable[str]) -> int:

@@ -25,6 +25,21 @@ export interface CRS {
     name:      string;
 }
 
+export interface GeographicArea {
+    /**
+     * Longitude of the east side, in WGS 84 degrees from -180 to 180. Less than west when the
+     * area crosses the antimeridian.
+     */
+    east:  number;
+    north: number; // Latitude of the north side, in WGS 84 degrees from -90 to 90.
+    south: number; // Latitude of the south side, in WGS 84 degrees from -90 to 90.
+    /**
+     * Longitude of the west side, in WGS 84 degrees from -180 to 180. Greater than east when
+     * the area crosses the antimeridian.
+     */
+    west:  number;
+}
+
 export interface DefaultCRS {
     dimension: number;
     name:      string;

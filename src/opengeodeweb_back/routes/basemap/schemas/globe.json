@@ -1,0 +1,29 @@
+{
+  "route": "/globe",
+  "methods": [
+    "POST"
+  ],
+  "description": "Describe the satellite imagery of a web map: the credit to show on it and its deepest zoom. Its tiles come one by one from the basemap/tile route.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false,
+  "response": {
+    "type": "object",
+    "properties": {
+      "attribution": {
+        "type": "string",
+        "description": "Credit of the imagery provider, as plain text. It must stay visible on the map."
+      },
+      "max_zoom": {
+        "type": "integer",
+        "description": "Deepest zoom level the imagery has tiles for, in the Web Mercator tile grid."
+      }
+    },
+    "required": [
+      "attribution",
+      "max_zoom"
+    ],
+    "additionalProperties": false
+  }
+}
