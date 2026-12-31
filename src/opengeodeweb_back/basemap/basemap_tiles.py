@@ -83,6 +83,10 @@ _HOST_LIMITS: dict[str, threading.Semaphore] = {}
 _HOST_LIMITS_LOCK = threading.Lock()
 
 
+class SourceFailedError(Exception):
+    """A source gave no answer for a tile, or is paused: it may have the tile."""
+
+
 class CircuitBreaker:
     """Failures of each source in a row: past BREAKER_FAILURES the source is paused."""
 
@@ -315,7 +319,7 @@ def _download(url: str) -> bytes:
 
 
 def _download_tile(source: str, url: str, cached: Path) -> bytes | None:
-    """The server answer, None when it has no tile or failed: 429 retried, failures counted."""
+    """The server answer, None when it has no tile: 429 retried, failures counted and raised."""
     for attempt in range(TOO_MANY_REQUESTS_RETRIES + 1):
         try:
             return _download(url)
@@ -329,13 +333,13 @@ def _download_tile(source: str, url: str, cached: Path) -> bytes | None:
             if error.code == HTTPStatus.NOT_FOUND:
                 BREAKER.succeeded(source)
                 _write_cache(cached, MISSING_TILE)
-            else:
-                BREAKER.failed(source, f"HTTP {error.code}")
-            return None
+                return None
+            BREAKER.failed(source, f"HTTP {error.code}")
+            raise SourceFailedError(source) from error
         except DOWNLOAD_ERRORS as error:
             BREAKER.failed(source, type(error).__name__)
-            return None
-    return None
+            raise SourceFailedError(source) from error
+    raise SourceFailedError(source)
 
 
 def _fetch_tile(source: str, z: int, x: int, y: int, bbox: str) -> bytes | None:
@@ -348,14 +352,14 @@ def _fetch_tile(source: str, z: int, x: int, y: int, bbox: str) -> bytes | None:
         return None if cached_content == MISSING_TILE else cached_content
     # A paused source still serves its cached tiles
     if BREAKER.paused(source):
-        return None
+        raise SourceFailedError(source)
     content = _download_tile(source, template.format(z=z, x=x, y=y, bbox=bbox), cached)
     if content is None:
         return None
     # A maintenance or error page served as HTTP 200
     if not _is_image(content):
         BREAKER.failed(source, "not an image")
-        return None
+        raise SourceFailedError(source)
     BREAKER.succeeded(source)
     # Where a server has no data it may send a plain tile instead of a 404: missing as well
     if is_empty(content, SOURCES[source].empty_tile):
@@ -435,12 +439,22 @@ def _submit(
     return _SourceRequest(source, depth, children, futures)
 
 
-def _collect(request: _SourceRequest, deadline: float) -> dict[tuple[int, int], bytes | None]:
-    done, _ = wait(request.futures.values(), timeout=max(0.0, deadline - time.monotonic()))
+def _tile_of(future: Future[bytes | None], source: str, failed: set[str]) -> bytes | None:
+    # An unfinished tile counts as missing, like a failed one, but its source may have it
+    if future.done():
+        with contextlib.suppress(SourceFailedError):
+            return future.result()
+    failed.add(source)
+    return None
+
+
+def _collect(
+    request: _SourceRequest, deadline: float, failed: set[str]
+) -> dict[tuple[int, int], bytes | None]:
+    wait(request.futures.values(), timeout=max(0.0, deadline - time.monotonic()))
     images: dict[tuple[int, int], bytes | None] = {}
     for parent, future in request.futures.items():
-        # An unfinished tile counts as missing
-        content = future.result() if future in done else None
+        content = _tile_of(future, request.source, failed)
         if request.depth == 0:
             images[parent] = content
         else:
@@ -449,28 +463,41 @@ def _collect(request: _SourceRequest, deadline: float) -> dict[tuple[int, int], 
 
 
 def _source_tiles(
-    source: str, tiles: TileRange, downloads: ThreadPoolExecutor, deadline: float
+    source: str,
+    tiles: TileRange,
+    downloads: ThreadPoolExecutor,
+    deadline: float,
+    failed: set[str],
 ) -> dict[tuple[int, int], bytes | None]:
-    return _collect(_submit(source, tiles, downloads), deadline)
+    return _collect(_submit(source, tiles, downloads), deadline, failed)
 
 
 def fetch_tiles(source: str, tiles: TileRange) -> dict[tuple[int, int], bytes | None]:
     with _downloads(FETCH_WORKERS) as downloads:
-        return _source_tiles(source, tiles, downloads, time.monotonic() + FETCH_DEADLINE_SECONDS)
+        deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
+        return _source_tiles(source, tiles, downloads, deadline, set())
 
 
 def _first_served(
-    layer: Layer, tiles: TileRange, downloads: ThreadPoolExecutor, deadline: float
+    layer: Layer,
+    tiles: TileRange,
+    downloads: ThreadPoolExecutor,
+    deadline: float,
+    failed: set[str],
 ) -> tuple[str, dict[tuple[int, int], bytes | None]] | None:
     for source in layer.sources:
-        images = _source_tiles(source, tiles, downloads, deadline)
+        images = _source_tiles(source, tiles, downloads, deadline, failed)
         if any(images.values()):
             return source, images
     return None
 
 
 def _each_tile_served(
-    layer: Layer, tiles: TileRange, downloads: ThreadPoolExecutor, deadline: float
+    layer: Layer,
+    tiles: TileRange,
+    downloads: ThreadPoolExecutor,
+    deadline: float,
+    failed: set[str],
 ) -> dict[str, dict[tuple[int, int], bytes | None]]:
     """Each tile from the first source serving it, the sources in the layer order.
 
@@ -488,7 +515,7 @@ def _each_tile_served(
             if wanted:
                 wave.append(_submit(source, tiles, downloads, wanted))
         for request in wave:
-            images = _collect(request, deadline)
+            images = _collect(request, deadline, failed)
             found: dict[tuple[int, int], bytes | None] = {
                 tile: content
                 for tile, content in images.items()
@@ -501,12 +528,14 @@ def _each_tile_served(
 
 
 def fetch_layers(
-    layers: list[Layer], tiles: TileRange
+    layers: list[Layer], tiles: TileRange, failed: set[str] | None = None
 ) -> dict[str, dict[tuple[int, int], bytes | None]]:
     """The tiles of each layer by source: the first source serving any, or tile by tile.
 
     Every layer at once: the slowest server sets the wait, not the sum of them.
+    The sources without an answer for a tile are added to `failed`.
     """
+    failures = set() if failed is None else failed
     deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
     with (
         _downloads(FETCH_WORKERS * PARALLEL_SOURCES * max(1, len(layers))) as downloads,
@@ -515,8 +544,8 @@ def fetch_layers(
 
         def fetch(layer: Layer) -> dict[str, dict[tuple[int, int], bytes | None]]:
             if layer.tile_by_tile:
-                return _each_tile_served(layer, tiles, downloads, deadline)
-            first = _first_served(layer, tiles, downloads, deadline)
+                return _each_tile_served(layer, tiles, downloads, deadline, failures)
+            first = _first_served(layer, tiles, downloads, deadline, failures)
             return {} if first is None else dict([first])
 
         return {

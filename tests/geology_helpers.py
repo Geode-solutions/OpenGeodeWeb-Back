@@ -183,3 +183,12 @@ def national_down(content: bytes) -> Callable[[urllib.request.Request], Answer]:
         return Answer(content)
 
     return answer_continental
+
+
+def not_found_except(down: str) -> Callable[[urllib.request.Request], Answer]:
+    def answer(request: urllib.request.Request, **_kwargs: object) -> Answer:
+        if urllib.parse.urlparse(request.full_url).netloc == f"{down}.test":
+            raise TimeoutError
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", Message(), None)
+
+    return answer
