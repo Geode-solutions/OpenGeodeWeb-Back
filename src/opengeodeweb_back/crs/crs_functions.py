@@ -59,6 +59,7 @@ WEB_MERCATOR = og_geosciences.GeographicCoordinateSystemInfo(
 )
 MAX_LATITUDE = 90.0
 MAX_LONGITUDE = 180.0
+FULL_TURN = 360.0
 
 # TEMPORARY workaround, to remove once OpenGeode sets it itself (and ships a PyInstaller hook):
 # PROJ looks for its database next to the loaded libproj, which packaged apps (PyInstaller)
@@ -202,17 +203,17 @@ def convert_xy_corners(
     return [(point.value(0), point.value(1)) for point in points]
 
 
-# Extents (south, north, west, east) PROJ declares for a CRS
-AREA_OF_USE_QUERY = """
-SELECT extent.south_lat, extent.north_lat, extent.west_lon, extent.east_lon
+# Extents (south, north, west, east) PROJ declares for every CRS
+AREAS_OF_USE_QUERY = """
+SELECT usage.object_auth_name, usage.object_code,
+extent.south_lat, extent.north_lat, extent.west_lon, extent.east_lon
 FROM usage JOIN extent
 ON extent.auth_name = usage.extent_auth_name AND extent.code = usage.extent_code
-WHERE usage.object_auth_name = ? AND usage.object_code = ?
-AND usage.object_table_name IN ('projected_crs', 'geodetic_crs', 'compound_crs')
+WHERE usage.object_table_name IN ('projected_crs', 'geodetic_crs', 'compound_crs')
 """
 
 
-def _query_proj_database(query: str, parameters: tuple[str, ...]) -> list[tuple[Any, ...]] | None:
+def _query_proj_database(query: str) -> list[tuple[Any, ...]] | None:
     """Rows from the PROJ database opengeode ships, None when it cannot be read.
 
     The bindings do not expose this information.
@@ -222,7 +223,7 @@ def _query_proj_database(query: str, parameters: tuple[str, ...]) -> list[tuple[
         with contextlib.closing(
             sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)
         ) as connection:
-            rows: list[tuple[Any, ...]] = connection.execute(query, parameters).fetchall()
+            rows: list[tuple[Any, ...]] = connection.execute(query).fetchall()
     except sqlite3.Error as error:
         logger.warning("Cannot read the PROJ database: %s", error)
         return None
@@ -230,34 +231,48 @@ def _query_proj_database(query: str, parameters: tuple[str, ...]) -> list[tuple[
 
 
 @functools.cache
+def _areas_of_use() -> dict[tuple[str, str], list[tuple[float, float, float, float]]]:
+    """Extents by (authority, code), read at once: a query per CRS opens the database each time."""
+    areas: dict[tuple[str, str], list[tuple[float, float, float, float]]] = {}
+    for authority, code, *extent in _query_proj_database(AREAS_OF_USE_QUERY) or []:
+        # Some extents of proj.db have no bounds: they say nothing about where the CRS is used
+        if None not in extent:
+            south, north, west, east = map(float, extent)
+            areas.setdefault((authority, str(code)), []).append((south, north, west, east))
+    return areas
+
+
 def area_of_use(authority: str, code: str) -> list[tuple[float, float, float, float]]:
     """Extents where PROJ declares the CRS usable, empty when unknown."""
-    rows = _query_proj_database(AREA_OF_USE_QUERY, (authority, code)) or []
-    # Some extents of proj.db have no bounds: they say nothing about where the CRS is used
-    return [
-        (float(s), float(n), float(w), float(e)) for s, n, w, e in rows if None not in (s, n, w, e)
-    ]
+    return _areas_of_use().get((authority, code), [])
 
 
 @functools.cache
 def vertical_coordinate_systems() -> frozenset[str]:
     """Height or depth only CRS PROJ knows, as "AUTHORITY:CODE"."""
-    rows = _query_proj_database("SELECT auth_name, code FROM vertical_crs", ()) or []
+    rows = _query_proj_database("SELECT auth_name, code FROM vertical_crs") or []
     return frozenset(f"{authority}:{code}" for authority, code in rows)
 
 
-def _overlaps(
+def longitude_width(west: float, east: float) -> float:
+    """Degrees from west to east, going eastward: west > east crosses the antimeridian."""
+    return east - west if west <= east else east - west + FULL_TURN
+
+
+def overlaps(
     latitudes: tuple[float, float],
     longitudes: tuple[float, float],
     area: tuple[float, float, float, float],
 ) -> bool:
+    """Whether two extents meet, each one possibly crossing the antimeridian."""
     south, north, west, east = area
     if latitudes[1] < south or latitudes[0] > north:
         return False
-    if west <= east:
-        return longitudes[1] >= west and longitudes[0] <= east
-    # The area crosses the antimeridian
-    return longitudes[1] >= west or longitudes[0] <= east
+    # On a circle, two arcs meet when one starts within the other
+    start, end = longitudes
+    return (west - start) % FULL_TURN <= longitude_width(start, end) or (
+        start - west
+    ) % FULL_TURN <= longitude_width(west, east)
 
 
 def georeferenced_managers(geode_object: CrsGeodeObject) -> list[CrsManager]:
@@ -340,7 +355,7 @@ def coordinates_implausible(
     latitude_range = (min(latitudes), max(latitudes))
     longitude_range = (min(longitudes), max(longitudes))
     # Partial overlap is enough: models often go a little beyond the declared area
-    return not any(_overlaps(latitude_range, longitude_range, area) for area in areas)
+    return not any(overlaps(latitude_range, longitude_range, area) for area in areas)
 
 
 # Frames are fitted on a sample of the vertices: large meshes would be slow to scan in Python

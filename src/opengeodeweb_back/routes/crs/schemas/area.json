@@ -1,0 +1,67 @@
+{
+  "route": "/area",
+  "methods": [
+    "POST"
+  ],
+  "description": "Get a CRS suited to a geographic area, and the bounds of the area in this CRS. Answers 400 when the CRS is unknown, or cannot represent the area.",
+  "type": "object",
+  "properties": {
+    "area": {
+      "title": "GeographicArea",
+      "description": "The geographic area, in WGS 84 degrees."
+    },
+    "crs": {
+      "title": "CRS",
+      "description": "The CRS to give the bounds in. By default, the WGS 84 UTM zone of the centre of the area."
+    }
+  },
+  "required": [
+    "area"
+  ],
+  "additionalProperties": false,
+  "response": {
+    "type": "object",
+    "description": "The CRS and the bounds of the area.",
+    "properties": {
+      "crs": {
+        "title": "CRS",
+        "description": "The given CRS, or the WGS 84 UTM zone of the centre of the area."
+      },
+      "bounds": {
+        "title": "AreaBounds",
+        "type": "object",
+        "description": "Bounds of the four corners of the area, in the units of the CRS.",
+        "properties": {
+          "x_min": {
+            "type": "number",
+            "description": "Lowest X coordinate."
+          },
+          "y_min": {
+            "type": "number",
+            "description": "Lowest Y coordinate."
+          },
+          "x_max": {
+            "type": "number",
+            "description": "Highest X coordinate."
+          },
+          "y_max": {
+            "type": "number",
+            "description": "Highest Y coordinate."
+          }
+        },
+        "required": [
+          "x_min",
+          "y_min",
+          "x_max",
+          "y_max"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "crs",
+      "bounds"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -9,9 +9,9 @@ import flask
 
 # Local application imports
 from opengeodeweb_back import geode_functions, utils_functions
-from opengeodeweb_back.crs import crs_alignment, crs_assignment, crs_listing
+from opengeodeweb_back.crs import crs_alignment, crs_area, crs_assignment, crs_listing
 from opengeodeweb_back.crs.crs_error import CrsError
-from opengeodeweb_back.crs.crs_fitting import fitting_crs
+from opengeodeweb_back.crs.crs_fitting import fitting_crs, fitting_crs_in_area
 from opengeodeweb_back.crs.crs_functions import (
     active_crs,
     check_not_linked_to_itself,
@@ -30,6 +30,7 @@ from opengeodeweb_back.typed_route import typed_route
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
 
+    import opengeode_geosciences as og_geosciences
     from opengeodeweb_microservice.database.data import Data
 
     from opengeodeweb_back.crs.crs_functions import ConvertibleGeodeObject
@@ -95,12 +96,30 @@ def fitting_list(params: schemas.FittingList) -> schemas.FittingListResponse:
     # No list: none of the data can be checked
     if not geode_objects:
         return schemas.FittingListResponse()
-    crs_list = [
-        CRS(name=systems[code].name, code=systems[code].code, authority=systems[code].authority)
-        for code in fitting_crs(geode_objects)
-        if code in systems
+    infos: Sequence[og_geosciences.GeographicCoordinateSystemInfo] = [
+        systems[code] for code in fitting_crs(geode_objects) if code in systems
     ]
+    if params.area is not None:
+        infos = fitting_crs_in_area(geode_objects, infos, params.area)
+    crs_list = [CRS(name=info.name, code=info.code, authority=info.authority) for info in infos]
     return schemas.FittingListResponse(crs_list=crs_list)
+
+
+@typed_route(routes, schemas.area_route)
+def area(params: schemas.Area) -> schemas.AreaResponse:
+    with _bad_request():
+        info = (
+            crs_area.utm_crs(params.area)
+            if params.crs is None
+            else crs_area.known_crs(params.crs.authority, params.crs.code)
+        )
+        x_min, y_min, x_max, y_max = crs_area.area_bounds(params.area, info)
+    return schemas.AreaResponse.from_dict(
+        {
+            "crs": {"name": info.name, "code": info.code, "authority": info.authority},
+            "bounds": {"x_min": x_min, "y_min": y_min, "x_max": x_max, "y_max": y_max},
+        }
+    )
 
 
 @typed_route(routes, schemas.active_route)

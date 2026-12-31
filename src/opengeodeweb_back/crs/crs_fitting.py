@@ -10,12 +10,14 @@ import opengeode as og
 import opengeode_geosciences as og_geosciences
 
 # Local application imports
+from opengeodeweb_back.crs.crs_area import lands_in_area, used_in_area
 from opengeodeweb_back.crs.crs_functions import xy_bounds
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from opengeodeweb_back.crs.crs_functions import CrsGeodeObject
+    from opengeodeweb_back.schema_types import GeographicArea
 
 
 def fitting_crs(geode_objects: Iterable[CrsGeodeObject]) -> list[str]:
@@ -36,3 +38,20 @@ def fitting_crs(geode_objects: Iterable[CrsGeodeObject]) -> list[str]:
         extents
     )
     return [info.authority_code() for info in infos]
+
+
+def fitting_crs_in_area(
+    geode_objects: Iterable[CrsGeodeObject],
+    fitting: Sequence[og_geosciences.GeographicCoordinateSystemInfo],
+    area: GeographicArea,
+) -> Sequence[og_geosciences.GeographicCoordinateSystemInfo]:
+    """The fitting CRS placing every data in the area, in the same order. All when none does."""
+    bounds = [xy_bounds(geode_object) for geode_object in geode_objects]
+    in_area = [
+        info
+        for info in fitting
+        # Converting is slow: only for the CRS used in the area
+        if used_in_area(info, area)
+        and all(extent is not None and lands_in_area(extent, info, area) for extent in bounds)
+    ]
+    return in_area or fitting

@@ -98,6 +98,9 @@ export interface MeshBounds {
   y_min: number;
 }
 
+/**
+ * Type of the data, which tells whether the 2D or the 3D CRSs are listed.
+ */
 export interface MapElement {
   map: string;
   sources: string[];
@@ -215,12 +218,51 @@ export interface CRSGeographicListResponse {
   crs_list: CRS[];
 }
 
+/**
+ * List the CRSs in which the coordinates of every given data fall in the area where the CRS
+ * is used, smallest area of use first.
+ */
 export interface CRSFittingListParams {
-  geode_object_type: GeodeObjectType;
+  /**
+   * Only list the CRSs placing every data in this geographic area, or near it: up to half its
+   * width and height away. Ignored when no CRS does. By default, the whole Earth.
+   */
+  area?: CRSFittingListParamsArea;
+  geode_object_type: GeodeObjectType; // Type of the data, which tells whether the 2D or the 3D CRSs are listed.
+  /**
+   * Ids of the data, all read in the same CRS. Data that cannot be assigned a CRS, like
+   * grids, are ignored.
+   */
   ids: DataId[];
 }
 
+/**
+ * Only list the CRSs placing every data in this geographic area, or near it: up to half its
+ * width and height away. Ignored when no CRS does. By default, the whole Earth.
+ */
+export interface CRSFittingListParamsArea {
+  /**
+   * Longitude of the east side, in WGS 84 degrees from -180 to 180. Less than west when the
+   * area crosses the antimeridian.
+   */
+  east: number;
+  north: number; // Latitude of the north side, in WGS 84 degrees from -90 to 90.
+  south: number; // Latitude of the south side, in WGS 84 degrees from -90 to 90.
+  /**
+   * Longitude of the west side, in WGS 84 degrees from -180 to 180. Greater than east when
+   * the area crosses the antimeridian.
+   */
+  west: number;
+}
+
+/**
+ * The CRSs fitting the data.
+ */
 export interface CRSFittingListResponse {
+  /**
+   * The fitting CRSs, smallest area of use first. Absent when none of the data can be
+   * assigned a CRS.
+   */
   crs_list?: CRS[];
 }
 
@@ -289,6 +331,57 @@ export interface CRSAssignGeographicResponseLinked {
   unsupported?: boolean;
 }
 
+/**
+ * Get a CRS suited to a geographic area, and the bounds of the area in this CRS. Answers
+ * 400 when the CRS is unknown, or cannot represent the area.
+ */
+export interface CRSAreaParams {
+  area: CRSAreaParamsArea; // The geographic area, in WGS 84 degrees.
+  crs?: CRS; // The CRS to give the bounds in. By default, the WGS 84 UTM zone of the centre of the area.
+}
+
+/**
+ * The geographic area, in WGS 84 degrees.
+ */
+export interface CRSAreaParamsArea {
+  /**
+   * Longitude of the east side, in WGS 84 degrees from -180 to 180. Less than west when the
+   * area crosses the antimeridian.
+   */
+  east: number;
+  north: number; // Latitude of the north side, in WGS 84 degrees from -90 to 90.
+  south: number; // Latitude of the south side, in WGS 84 degrees from -90 to 90.
+  /**
+   * Longitude of the west side, in WGS 84 degrees from -180 to 180. Greater than east when
+   * the area crosses the antimeridian.
+   */
+  west: number;
+}
+
+/**
+ * The CRS to give the bounds in. By default, the WGS 84 UTM zone of the centre of the area.
+ */
+/**
+ * The CRS and the bounds of the area.
+ */
+export interface CRSAreaResponse {
+  bounds: AreaBounds; // Bounds of the four corners of the area, in the units of the CRS.
+  crs: CRS; // The given CRS, or the WGS 84 UTM zone of the centre of the area.
+}
+
+/**
+ * Bounds of the four corners of the area, in the units of the CRS.
+ */
+export interface AreaBounds {
+  x_max: number; // Highest X coordinate.
+  x_min: number; // Lowest X coordinate.
+  y_max: number; // Highest Y coordinate.
+  y_min: number; // Lowest Y coordinate.
+}
+
+/**
+ * The given CRS, or the WGS 84 UTM zone of the centre of the area.
+ */
 export interface CRSAlignParams {
   authority: string;
   code: string;
@@ -767,6 +860,8 @@ export interface Schemas {
         TypedSchema<CRSConvertGeographicParams, CRSConvertGeographicResponse>;
       readonly assign_geographic: (typeof json)["opengeodeweb_back"]["crs"]["assign_geographic"] &
         TypedSchema<CRSAssignGeographicParams, CRSAssignGeographicResponse>;
+      readonly area: (typeof json)["opengeodeweb_back"]["crs"]["area"] &
+        TypedSchema<CRSAreaParams, CRSAreaResponse>;
       readonly align: (typeof json)["opengeodeweb_back"]["crs"]["align"] &
         TypedSchema<CRSAlignParams, CRSAlignResponse>;
       readonly active: (typeof json)["opengeodeweb_back"]["crs"]["active"] &
