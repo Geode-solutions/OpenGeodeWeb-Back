@@ -6,9 +6,77 @@ import type { AttributeInfo, AttributeName, BlockId, CRS, CollectionComponent, C
 import type { GeodeObjectType, ViewerObjectType } from "@geode/opengeodeweb-microservice/data_types";
 
 /**
+ * List the providers the topography route may contact for an area, to ask the user before.
+ * Makes no outside request. Answers 400 when the CRS is unknown or cannot represent the
+ * area.
+ */
+export interface BasemapTopographyProvidersParams {
+    bounds:  TopographyProvidersBounds; // The area to cover, in the units of the CRS.
+    crs:     CRS; // The CRS of the bounds.
+    /**
+     * Whether to also cover a margin around the area, as the basemap does. An area without a
+     * width or a height always gets it.
+     */
+    margin?: boolean;
+}
+
+/**
+ * The area to cover, in the units of the CRS.
+ */
+export interface TopographyProvidersBounds {
+    x_max: number; // Highest X coordinate.
+    x_min: number; // Lowest X coordinate.
+    y_max: number; // Highest Y coordinate.
+    y_min: number; // Lowest Y coordinate.
+}
+
+/**
+ * The CRS of the bounds.
+ */
+/**
+ * The providers of the area.
+ */
+export interface BasemapTopographyProvidersResponse {
+    /**
+     * The providers whose licence was checked and allows the heights in the project, in the
+     * order they are contacted: the first one having every height is used. The worldwide one is
+     * last.
+     */
+    providers: TopographyProvider[];
+}
+
+/**
+ * Heights, and the provider which receives the area and the IP address of the computer
+ * running this server when it is contacted.
+ */
+export interface TopographyProvider {
+    /**
+     * Country of the provider, as an ISO 3166-1 alpha-2 code. For the worldwide one, the
+     * country of its servers.
+     */
+    country:               string;
+    /**
+     * Whether personal data is protected there as in the European Union: a country of the EU or
+     * the EEA, or an adequacy decision covering this provider.
+     */
+    equivalent_protection: boolean;
+    /**
+     * Whether the licence allows the heights in a saved, shared or exported project and in
+     * screenshots, with the credit.
+     */
+    exportable:            boolean;
+    host:                  string; // Server asked for the heights, which may not belong to the provider.
+    id:                    string; // Identifier to give in the sources of the topography route.
+    licence:               string; // Name of the licence of the heights, then the address of its text.
+    name:                  string; // Name of the heights.
+    provider:              string; // Who receives the request, to show to the user.
+}
+
+/**
  * Download the ground heights of an area and add them to the project as a triangulated
- * surface. Answers 400 when the CRS is unknown or cannot represent the area, 404 when no
- * height exists in the area, and 502 when the servers give no answer.
+ * surface. Answers 400 when the CRS is unknown or cannot represent the area, 404 when the
+ * chosen providers have no height in the area, and 502 when one of them gave no answer and
+ * no other has heights.
  */
 export interface BasemapTopographyParams {
     bounds:    TopographyBounds; // The area to cover, in the units of the CRS.
@@ -19,6 +87,11 @@ export interface BasemapTopographyParams {
      */
     margin?:   boolean;
     max_side?: number; // Number of heights on the longest side of the area.
+    /**
+     * The providers the user agreed to send the area to: no other one is contacted. Their order
+     * has no effect.
+     */
+    sources:   string[];
 }
 
 /**
@@ -50,7 +123,7 @@ export interface BasemapTopographyResponse {
     name:                   string; // Name of the surface, with the source of its heights.
     native_file:            string; // Name of the native file of the surface.
     nb_vertices?:           number; // Number of vertices of the surface.
-    source:                 TopographySource; // The server the heights come from, always a single one.
+    source:                 string; // The provider the heights come from, always a single one.
     spacing:                number; // Distance on the ground between two heights, in metres, at the centre of the area.
     viewable_file?:         string; // Name of the file the viewer draws.
     viewer_object_type:     ViewerObjectType; // Kind of object the viewer draws: a mesh.
@@ -73,11 +146,6 @@ export interface BasemapTopographyResponse {
 /**
  * Identifier of the created data.
  */
-/**
- * The server the heights come from, always a single one.
- */
-export type TopographySource = "ign_rge_alti" | "aws_terrain_tiles";
-
 /**
  * Kind of object the viewer draws: a mesh.
  */
@@ -894,6 +962,7 @@ export type TypedSchema<Params, Response> = {
 export interface Schemas {
   readonly opengeodeweb_back: {
     readonly basemap: {
+      readonly topography_providers: (typeof json)["opengeodeweb_back"]["basemap"]["topography_providers"] & TypedSchema<BasemapTopographyProvidersParams, BasemapTopographyProvidersResponse>;
       readonly topography: (typeof json)["opengeodeweb_back"]["basemap"]["topography"] & TypedSchema<BasemapTopographyParams, BasemapTopographyResponse>;
       readonly tile: (typeof json)["opengeodeweb_back"]["basemap"]["tile"] & TypedSchema<BasemapTileParams, Blob>;
       readonly globe: (typeof json)["opengeodeweb_back"]["basemap"]["globe"] & TypedSchema<BasemapGlobeParams, BasemapGlobeResponse>;

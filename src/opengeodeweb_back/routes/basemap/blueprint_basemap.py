@@ -157,7 +157,8 @@ def build(params: schemas.Build) -> schemas.BuildResponse:
 
 
 def _topography_area(
-    params: schemas.Topography, crs: og_geosciences.GeographicCoordinateSystemInfo
+    params: schemas.Topography | schemas.TopographyProviders,
+    crs: og_geosciences.GeographicCoordinateSystemInfo,
 ) -> tuple[float, float, float, float]:
     if crs.authority_code() in geocentric_coordinate_systems():
         flask.abort(400, f"The CRS {crs.authority_code()} is geocentric: its Z is not a height")
@@ -188,12 +189,37 @@ def _save_topography(data_id: str, about: dict[str, Any]) -> None:
         raise
 
 
+@typed_route(routes, schemas.topography_providers_route)
+def topography_providers(
+    params: schemas.TopographyProviders,
+) -> schemas.TopographyProvidersResponse:
+    crs = _crs(params.crs)
+    try:
+        providers = topography_sources.possible_providers(_topography_area(params, crs))
+    except basemap_mesh.OutsideProjectionError as error:
+        flask.abort(400, str(error))
+    listed = [
+        {
+            "id": provider.source,
+            "name": provider.name,
+            "provider": provider.provider,
+            "country": provider.country,
+            "host": topography_sources.host(provider),
+            "licence": provider.licence,
+            "exportable": provider.exportable,
+            "equivalent_protection": provider.equivalent_protection,
+        }
+        for provider in providers
+    ]
+    return schemas.TopographyProvidersResponse.from_dict({"providers": listed})
+
+
 @typed_route(routes, schemas.topography_route)
 def topography(params: schemas.Topography) -> schemas.TopographyResponse:
     crs = _crs(params.crs)
     try:
         grid = topography_sources.fetch_heights(
-            _topography_area(params, crs), params.max_side or DEFAULT_MAX_SIDE
+            _topography_area(params, crs), params.max_side or DEFAULT_MAX_SIDE, params.sources
         )
         surface = topography_mesh.build_topography(grid, crs)
     except (basemap_mesh.OutsideProjectionError, topography_mesh.HeightsChangedError) as error:

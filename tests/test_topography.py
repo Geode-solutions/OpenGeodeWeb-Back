@@ -39,6 +39,8 @@ from tests.basemap_helpers import LAMBERT_JSON
 from tests.native_save_helpers import export
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from flask.testing import FlaskClient
     from werkzeug.test import TestResponse
 
@@ -47,6 +49,7 @@ LAMBERT = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "2154", "RGF93 v
 # Around Chamonix, in Lambert-93 then in Web Mercator
 CHAMONIX = (995_000.0, 6_538_000.0, 1_005_000.0, 6_543_000.0)
 CHAMONIX_3857 = (760_000.0, 5_765_000.0, 764_000.0, 5_768_000.0)
+SOURCES = ["ign_rge_alti", "aws_terrain_tiles"]
 CREDIT = "© IGN"
 REFERENCE = "French national levelling"
 
@@ -152,9 +155,16 @@ class FakeHeights:
 
     answer: HeightGrid | Exception = field(default_factory=lambda: height_grid(SLOPE))
     asked: list[tuple[tuple[float, float, float, float], int]] = field(default_factory=list)
+    sources: list[str] = field(default_factory=list)
 
-    def fetch(self, bounds_3857: tuple[float, float, float, float], max_side: int) -> HeightGrid:
+    def fetch(
+        self,
+        bounds_3857: tuple[float, float, float, float],
+        max_side: int,
+        sources: Collection[str],
+    ) -> HeightGrid:
         self.asked.append((bounds_3857, max_side))
+        self.sources = list(sources)
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -173,7 +183,8 @@ def ask(
     **params: object,
 ) -> TestResponse:
     bounds = dict(zip(("x_min", "y_min", "x_max", "y_max"), area, strict=True))
-    return client.post(ROUTE, json={"bounds": bounds, "crs": LAMBERT_JSON, **params})
+    about = {"bounds": bounds, "crs": LAMBERT_JSON, "sources": SOURCES}
+    return client.post(ROUTE, json=about | params)
 
 
 def data_ids() -> set[str]:
@@ -208,6 +219,7 @@ def test_topography_route(client: FlaskClient, heights: FakeHeights) -> None:
     # The margin and 512 by default
     area = basemap_mesh.bounds_to_3857(CHAMONIX, LAMBERT)
     assert heights.asked == [(blueprint_basemap.padded(area), 512)]
+    assert heights.sources == SOURCES
 
 
 def test_topography_without_margin(client: FlaskClient, heights: FakeHeights) -> None:
@@ -323,3 +335,79 @@ def test_unwritten_credits_leave_no_data(
     (folder,) = folders
     assert not folder.exists()
     assert data_ids() == before
+
+
+def test_sources_are_required(client: FlaskClient, heights: FakeHeights) -> None:
+    bounds = dict(zip(("x_min", "y_min", "x_max", "y_max"), CHAMONIX, strict=True))
+    assert client.post(ROUTE, json={"bounds": bounds, "crs": LAMBERT_JSON}).status_code == 400
+    assert ask(client, sources=[]).status_code == 400
+    assert heights.asked == []
+
+
+def test_source_of_any_provider_is_answered(client: FlaskClient, heights: FakeHeights) -> None:
+    heights.answer = dataclasses.replace(height_grid(SLOPE), source="nrw_dgm")
+    response = ask(client, sources=["nrw_dgm"])
+    assert response.status_code == 200
+    assert response.get_json()["source"] == "nrw_dgm"
+
+
+WGS84_JSON = {"authority": "EPSG", "code": "4326", "name": "WGS 84"}
+
+
+def ask_providers(
+    client: FlaskClient,
+    area: tuple[float, float, float, float],
+    crs: dict[str, str] = WGS84_JSON,
+    **params: object,
+) -> TestResponse:
+    bounds = dict(zip(("x_min", "y_min", "x_max", "y_max"), area, strict=True))
+    return client.post(f"{ROUTE}_providers", json={"bounds": bounds, "crs": crs, **params})
+
+
+@pytest.mark.usefixtures("every_height_provider_offered")
+def test_providers_route_lists_them_in_order_without_any_request(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(url: str) -> None:
+        pytest.fail(f"request to {url}")
+
+    monkeypatch.setattr(topography_sources, "download", refused)
+    response = ask_providers(client, (5.88, 50.84, 5.90, 50.86))
+    assert response.status_code == 200
+    providers = response.get_json()["providers"]
+    assert [(provider["id"], provider["country"]) for provider in providers] == [
+        ("ign_rge_alti", "FR"),
+        ("ahn_dtm", "NL"),
+        ("dhmv_dtm", "BE"),
+        ("nrw_dgm", "DE"),
+        ("aws_terrain_tiles", "DE"),
+    ]
+    assert all(provider["equivalent_protection"] is True for provider in providers)
+    assert all(provider["exportable"] is True for provider in providers)
+    assert all(provider["name"] and provider["licence"] for provider in providers)
+    assert [(provider["provider"], provider["host"]) for provider in providers[:2]] == [
+        ("IGN (Géoplateforme)", "data.geopf.fr"),
+        ("Rijkswaterstaat, through PDOK", "service.pdok.nl"),
+    ]
+
+
+@pytest.mark.usefixtures("every_height_provider_offered")
+def test_providers_follow_the_margin(client: FlaskClient) -> None:
+    def sources(*, margin: bool) -> list[str]:
+        # 15 km in North Rhine-Westphalia: over 20 km with the margin
+        response = ask_providers(client, (8.0, 51.2, 8.2, 51.33), margin=margin)
+        return [provider["id"] for provider in response.get_json()["providers"]]
+
+    assert "nrw_dgm" in sources(margin=False)
+    assert "nrw_dgm" not in sources(margin=True)
+    assert sources(margin=True)[-1] == "aws_terrain_tiles"
+
+
+def test_providers_of_an_invalid_area_are_400(client: FlaskClient) -> None:
+    area = (0.0, 50.0, 1.0, 51.0)
+    unknown = {"authority": "FOO", "code": "1", "name": "x"}
+    assert ask_providers(client, area, unknown).status_code == 400
+    geocentric = {"authority": "EPSG", "code": "4978", "name": "WGS 84"}
+    assert ask_providers(client, area, geocentric).status_code == 400
+    # Beyond Web Mercator
+    assert ask_providers(client, (0.0, 86.0, 1.0, 87.0)).status_code == 400

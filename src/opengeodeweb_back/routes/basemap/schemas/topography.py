@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
 
 from dataclasses_json import DataClassJsonMixin
@@ -36,8 +35,9 @@ class Topography(DataClassJsonMixin):
         print_dataclass(self)
 
     """Download the ground heights of an area and add them to the project as a triangulated
-    surface. Answers 400 when the CRS is unknown or cannot represent the area, 404 when no
-    height exists in the area, and 502 when the servers give no answer.
+    surface. Answers 400 when the CRS is unknown or cannot represent the area, 404 when the
+    chosen providers have no height in the area, and 502 when one of them gave no answer and
+    no other has heights.
     """
     bounds: TopographyBounds
     """The area to cover, in the units of the CRS."""
@@ -45,19 +45,16 @@ class Topography(DataClassJsonMixin):
     crs: CRS
     """The CRS of the bounds, also the one of the surface."""
 
+    sources: list[str]
+    """The providers the user agreed to send the area to: no other one is contacted. Their order
+    has no effect.
+    """
     margin: bool | None = None
     """Whether to also cover a margin around the area, as the basemap does. An area without a
     width or a height always gets it.
     """
     max_side: int | None = None
     """Number of heights on the longest side of the area."""
-
-
-class TopographySource(Enum):
-    """The server the heights come from, always a single one."""
-
-    AWS_TERRAIN_TILES = "aws_terrain_tiles"
-    IGN_RGE_ALTI = "ign_rge_alti"
 
 
 @dataclass
@@ -91,8 +88,8 @@ class TopographyResponse(DataClassJsonMixin):
     native_file: str
     """Name of the native file of the surface."""
 
-    source: TopographySource
-    """The server the heights come from, always a single one."""
+    source: str
+    """The provider the heights come from, always a single one."""
 
     spacing: float
     """Distance on the ground between two heights, in metres, at the centre of the area."""

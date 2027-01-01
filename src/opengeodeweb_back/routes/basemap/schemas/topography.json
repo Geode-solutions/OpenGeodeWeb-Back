@@ -3,7 +3,7 @@
   "methods": [
     "POST"
   ],
-  "description": "Download the ground heights of an area and add them to the project as a triangulated surface. Answers 400 when the CRS is unknown or cannot represent the area, 404 when no height exists in the area, and 502 when the servers give no answer.",
+  "description": "Download the ground heights of an area and add them to the project as a triangulated surface. Answers 400 when the CRS is unknown or cannot represent the area, 404 when the chosen providers have no height in the area, and 502 when one of them gave no answer and no other has heights.",
   "type": "object",
   "properties": {
     "bounds": {
@@ -55,11 +55,22 @@
       ],
       "default": 512,
       "description": "Number of heights on the longest side of the area."
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "description": "The id of a provider, as given by topography_providers."
+      },
+      "description": "The providers the user agreed to send the area to: no other one is contacted. Their order has no effect."
     }
   },
   "required": [
     "bounds",
-    "crs"
+    "crs",
+    "sources"
   ],
   "additionalProperties": false,
   "response": {
@@ -115,13 +126,8 @@
         "description": "The coordinate system to display the surface in."
       },
       "source": {
-        "title": "TopographySource",
         "type": "string",
-        "enum": [
-          "ign_rge_alti",
-          "aws_terrain_tiles"
-        ],
-        "description": "The server the heights come from, always a single one."
+        "description": "The provider the heights come from, always a single one."
       },
       "attribution": {
         "type": "string",

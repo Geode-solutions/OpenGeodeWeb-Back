@@ -1,0 +1,442 @@
+from __future__ import annotations
+
+# Standard library imports
+import urllib.parse
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal
+
+# Local application imports
+from opengeodeweb_back.basemap.topography_formats import (
+    Heights,
+    decode_arcgrid,
+    decode_bil,
+    decode_tiff,
+)
+
+# As in the registry of the geological maps: "to_check" until the licence was read
+type Status = Literal["verified", "to_check"]
+type Bounds = tuple[float, float, float, float]
+# The address of the heights of Web Mercator bounds, as a number of columns and rows
+type Request = Callable[[Bounds, int, int], str]
+# The heights of a body, as a number of rows and columns, the north row first
+type Decoder = Callable[[bytes, int, int], Heights]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Provider:
+    """Heights, who receives the area when they are asked, and what their licence allows."""
+
+    source: str
+    name: str
+    provider: str  # who receives the request, shown to the user before
+    country: str  # of the provider, ISO 3166-1 alpha-2
+    # In the EU or the EEA, or under an adequacy decision covering this provider
+    equivalent_protection: bool
+    licence: str  # its name, then its address
+    status: Status
+    # Whether the heights may be saved in a project, shared, exported and shown in screenshots,
+    # commercial use included, with the credit: not allowed until the licence was checked
+    exportable: bool = False
+
+    @property
+    def is_offered(self) -> bool:
+        """Whether it may be listed and contacted: the heights always end up in the project."""
+        return self.status == "verified" and self.exportable
+
+
+@dataclass(frozen=True, kw_only=True)
+class NationalProvider(Provider):
+    """A service of raw heights covering a country, or a part of it."""
+
+    # Where it has heights, as (west, south, east, north) degrees
+    areas: tuple[Bounds, ...]
+    # {today} is replaced by the date of the request
+    attribution: str
+    height_reference: str
+    url: Request
+    decode: Decoder
+    # Heights meaning that there is none, besides the ones no ground can have
+    missing: tuple[float, ...] = ()
+    # Metres on the ground, None without a limit: larger areas skip the provider
+    largest_extent: float | None = None
+    # Metres on the ground, None to ask the whole area at once
+    largest_block: float | None = None
+    # Asked around the area then cut, as a part of its side: for servers leaving borders empty
+    border_ratio: float = 0.0
+
+
+def _address(url: str, query: dict[str, str]) -> str:
+    return f"{url}?{urllib.parse.urlencode(query, safe=':/,')}"
+
+
+def _bbox(bounds: Bounds) -> str:
+    return ",".join(str(value) for value in bounds)
+
+
+def _wms(url: str, layer: str, image_format: str) -> Request:
+    """WMS 1.3.0."""
+
+    def request(bounds: Bounds, columns: int, rows: int) -> str:
+        query = {
+            "SERVICE": "WMS",
+            "VERSION": "1.3.0",
+            "REQUEST": "GetMap",
+            "LAYERS": layer,
+            "STYLES": "normal",
+            "CRS": "EPSG:3857",
+            "BBOX": _bbox(bounds),
+            "WIDTH": str(columns),
+            "HEIGHT": str(rows),
+            "FORMAT": image_format,
+        }
+        return _address(url, query)
+
+    return request
+
+
+def _wcs(url: str, coverage: str, coverage_format: str = "image/tiff") -> Request:
+    """WCS 1.0.0."""
+
+    def request(bounds: Bounds, columns: int, rows: int) -> str:
+        query = {
+            "SERVICE": "WCS",
+            "VERSION": "1.0.0",
+            "REQUEST": "GetCoverage",
+            "COVERAGE": coverage,
+            "CRS": "EPSG:3857",
+            "BBOX": _bbox(bounds),
+            "WIDTH": str(columns),
+            "HEIGHT": str(rows),
+            "FORMAT": coverage_format,
+        }
+        return _address(url, query)
+
+    return request
+
+
+def _image_server(url: str) -> Request:
+    """ArcGIS ImageServer, writing -9999 where there is no height: it writes 0 by default."""
+
+    def request(bounds: Bounds, columns: int, rows: int) -> str:
+        query = {
+            "bbox": _bbox(bounds),
+            "bboxSR": "3857",
+            "imageSR": "3857",
+            "size": f"{columns},{rows}",
+            "format": "tiff",
+            "pixelType": "F32",
+            "interpolation": "RSP_BilinearInterpolation",
+            "noData": "-9999",
+            "noDataInterpretation": "esriNoDataMatchAny",
+            "f": "image",
+        }
+        return _address(f"{url}/exportImage", query)
+
+    return request
+
+
+# These servers fill a rectangle of the national grid, turned by up to 6 degrees in Web Mercator:
+# the borders of the answer stay empty, over up to a tenth of its side
+TURNED_GRID_BORDER = 1 / 8
+
+HEIGHT_REFERENCE_UNKNOWN = "Not stated by the provider"
+_GERMAN_HEIGHTS = "German main height network (DHHN2016)"
+
+# The preferred first: the order only matters where the areas overlap. Areas of one provider
+# overlap too, as the whole request must be in one of them
+NATIONAL_PROVIDERS: tuple[NationalProvider, ...] = (
+    NationalProvider(
+        source="ign_rge_alti",
+        name="IGN RGE ALTI",
+        provider="IGN (Géoplateforme)",
+        country="FR",
+        equivalent_protection=True,
+        licence=("Licence Ouverte 2.0, https://www.etalab.gouv.fr/licence-ouverte-open-licence/"),
+        status="verified",
+        exportable=True,
+        areas=(
+            (-5.5, 41.2, 9.7, 51.2),  # mainland and Corsica
+            (-63.2, 15.8, -61.0, 18.2),  # Guadeloupe and the northern islands
+            (-61.3, 14.3, -60.7, 15.0),  # Martinique
+            (-54.7, 2.0, -51.6, 5.9),  # Guyane
+            (55.1, -21.5, 55.9, -20.8),  # Réunion
+            (44.9, -13.1, 45.4, -12.6),  # Mayotte
+            (-56.6, 46.7, -56.0, 47.2),  # Saint-Pierre-et-Miquelon
+        ),
+        attribution="© IGN - RGE ALTI (2024), Licence Ouverte 2.0",
+        height_reference=(
+            "French national levelling (NGF-IGN69 in mainland France, local system elsewhere)"
+        ),
+        url=_wms(
+            "https://data.geopf.fr/wms-r",
+            "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
+            "image/x-bil;bits=32",
+        ),
+        decode=decode_bil,
+    ),
+    NationalProvider(
+        source="kartverket_nhm",
+        name="Kartverket NHM",
+        provider="Kartverket",
+        country="NO",
+        equivalent_protection=True,
+        licence="CC BY 4.0, https://www.kartverket.no/en/api-and-data/terms-of-use",
+        status="to_check",
+        # Svalbard and Jan Mayen are left out: not tested
+        areas=(
+            (4.50, 57.96, 12.88, 62.50),
+            (4.98, 62.00, 14.16, 65.00),
+            (10.52, 64.50, 16.31, 67.50),
+            (11.86, 67.00, 29.06, 69.50),
+            (15.00, 69.00, 31.17, 71.19),
+        ),
+        attribution="©Kartverket, CC BY 4.0",
+        height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        # Not its WCS, which was down on the day of the tests
+        url=_image_server("https://hoydedata.no/arcgis/rest/services/NHM_DTM_25833/ImageServer"),
+        decode=decode_tiff,
+        missing=(-9999.0,),
+    ),
+    NationalProvider(
+        source="ign_es_mdt",
+        name="IGN España MDT05",
+        provider="Instituto Geográfico Nacional (IGN España)",
+        country="ES",
+        equivalent_protection=True,
+        licence=(
+            "CC BY 4.0, https://www.ign.es/resources/licencia/Condiciones_licenciaUso_IGN.pdf"
+        ),
+        status="to_check",
+        areas=(
+            (-9.30, 35.87, 4.33, 43.79),  # mainland, Balearics and Ceuta
+            (-18.16, 27.63, -13.41, 29.42),  # Canaries
+            (-2.98, 35.17, -2.41, 35.32),  # Melilla
+        ),
+        attribution="Obra derivada de MDT05-cob1 2008-2015 CC-BY 4.0 scne.es",
+        height_reference="Orthometric heights, EGM08 geoid",
+        # Its TIFF is rounded to the metre
+        url=_wcs("https://servicios.idee.es/wcs-inspire/mdt", "Elevacion4258_5", "ArcGrid"),
+        decode=decode_arcgrid,
+    ),
+    NationalProvider(
+        source="ahn_dtm",
+        name="Rijkswaterstaat AHN",
+        provider="Rijkswaterstaat, through PDOK",
+        country="NL",
+        equivalent_protection=True,
+        licence="CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/",
+        status="to_check",
+        areas=((3.35, 50.75, 7.23, 53.56),),
+        attribution="Rijkswaterstaat - AHN, CC0 1.0",
+        height_reference="Amsterdam Ordnance Datum (NAP)",
+        url=_wcs("https://service.pdok.nl/rws/ahn/wcs/v1_0", "dtm_05m"),
+        decode=decode_tiff,
+    ),
+    NationalProvider(
+        source="ea_lidar_dtm",
+        name="Environment Agency LIDAR DTM",
+        provider="Environment Agency",
+        country="GB",
+        equivalent_protection=True,
+        licence=(
+            "Open Government Licence, "
+            "https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc"
+        ),
+        status="to_check",
+        areas=(
+            (-5.72, 49.95, 1.77, 55.82),
+            (-6.39, 49.87, -6.24, 49.99),  # Isles of Scilly
+        ),
+        attribution=(
+            "© Environment Agency copyright and/or database right 2022. All rights reserved."
+        ),
+        height_reference="Ordnance Survey Newlyn",
+        url=_wcs(
+            "https://environment.data.gov.uk/spatialdata/"
+            "lidar-composite-digital-terrain-model-dtm-1m/wcs",
+            "13787b9a-26a4-4775-8523-806d13af58fc:Lidar_Composite_Elevation_DTM_1m",
+        ),
+        decode=decode_tiff,
+        border_ratio=TURNED_GRID_BORDER,
+    ),
+    NationalProvider(
+        source="dhmv_dtm",
+        name="Digitaal Vlaanderen DHMV II",
+        provider="Digitaal Vlaanderen",
+        country="BE",
+        equivalent_protection=True,
+        licence=(
+            "Modellicentie voor gratis hergebruik Vlaanderen v1.0, "
+            "https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/"
+            "open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/"
+            "modellicentie-gratis-hergebruik"
+        ),
+        status="to_check",
+        areas=((2.54, 50.68, 5.92, 51.51),),
+        attribution="Bron: Digitaal Vlaanderen",
+        height_reference="Belgian national levelling (TAW)",
+        url=_wcs("https://geo.api.vlaanderen.be/DHMV/wcs", "DHMVII_DTM_1m", "GeoTIFF"),
+        decode=decode_tiff,
+        missing=(-9999.0,),
+    ),
+    NationalProvider(
+        source="cuzk_dmr5g",
+        name="ČÚZK DMR 5G",
+        provider="ČÚZK",
+        country="CZ",
+        equivalent_protection=True,
+        licence=(
+            "ČÚZK network service terms, "
+            "https://www.cuzk.gov.cz/Predpisy/"
+            "Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/"
+            "Podminky-poskytovani-sitovych-sluzeb-CUZK.aspx"
+        ),
+        status="to_check",
+        areas=((12.09, 48.55, 18.86, 51.06),),
+        attribution=(
+            "ČÚZK \u2013 on-line, https://www.cuzk.gov.cz/Predpisy/"
+            "Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/"
+            "Podminky-poskytovani-sitovych-sluzeb-CUZK.aspx"
+        ),
+        height_reference="Baltic Vertical Datum after adjustment (Bpv)",
+        url=_image_server("https://ags.cuzk.cz/arcgis2/rest/services/dmr5g/ImageServer"),
+        decode=decode_tiff,
+        missing=(-9999.0,),
+    ),
+    NationalProvider(
+        source="maaamet_dtm",
+        name="Estonian Land and Spatial Development Board DTM",
+        provider="Estonian Land and Spatial Development Board",
+        country="EE",
+        equivalent_protection=True,
+        licence=("Estonian open data licence, https://geoportaal.maaruum.ee/opendata-licence"),
+        status="to_check",
+        areas=((21.77, 57.50, 28.21, 59.69),),
+        attribution=(
+            "Elevation data {today:%Y-%m-%d}: Republic of Estonia Land and Spatial Development "
+            "Board, https://geoportaal.maaruum.ee/opendata-licence"
+        ),
+        height_reference="Estonian height system (EH2000)",
+        url=_wcs("https://teenus.maaamet.ee/ows/wcs-dtm", "dtm-1"),
+        decode=decode_tiff,
+    ),
+    NationalProvider(
+        source="gugik_nmt",
+        name="GUGiK NMT",
+        provider="GUGiK",
+        country="PL",
+        equivalent_protection=True,
+        licence=(
+            "Free of charge for any purpose, "
+            "https://www.geoportal.gov.pl/en/data/digital-elevation-model-dem/"
+        ),
+        status="to_check",
+        areas=((14.12, 49.00, 24.15, 54.84),),
+        attribution="GUGiK - Numeryczny Model Terenu, www.geoportal.gov.pl",
+        height_reference="PL-KRON86-NH",
+        url=_wcs(
+            "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/"
+            "DigitalTerrainModelFormatTIFF",
+            "DTM_PL-KRON86-NH_TIFF",
+        ),
+        decode=decode_tiff,
+        missing=(0.0,),
+        # It answers zeros in the middle of larger requests
+        largest_block=5_000.0,
+    ),
+    NationalProvider(
+        source="nrw_dgm",
+        name="Geobasis NRW DGM1",
+        provider="Bezirksregierung Köln, Geobasis NRW",
+        country="DE",
+        equivalent_protection=True,
+        licence="DL-DE Zero 2.0, https://www.govdata.de/dl-de/zero-2-0",
+        status="to_check",
+        areas=((5.86, 50.32, 9.47, 52.54),),
+        attribution="Geobasis NRW - DGM1, dl-de/zero-2-0",
+        height_reference=_GERMAN_HEIGHTS,
+        url=_wcs("https://www.wcs.nrw.de/geobasis/wcs_nw_dgm", "nw_dgm"),
+        decode=decode_tiff,
+        missing=(-9999.0,),
+        largest_extent=20_000.0,
+    ),
+    NationalProvider(
+        source="brandenburg_dgm1",
+        name="GeoBasis-DE/LGB DGM1",
+        provider="Landesvermessung und Geobasisinformation Brandenburg (LGB)",
+        country="DE",
+        equivalent_protection=True,
+        licence="DL-DE BY 2.0, https://www.govdata.de/dl-de/by-2-0",
+        status="to_check",
+        areas=((11.26, 51.36, 14.77, 53.56),),
+        attribution=(
+            "© GeoBasis-DE/LGB, dl-de/by-2-0; © Geoportal Berlin, dl-de/by-2-0 (Daten geändert)"
+        ),
+        height_reference=_GERMAN_HEIGHTS,
+        url=_wcs("https://inspire.brandenburg.de/services/el_dgm1_wcs", "el_elevationgridcoverage"),
+        decode=decode_tiff,
+        missing=(-9999.0,),
+        largest_extent=20_000.0,
+    ),
+    NationalProvider(
+        source="mv_dgm",
+        name="GeoBasis-DE/M-V DGM",
+        provider="LAiV Mecklenburg-Vorpommern",
+        country="DE",
+        equivalent_protection=True,
+        licence="CC BY 4.0, https://creativecommons.org/licenses/by/4.0/",
+        status="to_check",
+        areas=((10.59, 53.11, 14.42, 54.69),),
+        attribution="© GeoBasis-DE/M-V {today:%Y}, CC BY 4.0",
+        height_reference=_GERMAN_HEIGHTS,
+        url=_wcs("https://www.geodaten-mv.de/dienste/dgm_wcs", "mv_dgm"),
+        decode=decode_tiff,
+        missing=(0.0,),
+        largest_extent=20_000.0,
+    ),
+    NationalProvider(
+        source="ingv_tinitaly",
+        name="INGV TINITALY 1.1",
+        provider="Istituto Nazionale di Geofisica e Vulcanologia (INGV)",
+        country="IT",
+        equivalent_protection=True,
+        licence="CC BY 4.0, https://tinitaly.pi.ingv.it/Download_Area1_1.html",
+        status="to_check",
+        areas=(
+            (8.60, 35.49, 17.12, 39.40),
+            (8.13, 38.90, 18.52, 42.50),
+            (6.86, 42.00, 15.52, 45.00),
+            (6.62, 44.50, 13.92, 47.10),
+        ),
+        attribution=(
+            "Tarquini S., I. Isola, M. Favalli, A. Battistini, G. Dotta (2023). TINITALY, a "
+            "digital elevation model of Italy with a 10 meters cell size (Version 1.1). Istituto "
+            "Nazionale di Geofisica e Vulcanologia (INGV). "
+            "https://doi.org/10.13127/tinitaly/1.1, CC BY 4.0"
+        ),
+        height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        url=_wcs(
+            "https://tinitaly.pi.ingv.it/TINItaly_1_1/wcs",
+            "TINItaly_1_1:tinitaly_dem",
+            "GeoTIFF",
+        ),
+        decode=decode_tiff,
+        missing=(-9999.0,),
+        border_ratio=TURNED_GRID_BORDER,
+    ),
+)
+
+# Covers the world: the last resort
+AWS_TERRAIN_TILES = Provider(
+    source="aws_terrain_tiles",
+    name="AWS Terrain Tiles",
+    provider="Amazon Web Services",
+    country="DE",  # its servers are in Frankfurt
+    equivalent_protection=True,
+    licence=(
+        "One licence per dataset, https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+    ),
+    status="verified",
+    exportable=True,
+)
