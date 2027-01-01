@@ -3,7 +3,9 @@ from __future__ import annotations
 # Standard library imports
 import contextlib
 import io
+import struct
 import tempfile
+import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
@@ -20,11 +22,13 @@ from opengeodeweb_back.basemap import (
 from tests.topography_helpers import (
     XML_ERROR,
     arcgrid,
+    declaring,
     geotiff,
     slope,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -96,7 +100,6 @@ def test_reading_a_tiff_leaves_no_file(
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.filterwarnings("ignore::UserWarning")  # of Pillow, on the damaged tags
 def test_a_damaged_tiff_is_never_another_error() -> None:
     body = geotiff(slope(64, 64))
     random = np.random.default_rng(0)
@@ -106,6 +109,91 @@ def test_a_damaged_tiff_is_never_another_error() -> None:
         damaged[place] = int(random.integers(256))
         with contextlib.suppress(topography_formats.NotHeightsError):
             assert topography_formats.decode_tiff(bytes(damaged), 64, 64)[0].shape == (64, 64)
+
+
+@pytest.fixture
+def no_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fails as soon as the reader of OpenGeode, which allocates what a file declares, is called."""
+
+    def read(file: str) -> None:
+        pytest.fail(f"{file} was read")
+
+    monkeypatch.setattr(topography_formats.og, "load_light_regular_grid2D", read)
+
+
+def twice(body: bytes, tag: int, number: int) -> bytes:
+    """A body of geotiff whose last tag is another number for one of the others."""
+    (start,) = struct.unpack_from("<I", body, 4)
+    (count,) = struct.unpack_from("<H", body, start)
+    changed = bytearray(body)
+    struct.pack_into("<HHII", changed, start + 2 + 12 * (count - 1), tag, 4, 1, number)
+    return bytes(changed)
+
+
+@pytest.mark.usefixtures("no_reading")
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            declaring(geotiff(slope(64, 64)), {256: 15_000, 257: 15_000}), id="huge image"
+        ),
+        pytest.param(declaring(geotiff(slope(64, 64)), {257: 65}), id="one row more"),
+        pytest.param(declaring(geotiff(slope(64, 64)), {322: 1 << 20, 323: 1 << 20}), id="tiles"),
+        # A reader may keep the first one, and another reader the last one
+        pytest.param(
+            twice(declaring(geotiff(slope(64, 64), nodata="0"), {256: 15_000}), 256, 64),
+            id="two widths",
+        ),
+    ],
+)
+def test_a_tiff_larger_than_asked_is_not_read(body: bytes) -> None:
+    for decode in (topography_formats.decode_tiff, topography_formats.decode_placed_tiff):
+        with pytest.raises(topography_formats.NotHeightsError):
+            decode(body, 64, 64)
+
+
+def tiff_of_many_tags() -> bytes:
+    """Each of its tags has nearly the whole file as its value."""
+    tags, size = 200, 1 << 20
+    entries = b"".join(struct.pack("<HHII", 1_000 + tag, 1, size - 8, 8) for tag in range(tags))
+    return (b"II*\0" + struct.pack("<IH", 8, tags) + entries).ljust(size, b"\0")
+
+
+def tiff_of_many_tiles() -> bytes:
+    """Its single tile has millions of sizes."""
+    body = bytearray(geotiff(slope(4, 4)) + bytes(1 << 23))
+    (start,) = struct.unpack_from("<I", body, 4)
+    place = body.index(struct.pack("<HH", 325, 4), start)
+    struct.pack_into("<HII", body, place + 2, 3, 1 << 22, len(body) - (1 << 23))
+    return bytes(body)
+
+
+@pytest.mark.parametrize(
+    ("decode", "body"),
+    [
+        pytest.param(topography_formats.decode_tiff, tiff_of_many_tags(), id="tags of a TIFF"),
+        pytest.param(topography_formats.decode_tiff, tiff_of_many_tiles(), id="tiles of a TIFF"),
+        pytest.param(
+            topography_formats.decode_arcgrid, arcgrid(slope(4, 4)) + b"1 " * (1 << 19), id="values"
+        ),
+        pytest.param(
+            topography_formats.decode_arcgrid,
+            b"".join(b"a%d\n" % line for line in range(1 << 17)),
+            id="lines of a header",
+        ),
+    ],
+)
+def test_a_body_takes_little_more_memory_than_its_size(
+    decode: Callable[[bytes, int, int], object], body: bytes
+) -> None:
+    tracemalloc.start()
+    try:
+        with pytest.raises(topography_formats.NotHeightsError):
+            decode(body, 4, 4)
+        _, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert most < 4 * len(body)
 
 
 def test_tiffs_read_at_once_are_not_mixed() -> None:

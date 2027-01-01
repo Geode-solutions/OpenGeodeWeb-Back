@@ -236,6 +236,20 @@ def located(body: bytes, corner: tuple[float, float], pixel: tuple[float, float]
     return body
 
 
+def declaring(body: bytes, numbers: dict[int, int]) -> bytes:
+    """A little-endian body of geotiff giving other numbers for some of its tags."""
+    changed = bytearray(body)
+    (start,) = struct.unpack_from("<I", body, 4)
+    (count,) = struct.unpack_from("<H", body, start)
+    places = {
+        struct.unpack_from("<H", body, place)[0]: place
+        for place in range(start + 2, start + 2 + 12 * count, 12)
+    }
+    for tag, number in numbers.items():
+        struct.pack_into("<HII", changed, places[tag] + 2, 4, 1, number)
+    return bytes(changed)
+
+
 def placed(url: str, body: bytes) -> bytes:
     """A body of geotiff placed where the request asks."""
     (left, bottom, right, top), rows, columns = grid_asked(url)

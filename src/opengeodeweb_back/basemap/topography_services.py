@@ -594,6 +594,19 @@ class GridProvider(Provider):
             sizes.append(size)
         return sizes
 
+    def _largest_answer(self, asked: Bounds, columns: int, rows: int) -> tuple[int, int]:
+        """The rows and the columns an answer may have.
+
+        One more than asked on each side, as the server may move them to its own grid, and the
+        smaller pixels of its copies when it has some.
+        """
+        if self.copies:
+            pixel = coarsest_copy(self.copies, (asked[2] - asked[0]) / columns)
+            side = pixel or self.finest_spacing
+            columns = math.ceil((asked[2] - asked[0]) / side)
+            rows = math.ceil((asked[3] - asked[1]) / side)
+        return rows + 2, columns + 2
+
     def _heights(
         self, cells: Cells, connection: Connection, pixel: list[float], covered: Block
     ) -> Heights:
@@ -613,7 +626,7 @@ class GridProvider(Provider):
         asked = (x_min, y_min, x_max, y_max)
         (body,) = connection.all(connection.get, [self.url(asked, columns, rows)], 1)
         # The server may have moved the bounds to its own grid
-        decoded, placed = decode_placed_tiff(body)
+        decoded, placed = decode_placed_tiff(body, *self._largest_answer(asked, columns, rows))
         _check_grid(decoded, placed, asked, pixel)
         pixels = without_missing(decoded, self.missing)
         heights = sampled(pixels, placed, centres[:, 0], centres[:, 1])

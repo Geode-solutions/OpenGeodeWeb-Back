@@ -18,6 +18,7 @@ import numpy as np
 
 # Local application imports
 from opengeodeweb_back.basemap.topography_formats import (
+    MAX_TILE_SIDE,
     TIFF_BANDS,
     TIFF_COLUMNS,
     TIFF_ROWS,
@@ -25,7 +26,7 @@ from opengeodeweb_back.basemap.topography_formats import (
     TIFF_TILE_ROWS,
     TIFF_TILE_SIZES,
     NotHeightsError,
-    decode_placed_tiff,
+    decode_tiff,
 )
 
 if TYPE_CHECKING:
@@ -97,7 +98,6 @@ MAX_BLOCKS = 64
 MAX_DIRECTORIES = 32
 MAX_TAGS = 256
 MAX_TAG_VALUES = 1_024
-MAX_TILE_SIDE = 4_096
 MAX_WINDOW_PIXELS = 1 << 24
 MAX_WINDOW_TILES = 1_024
 MAX_WINDOW_BYTES = 100_000_000
@@ -350,7 +350,7 @@ class Window:
         ends = np.cumsum([len(tiff), *map(len, data)]).tolist()
         # Nowhere when there is no byte: the tile is then left out
         starts = [end if tile else 0 for end, tile in zip(ends[:-1], data, strict=True)]
-        pixels, _ = decode_placed_tiff(self._tiff(starts) + b"".join(data))
+        pixels, _ = decode_tiff(self._tiff(starts) + b"".join(data), self.rows, self.columns)
         rows, columns = self.inside
         (left, top), (width, height) = self.corner, self.pixel
         bounds = (left, top - rows * height, left + columns * width, top)

@@ -2,12 +2,14 @@ from __future__ import annotations
 
 # Standard library imports
 import io
+import itertools
 import json
 import math
 import struct
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import override
 
 # Third party imports
 import numpy as np
@@ -31,9 +33,15 @@ TIFF_TILE_ROWS = 323
 TIFF_TILE_SIZES = 325
 # What a damaged directory raises
 TIFF_ERRORS = (KeyError, OSError, SyntaxError, TypeError, ValueError, struct.error)
+# A whole tile is read at once, whatever the size of the image
+MAX_TILE_SIDE = 4_096
+# Of a directory: the sizes of a million tiles
+MAX_TAGS_BYTES = 1 << 22
 # The name OpenGeode gives to the heights: its other attribute is a color
 TIFF_ATTRIBUTE = "band_1"
 ARCGRID_NO_DATA = "nodata_value"
+# The real ones have seven
+ARCGRID_HEADER_LINES = 32
 # Little-endian float32
 BIL_DTYPE = np.dtype("<f4")
 GSI_TILE_PIXELS = 256
@@ -54,9 +62,23 @@ def decode_bil(body: bytes, rows: int, columns: int) -> tuple[Heights, None]:
     return np.frombuffer(body, BIL_DTYPE).astype(np.float64).reshape(rows, columns), None
 
 
+class _Directory(io.BytesIO):
+    """A file whose tags are read: their values would take many times its size."""
+
+    _left = MAX_TAGS_BYTES
+
+    @override
+    def read(self, size: int | None = -1, /) -> bytes:
+        content = super().read(size)
+        self._left -= len(content)
+        if self._left < 0:
+            raise ValueError
+        return content
+
+
 def _tiff_tags(body: bytes) -> ImageFileDirectory_v2:
     """The tags of the first image, whatever the type of its values."""
-    file = io.BytesIO(body)
+    file = _Directory(body)
     tags = ImageFileDirectory_v2(file.read(8))
     file.seek(tags.next)
     tags.load(file)
@@ -83,26 +105,32 @@ class _TiffLayout:
         return values
 
 
-def _tiff_layout(body: bytes) -> _TiffLayout:
-    """Raises NotHeightsError when the body is not a TIFF of one band."""
+def _tiff_layout(body: bytes, rows: int, columns: int) -> _TiffLayout:
+    """Raises NotHeightsError when the body is not a TIFF of one band, or is larger than that.
+
+    The reader allocates the size that the file declares, even without any height.
+    """
     # An error page is recognized here: the reader would log an error
     if not body.startswith(TIFF_SIGNATURES):
         raise NotHeightsError
     try:
         tags = _tiff_tags(body)
-        rows, columns = int(tags[TIFF_ROWS]), int(tags[TIFF_COLUMNS])
         sizes = tags.get(TIFF_TILE_SIZES, tags.get(TIFF_STRIP_SIZES, ()))
         layout = _TiffLayout(
-            rows=rows,
-            columns=columns,
-            tile_rows=int(tags.get(TIFF_TILE_ROWS, tags.get(TIFF_STRIP_ROWS, rows))),
-            tile_columns=int(tags.get(TIFF_TILE_COLUMNS, columns)),
+            rows=int(tags[TIFF_ROWS]),
+            columns=int(tags[TIFF_COLUMNS]),
+            tile_rows=int(tags.get(TIFF_TILE_ROWS, tags.get(TIFF_STRIP_ROWS, tags[TIFF_ROWS]))),
+            tile_columns=int(tags.get(TIFF_TILE_COLUMNS, tags[TIFF_COLUMNS])),
             empty=np.flatnonzero(np.asarray(sizes) == 0).tolist(),
         )
         bands = tags.get(TIFF_BANDS, 1)
+        # Strips end with the image, even when they announce more rows
+        largest_tile = max(tags.get(TIFF_TILE_ROWS, 1), tags.get(TIFF_TILE_COLUMNS, 1))
     except TIFF_ERRORS as error:
         raise NotHeightsError from error
     if bands != 1 or min(layout.rows, layout.columns, layout.tile_rows, layout.tile_columns) < 1:
+        raise NotHeightsError
+    if layout.rows > rows or layout.columns > columns or largest_tile > MAX_TILE_SIDE:
         raise NotHeightsError
     return layout
 
@@ -139,15 +167,15 @@ def decode_tiff(body: bytes, rows: int, columns: int) -> tuple[Heights, Bounds]:
 
     The IO plugins of OpenGeode must be registered: blueprint_routes does it for the application.
     """
-    layout = _tiff_layout(body)
+    layout = _tiff_layout(body, rows, columns)
     if (layout.rows, layout.columns) != (rows, columns):
         raise NotHeightsError
     return _read_tiff(body, layout)
 
 
-def decode_placed_tiff(body: bytes) -> tuple[Heights, Bounds]:
-    """As decode_tiff, for a GeoTIFF of any size."""
-    return _read_tiff(body, _tiff_layout(body))
+def decode_placed_tiff(body: bytes, rows: int, columns: int) -> tuple[Heights, Bounds]:
+    """As decode_tiff, for a GeoTIFF having these rows and columns at most."""
+    return _read_tiff(body, _tiff_layout(body, rows, columns))
 
 
 def decode_gsi_png(body: bytes) -> Heights:
@@ -192,7 +220,7 @@ def decode_arcgrid(body: bytes, rows: int, columns: int) -> tuple[Heights, Bound
     """The heights of an ArcGrid text, NaN where it has no data, and where they are."""
     header: dict[str, str] = {}
     start = 0
-    for line in io.BytesIO(body):
+    for line in itertools.islice(io.BytesIO(body), ARCGRID_HEADER_LINES):
         if not line[:1].isalpha():
             break
         name, _, value = line.decode("latin-1").partition(" ")
@@ -201,13 +229,16 @@ def decode_arcgrid(body: bytes, rows: int, columns: int) -> tuple[Heights, Bound
     try:
         size = (int(header["nrows"]), int(header["ncols"]))
         no_data = float(header.get(ARCGRID_NO_DATA, "nan"))
-        heights = np.array(body[start:].split(), dtype=np.float64)
+        if size != (rows, columns):
+            raise NotHeightsError
+        # The values past the ones asked stay in a single piece, which is not a number
+        heights = np.array(body[start:].split(maxsplit=rows * columns), dtype=np.float64)
         x_min, x_max = _arcgrid_axis(header, "x", columns)
         y_min, y_max = _arcgrid_axis(header, "y", rows)
     except (KeyError, ValueError) as error:
         raise NotHeightsError from error
     bounds = (x_min, y_min, x_max, y_max)
-    if size != (rows, columns) or heights.size != rows * columns:
+    if heights.size != rows * columns:
         raise NotHeightsError
     if not all(map(math.isfinite, bounds)):
         raise NotHeightsError

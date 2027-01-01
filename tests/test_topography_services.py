@@ -53,6 +53,7 @@ from tests.topography_helpers import (
     cell_size,
     cells_of,
     converted,
+    declaring,
     flat,
     forget_heights,
     geotiff,
@@ -1036,6 +1037,58 @@ def test_an_own_grid_much_coarser_than_asked_is_a_failure(
     answering(coarse)
     with pytest.raises(TopographyFailedError, match="not a height grid"):
         fetch_heights(own_area(service), 50, [service.source])
+
+
+@each_own_grid
+def test_an_own_grid_much_larger_than_asked_is_not_read(
+    answering: Answering, monkeypatch: pytest.MonkeyPatch, service: OwnGrid
+) -> None:
+    def read(file: str) -> None:
+        pytest.fail(f"{file} was read")
+
+    monkeypatch.setattr(topography_formats.og, "load_light_regular_grid2D", read)
+    answering(lambda _url: declaring(geotiff(slope(64, 64)), {256: 15_000, 257: 15_000}))
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(own_area(service), 50, [service.source])
+
+
+def answered_size(url: str) -> tuple[int, int]:
+    """The rows and the columns of an own grid, the larger ones a server may move it to."""
+    (left, bottom, right, top), across, down = own_grid_asked(url)
+    if "inspire-hessen" not in url:
+        return round((top - bottom) / down), round((right - left) / across)
+    # All the pixels of its grid touched, even on a side only
+    return (
+        math.floor(top / down) - math.ceil(bottom / down) + 2,
+        math.floor(right / across) - math.ceil(left / across) + 2,
+    )
+
+
+@each_own_grid
+def test_the_largest_answer_of_an_own_grid_is_read(
+    answering: Answering, monkeypatch: pytest.MonkeyPatch, service: OwnGrid
+) -> None:
+    sizes: list[tuple[int, int]] = []
+
+    def decode(_body: bytes, rows: int, columns: int) -> None:
+        down, across = answered_size(asked[-1])
+        sizes.append((down, across))
+        # Without room for another grid than the one asked
+        assert down <= rows <= down + 3
+        assert across <= columns <= across + 3
+        raise topography_formats.NotHeightsError
+
+    asked = answering(lambda _url: b"")
+    monkeypatch.setattr(topography_services, "decode_placed_tiff", decode)
+    extent = own_provider(service.source).largest_extent or math.inf
+    # From the finest cells to the largest ones, the pixels of Hesse being up to twice as small
+    for step in range(40):
+        side = 300.0 * 1.2**step
+        if side < extent:
+            with pytest.raises(TopographyFailedError, match="not a height grid"):
+                fetch_heights(own_area(service, side, 1024), 1024, [service.source])
+    assert len(sizes) > 15
+    assert max(map(max, sizes)) > 1_024
 
 
 @pytest.mark.parametrize(
