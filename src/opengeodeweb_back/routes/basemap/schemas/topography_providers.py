@@ -42,8 +42,8 @@ class TopographyProviders(DataClassJsonMixin):
     """The CRS of the bounds."""
 
     max_side: int
-    """Number of heights on the longest side of the area, as it will be given to the topography
-    route: the providers depend on it.
+    """About the number of heights on the longest side of the area, as it will be given to the
+    topography route: the providers depend on it.
     """
     margin: bool | None = None
     """Whether to also cover a margin around the area, as the basemap does. An area without a

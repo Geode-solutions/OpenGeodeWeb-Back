@@ -132,6 +132,14 @@ def fresh_circuit_breaker(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(basemap_tiles, "BREAKER", basemap_tiles.CircuitBreaker())
 
 
+@pytest.fixture(autouse=True)
+def empty_basemap_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """What a test downloads is neither found by the next one nor left on the computer."""
+    folder = tmp_path / "basemap_cache"
+    monkeypatch.setenv("BASEMAP_CACHE_FOLDER", str(folder))
+    return folder
+
+
 @pytest.fixture
 def light_save(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> Generator[LightSave]:
     state = LightSave()

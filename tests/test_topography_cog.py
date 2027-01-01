@@ -122,7 +122,7 @@ def test_the_smaller_copies_are_at_their_place(
     serving: Serving, service: OwnGrid, cell: float
 ) -> None:
     server = serving(service, plane_of(service))
-    grid = fetch_heights(own_area(service, 64 * cell), 64, [service.source])
+    grid = fetch_heights(own_area(service, 64 * cell, 64), 64, [service.source])
     read = {level for file in server.files.values() if file for level in file.levels_read}
     assert 0 not in read or cell == 5.0
     for row, column in ((5, 5), (5, 58), (58, 5), (31, 33)):
@@ -147,14 +147,14 @@ def test_few_requests_are_enough(serving: Serving, service: OwnGrid) -> None:
 
 @pytest.mark.parametrize(
     ("cell", "level"),
-    [(0.7, 0), (1.9, 0), (2.1, 1), (7.9, 2), (9.0, 3), (100.0, 6), (290.0, 8)],
+    [(0.7, 0), (1.9, 0), (2.1, 1), (6.5, 2), (9.0, 3), (100.0, 6), (290.0, 8)],
 )
 def test_the_coarsest_level_not_coarser_than_the_cells_is_read(
     serving: Serving, cell: float, level: int
 ) -> None:
     service = cog_service(AUSTRIA)
     server = serving(service, plane_of(service))
-    grid = fetch_heights(own_area(service, 64 * cell), 64, [AUSTRIA])
+    grid = fetch_heights(own_area(service, 64 * cell, 64), 64, [AUSTRIA])
     read = {level for file in server.files.values() if file for level in file.levels_read}
     assert read == {level}
     assert grid.heights[5, 60] == pytest.approx(plane_at(service, grid, 5, 60), abs=5e-3)
@@ -203,8 +203,9 @@ def test_a_missing_file_is_a_gap(serving: Serving) -> None:
     server.change = lambda url, file: None if "w106" in url else file
     grid = fetch_heights(area_at(*place, 3_000.0), 64, [UNITED_STATES])
     missing = np.isnan(grid.heights)
-    assert missing[:, :32].all()
-    assert not missing[:, 32:].any()
+    west_of_the_file = cell_centres(grid)[0] < around(*place, 0.0, 0.0)[0]
+    assert np.array_equal(missing, np.broadcast_to(west_of_the_file, missing.shape))
+    assert 0 < np.count_nonzero(west_of_the_file) < west_of_the_file.size
 
 
 @pytest.mark.parametrize("source", [AUSTRIA, SWITZERLAND, WALES, LUXEMBOURG])
@@ -285,6 +286,13 @@ def test_too_many_files_skip_the_provider(serving: Serving, side: float, *, list
             fetch_heights(area, 128, [SWITZERLAND])
         assert server.asked == []
         assert server.lists == []
+
+
+def test_the_files_around_the_limited_cells_are_few_too() -> None:
+    # Cells of over a kilometre on the side of the box of Switzerland: 27 files for the ones the
+    # limits count, and 306 for all of them
+    area = around(5.1314361, 47.5712925, 282_899.4, 5_658.0)
+    assert SWITZERLAND not in [provider.source for provider in possible_providers(area, 128)]
 
 
 def test_the_newest_swiss_survey_is_used(serving: Serving) -> None:
@@ -406,7 +414,7 @@ def test_an_empty_tile_is_a_gap(serving: Serving) -> None:
         return file
 
     server.change = without
-    heights = fetch_heights(own_area(service, 8_000.0), 400, [UNITED_STATES]).heights
+    heights = fetch_heights(own_area(service, 6_000.0, 400), 400, [UNITED_STATES]).heights
     assert np.isnan(heights[200, 200])
     assert set(np.unique(heights[~np.isnan(heights)])) == {500.0}
 

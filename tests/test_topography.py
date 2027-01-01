@@ -428,17 +428,39 @@ def test_unwritten_credits_leave_no_data(
     before = data_ids()
     folders: list[Path] = []
 
-    def full_disk(path: Path, *_args: object, **_kwargs: object) -> None:
-        assert path.name == "topography.json"
-        assert path.parent.is_dir()
-        folders.append(path.parent)
-        raise OSError
+    def full_disk(path: Path, target: str | Path) -> Path:
+        if path.name.startswith(".topography.json."):
+            assert path.parent.is_dir()
+            folders.append(path.parent)
+            raise OSError
+        return replace(path, target)
 
-    monkeypatch.setattr(Path, "write_text", full_disk)
+    replace = Path.replace
+    monkeypatch.setattr(Path, "replace", full_disk)
     assert ask(client).status_code == 500
     (folder,) = folders
     assert not folder.exists()
     assert data_ids() == before
+
+
+@pytest.mark.usefixtures("heights")
+def test_credits_that_cannot_be_changed_stay_whole(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_id = ask(client).get_json()["id"]
+    with client.application.app_context():
+        file = Path(geode_functions.data_file_path(data_id, "topography.json"))
+    before = file.read_bytes()
+
+    def full_disk(_path: Path, _target: str | Path) -> Path:
+        raise OSError
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "replace", full_disk)
+        assert client.post(ADD_ROUTE, json={"id": data_id}).status_code == 500
+    assert file.read_bytes() == before
+    # Nor is the unfinished file left beside
+    assert not list(file.parent.glob(".topography.json.*"))
 
 
 def test_sources_are_required(client: FlaskClient, heights: FakeHeights) -> None:

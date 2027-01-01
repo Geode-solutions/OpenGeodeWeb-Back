@@ -26,6 +26,7 @@ from opengeodeweb_back.basemap import (
     topography_sources,
 )
 from opengeodeweb_back.basemap.basemap_providers import USER_AGENT
+from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS
 from opengeodeweb_back.basemap.topography_formats import NotHeightsError
 from opengeodeweb_back.basemap.topography_sources import (
     NoTopographyError,
@@ -48,6 +49,8 @@ from tests.topography_helpers import (
     Heights,
     around,
     cell_centres,
+    cell_size,
+    cells_of,
     fetch_either,
     flat,
     geotiff,
@@ -55,6 +58,7 @@ from tests.topography_helpers import (
     heights_with,
     http_error,
     missing_cells,
+    on_cells,
     place_of,
     placed,
     slope,
@@ -86,17 +90,19 @@ def with_gap(height: float, gap: tuple[slice, slice], missing: float = IGN_MISSI
 
 
 def test_ign_heights_inside_france(servers: FakeServers) -> None:
-    servers.ign = sloping_from(CHAMONIX)
+    servers.ign = sloping_from(cells_of(CHAMONIX, 100))
     grid = fetch_either(CHAMONIX, 100)
 
     assert grid.heights.shape == (50, 100)
     assert grid.heights.dtype == np.float64
-    assert grid.bounds_3857 == pytest.approx(CHAMONIX)
+    assert grid.bounds_3857 == pytest.approx(cells_of(CHAMONIX, 100))
     # North row first: the highest heights
     assert grid.heights[0, 0] > grid.heights[-1, 0]
     assert grid.heights == pytest.approx(servers.ign(*cell_centres(grid)), rel=1e-6)
-    # 100 m of Web Mercator are shorter on the ground
-    assert grid.spacing == pytest.approx(100 * math.cos(math.radians(45.92)), rel=1e-6)
+    # Metres of Web Mercator are shorter on the ground
+    _, south, _, north = grid.bounds_3857
+    stretch = math.cosh((south + north) / 2 / EARTH_RADIUS)
+    assert grid.spacing == pytest.approx(cell_size(CHAMONIX, 100) / stretch, rel=1e-6)
     assert grid.source == "ign_rge_alti"
     assert grid.name == "IGN RGE ALTI"
     assert grid.attribution == IGN_CREDIT
@@ -167,7 +173,7 @@ def test_the_pixels_asked_follow_the_provider(
     servers: FakeServers, monkeypatch: pytest.MonkeyPatch, rows: int, columns: int
 ) -> None:
     ask_ign_for(monkeypatch, rows, columns)
-    servers.ign = sloping_from(CHAMONIX)
+    servers.ign = sloping_from(cells_of(CHAMONIX, 100))
     grid = fetch_either(CHAMONIX, 100)
     (query,) = servers.queries
     assert (query["WIDTH"], query["HEIGHT"]) == (str(100 * columns), str(50 * rows))
@@ -192,7 +198,7 @@ def test_a_cell_of_the_ign_needs_half_of_its_pixels(servers: FakeServers) -> Non
 def test_the_ign_is_asked_by_blocks_of_pixels(
     servers: FakeServers, max_side: int, requests: int
 ) -> None:
-    area = around(6.87, 45.92, 10_000.0, 10_000.0)
+    area = on_cells(around(6.87, 45.92, 10_000.0, 10_000.0), max_side)
     servers.ign = sloping_from(area)
     assert IGN in [provider.source for provider in possible_providers(area, max_side)]
     grid = fetch_either(area, max_side)

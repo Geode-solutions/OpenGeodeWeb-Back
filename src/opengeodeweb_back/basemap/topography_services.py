@@ -75,11 +75,17 @@ GRID_MARGIN_PIXELS = 2
 MAX_SHIFT = 0.1
 # Times the pixels asked. Hesse answers finer ones, the others the very ones asked
 MAX_COARSENING = 1.5
+# Cells on each side which the limits do not count: they are past the area or cross its side, and a
+# provider must not be lost for them
+UNLIMITED_BORDER = 2
 # Of one layer. A few at once: more than for blocks, as they are small files or parts of files
 MAX_TILES = 64
 TILE_WORKERS = 8
 # Files one surface may need, and what may be asked of them: the real ones need far less
 MAX_FILES = 40
+# With the ones only reached by the cells which the limits do not count: for a strip of 40 files,
+# these cells may reach a row on each side
+MAX_FILES_AROUND = 130
 MAX_PARTS = 400
 MAX_PARTS_BYTES = 100_000_000
 # Of a list of files. The real ones have a few surveys of each: up to three for now
@@ -107,10 +113,11 @@ class Connection:
 
 @dataclass(frozen=True)
 class Answer:
-    """Heights a provider can give for the cells covered, not asked yet."""
+    """Heights a provider can give for the cells it covers, not asked yet."""
 
     name: str  # who fails when it does
-    ask: Callable[[], Heights]
+    origin: str  # all that changes the heights of a cell: the address, the layer, the pixels
+    ask: Callable[[Block], Heights]  # of some of the cells covered
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -151,8 +158,16 @@ class Provider(ABC):
 
     @property
     @abstractmethod
+    def address(self) -> str:
+        """An address of its heights, at any place, with what is asked there."""
+
+    @property
     def host(self) -> str:
         """The server asked for the heights, which may not belong to the provider."""
+        return urllib.parse.urlsplit(self.address).netloc
+
+    def _origin(self, *details: object) -> str:
+        return "\n".join(map(str, (self.address, self.missing, *details)))
 
     @abstractmethod
     def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
@@ -162,10 +177,14 @@ class Provider(ABC):
         """The cells it is asked for."""
         return covered_part(self.areas, cells)
 
+    def _limited(self, cells: Cells) -> Block:
+        """The cells its limits count, of the ones it is asked for."""
+        return self.covered(cells).trimmed(UNLIMITED_BORDER)
+
     def can_answer(self, cells: Cells) -> bool:
         """Whether it is offered, and covers enough cells but not too many for it."""
-        covered = self.covered(cells)
-        extent = max(covered.rows, covered.columns) * cells.spacing
+        covered, limited = self.covered(cells), self._limited(cells)
+        extent = max(limited.rows, limited.columns) * cells.spacing
         return (
             self.is_offered
             and min(covered.rows, covered.columns) >= MIN_SIDE
@@ -230,18 +249,19 @@ class CellsProvider(Provider):
 
     @property
     @override
-    def host(self) -> str:
-        return urllib.parse.urlsplit(self.url((0.0, 0.0, 1.0, 1.0), 1, 1)).netloc
+    def address(self) -> str:
+        return self.url((0.0, 0.0, 1.0, 1.0), 1, 1)
 
     @override
     def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
-        yield Answer(self.name, partial(self._heights, cells, self.covered(cells), connection))
+        origin = self._origin(self._pixels_per_cell(cells))
+        yield Answer(self.name, origin, partial(self._heights, cells, connection))
 
     @override
     def can_answer(self, cells: Cells) -> bool:
         return (
             super().can_answer(cells)
-            and len(self._blocks(cells, self.covered(cells))) <= MAX_BLOCKS
+            and self._fewest_blocks(cells, self._limited(cells)) <= MAX_BLOCKS
         )
 
     def _pixels_per_cell(self, cells: Cells) -> tuple[int, int]:
@@ -252,16 +272,28 @@ class CellsProvider(Provider):
         """The cells to ask on each side of blocks of a side."""
         return math.ceil(side * self.border_ratio)
 
-    def _blocks(self, cells: Cells, covered: Block) -> list[Block]:
-        """The cells to ask at once, at most largest_block and largest_pixels wide and high."""
+    def _largest_side(self, cells: Cells, covered: Block) -> int:
+        """The cells to ask at once in each direction, at most largest_pixels with the margin."""
         side = max(covered.rows, covered.columns)
-        if self.largest_block is not None:
-            side = min(side, max(1, math.floor(self.largest_block / cells.spacing)))
         if self.largest_pixels is not None:
             largest = self.largest_pixels // max(self._pixels_per_cell(cells))
             side = min(side, largest)
             while side + 2 * self._margin(side) > largest:
                 side -= 1
+        return side
+
+    def _fewest_blocks(self, cells: Cells, covered: Block) -> int:
+        """How many requests some cells need, were largest_block a whole number of them."""
+        side: float = self._largest_side(cells, covered)
+        if self.largest_block is not None:
+            side = min(side, self.largest_block / cells.spacing)
+        return math.ceil(covered.rows / side) * math.ceil(covered.columns / side)
+
+    def _blocks(self, cells: Cells, covered: Block) -> list[Block]:
+        """The cells to ask at once, at most largest_block and largest_pixels wide and high."""
+        side = self._largest_side(cells, covered)
+        if self.largest_block is not None:
+            side = min(side, max(1, math.floor(self.largest_block / cells.spacing)))
         return [
             Block(covered.top + top, covered.left + left, bottom - top, right - left)
             for top, bottom in _even_parts(covered.rows, side)
@@ -284,7 +316,7 @@ class CellsProvider(Provider):
         heights[valid < MIN_VALID_PIXELS * down * across] = np.nan
         return heights
 
-    def _heights(self, cells: Cells, covered: Block, connection: Connection) -> Heights:
+    def _heights(self, cells: Cells, connection: Connection, covered: Block) -> Heights:
         """The heights of the cells covered, asked by blocks."""
         blocks = self._blocks(cells, covered)
         down, across = per_cell = self._pixels_per_cell(cells)
@@ -361,12 +393,13 @@ class GridProvider(Provider):
 
     @property
     @override
-    def host(self) -> str:
-        return urllib.parse.urlsplit(self.url((0.0, 0.0, 1.0, 1.0), 1, 1)).netloc
+    def address(self) -> str:
+        return self.url((0.0, 0.0, 1.0, 1.0), 1, 1)
 
     @override
     def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
-        yield Answer(self.name, partial(self._heights, cells, self.covered(cells), connection))
+        origin = self._origin(self.pixels_per_side)
+        yield Answer(self.name, origin, partial(self._heights, cells, connection))
 
     def _pixel_sizes(self, cells: Cells, covered: Block) -> list[float]:
         """The width and the height of the pixels to ask, in the CRS of the provider."""
@@ -379,7 +412,7 @@ class GridProvider(Provider):
             sizes.append(size)
         return sizes
 
-    def _heights(self, cells: Cells, covered: Block, connection: Connection) -> Heights:
+    def _heights(self, cells: Cells, connection: Connection, covered: Block) -> Heights:
         """The heights of the cells covered, found at their centres in the grid of the provider."""
         centres = _centres(cells, covered, self.crs)
         pixel = self._pixel_sizes(cells, covered)
@@ -477,22 +510,24 @@ class TileProvider(Provider):
 
     @property
     @override
-    def host(self) -> str:
-        return urllib.parse.urlsplit(self.url(self.layers[0].name, 0, 0, 0)).netloc
+    def address(self) -> str:
+        return self.url(self.layers[0].name, 0, 0, 0)
 
     @override
     def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
         covered = self.covered(cells)
         server = _Server(connection.deadline)
-        for asked in self._layer_tiles(cells, covered):
+        for asked in self._layer_zooms(cells, covered):
             # Seen after each layer, before the next one
             if server.refusal is not None:
                 return
-            ask = partial(self._layer_heights, server, asked, cells.centres_of(covered), connection)
-            yield Answer(f"{self.name} ({asked[0]})", ask)
+            layer, zoom = asked
+            origin = self._origin(self.url(layer, zoom, 0, 0))
+            ask = partial(self._layer_heights, server, asked, cells, connection)
+            yield Answer(f"{self.name} ({layer})", origin, ask)
 
-    def _layer_tiles(self, cells: Cells, covered: Block) -> list[tuple[str, TileRange]]:
-        """The layers to ask, in order, each with its tiles."""
+    def _layer_zooms(self, cells: Cells, covered: Block) -> list[tuple[str, int]]:
+        """The layers to ask, in order, each with its zoom."""
         # The coarsest zoom not coarser than the cells
         wanted = max(0, math.ceil(math.log2(_tile_pixel(0) / cells.size) - ROUNDING))
         # Only the layers whose finest heights are useful: the last one has enough detail otherwise
@@ -503,18 +538,20 @@ class TileProvider(Provider):
             ranges = (_tiles_of(cells, covered, zoom) for zoom in zooms)
             # Up to twice as coarse as wanted, when the area is over too many tiles
             tiles = next(tiles for tiles in ranges if len(tiles.tiles()) <= MAX_TILES)
-            asked.append((layer.name, tiles))
+            asked.append((layer.name, tiles.z))
         return asked
 
     def _layer_heights(
         self,
         server: _Server,
-        asked: tuple[str, TileRange],
-        centres: tuple[Heights, Heights],
+        asked: tuple[str, int],
+        cells: Cells,
         connection: Connection,
+        covered: Block,
     ) -> Heights:
-        """The heights of a layer at some columns and rows of cells."""
-        layer, tiles = asked
+        """The heights of a layer at the centres of the cells covered."""
+        layer, zoom = asked
+        tiles = _tiles_of(cells, covered, zoom)
         side = GSI_TILE_PIXELS
         # NaN in the missing tiles
         mosaic = np.full(
@@ -533,7 +570,7 @@ class TileProvider(Provider):
                 mosaic[top : top + side, left : left + side] = without_missing(
                     heights, self.missing
                 )
-        xs, ys = centres
+        xs, ys = cells.centres_of(covered)
         # In pixels from the north-west corner of the mosaic, whole numbers at their centres
         columns = (xs + HALF_WORLD) / _tile_pixel(tiles.z) - 0.5 - tiles.x_min * side
         rows = (HALF_WORLD - ys) / _tile_pixel(tiles.z) - 0.5 - tiles.y_min * side
@@ -586,15 +623,19 @@ class FilesProvider(Provider, ABC):
 
     @override
     def can_answer(self, cells: Cells) -> bool:
-        return super().can_answer(cells) and len(self._places(cells)) <= MAX_FILES
+        return (
+            super().can_answer(cells)
+            and len(self._places(cells, self._limited(cells))) <= MAX_FILES
+            and len(self._places(cells, self.covered(cells))) <= MAX_FILES_AROUND
+        )
 
     @override
     def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
-        yield Answer(self.name, partial(self._heights, cells, self.covered(cells), connection))
+        origin = self._origin()
+        yield Answer(self.name, origin, partial(self._heights, cells, connection))
 
-    def _places(self, cells: Cells) -> list[_Place]:
-        """The places of the files around the cells covered."""
-        whole = self.covered(cells)
+    def _places(self, cells: Cells, whole: Block) -> list[_Place]:
+        """The places of the files around a block of cells."""
         # The cells on the sides are the outermost ones in the other CRS too
         sides = (
             Block(whole.top, whole.left, 1, whole.columns),
@@ -634,7 +675,7 @@ class FilesProvider(Provider, ABC):
         ):
             raise NotHeightsError
 
-    def _heights(self, cells: Cells, covered: Block, connection: Connection) -> Heights:
+    def _heights(self, cells: Cells, connection: Connection, covered: Block) -> Heights:
         """The heights of the cells covered, found at their centres in the files."""
         centres = _centres(cells, covered, self.crs)
         sides = _cell_sides(cells, covered, self.crs)
@@ -663,7 +704,7 @@ class FilesProvider(Provider, ABC):
             return _OpenFile(url, held, cog.window((left, bottom, right, top), sides))
 
         heights = np.full(len(centres), np.nan)
-        addresses = self._addresses(self._places(cells), server, connection)
+        addresses = self._addresses(self._places(cells, covered), server, connection)
         missing: list[_Place] = []
         if addresses:
             asked = connection.all(opened, list(addresses.items()), TILE_WORKERS)
@@ -725,8 +766,8 @@ class NamedFilesProvider(FilesProvider):
 
     @property
     @override
-    def host(self) -> str:
-        return urllib.parse.urlsplit(self.url(0, 0)).netloc
+    def address(self) -> str:
+        return self.url(0, 0)
 
     @override
     def _addresses(
@@ -748,8 +789,8 @@ class ListedFilesProvider(FilesProvider):
 
     @property
     @override
-    def host(self) -> str:
-        return urllib.parse.urlsplit(self.items((0.0, 0.0, 1.0, 1.0))).netloc
+    def address(self) -> str:
+        return self.url("")
 
     @override
     def _addresses(

@@ -53,7 +53,7 @@
         512,
         1024
       ],
-      "description": "Number of heights on the longest side of the area, as it will be given to the topography route: the providers depend on it."
+      "description": "About the number of heights on the longest side of the area, as it will be given to the topography route: the providers depend on it."
     }
   },
   "required": [

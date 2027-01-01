@@ -34,6 +34,8 @@ from tests.topography_helpers import (
     Ground,
     around,
     cell_centres,
+    cell_size,
+    cells_of,
     fetch_either,
     flat,
     geotiff,
@@ -42,6 +44,7 @@ from tests.topography_helpers import (
     http_error,
     inside,
     mercator,
+    on_cells,
     placed,
     seen,
     slope,
@@ -52,37 +55,46 @@ from tests.topography_helpers import (
 pytestmark = pytest.mark.usefixtures("every_height_provider_offered")
 
 
+@pytest.mark.parametrize("max_side", [100, 128, 1024])
 @pytest.mark.parametrize(
-    ("width", "height", "shape"),
+    ("width", "height"),
     [
-        (10_000.0, 5_000.0, (50, 100)),
-        (5_000.0, 10_000.0, (100, 50)),
-        (10_000.0, 10.0, (2, 100)),
-        # Neither side is a whole number of cells once the other is
-        (10_000.0, 3_340.0, (33, 100)),
-        (10_000.0, 3_360.0, (34, 100)),
+        (10_000.0, 5_000.0),
+        (5_000.0, 10_000.0),
+        # Lower than a cell
+        (10_000.0, 1.0),
+        (10_000.0, 3_340.0),
         # A few metres
-        (4.0, 3.0, (75, 100)),
+        (4.0, 3.0),
     ],
 )
-def test_grid_shape(
-    servers: FakeServers, width: float, height: float, shape: tuple[int, int]
+def test_grid_covers_the_area(
+    servers: FakeServers, width: float, height: float, max_side: int
 ) -> None:
     servers.second = flat(7.0)
     asked = around(-0.12, 51.5, width, height)
-    grid = fetch_either(asked, 100)
+    grid = fetch_either(asked, max_side)
 
-    assert grid.heights.shape == shape
+    size = cell_size(asked, max_side)
     x_min, y_min, x_max, y_max = grid.bounds_3857
-    # Square cells covering the whole area, around the same centre
-    assert (x_max - x_min) / shape[1] == pytest.approx((y_max - y_min) / shape[0])
-    tolerance = 1e-6
-    assert x_min <= asked[0] + tolerance
-    assert y_min <= asked[1] + tolerance
-    assert x_max >= asked[2] - tolerance
-    assert y_max >= asked[3] - tolerance
-    assert x_min + x_max == pytest.approx(asked[0] + asked[2])
-    assert y_min + y_max == pytest.approx(asked[1] + asked[3])
+    rows, columns = grid.heights.shape
+    assert x_max - x_min == pytest.approx(columns * size)
+    assert y_max - y_min == pytest.approx(rows * size)
+    # On the same grid for any area
+    for side in grid.bounds_3857:
+        assert side / size == pytest.approx(round(side / size), abs=1e-4)
+    # The surface goes through the centres: over the whole area, and past it by less than a cell
+    half, tolerance = size / 2, 1e-6
+    for past in (
+        asked[0] - (x_min + half),
+        asked[1] - (y_min + half),
+        x_max - half - asked[2],
+        y_max - half - asked[3],
+    ):
+        assert -tolerance <= past < size
+    # The nearest step: about the number of cells asked
+    assert 2**-0.25 <= size / (max(width, height) / max_side) <= 2**0.25
+    assert min(rows, columns) >= 2
 
 
 FRANCE = (-5.5, 41.2, 9.7, 51.2)
@@ -165,11 +177,11 @@ def test_the_wider_request_stays_in_the_box(
 
 def test_stacked_boxes_are_asked_together(answering: Answering) -> None:
     # Across the eastern side of the southern box and the southern side of the next one
-    area = around(12.88, 62.0, 20_000.0, 20_000.0)
+    area = on_cells(around(12.88, 62.0, 20_000.0, 20_000.0), 50)
     ground = sloping_from(area)
     asked = answering(lambda url: placed(url, geotiff(seen(ground, url) + 1.0)))
     grid = fetch_heights(area, 50, ["kartverket_nhm"])
-    assert [grid_asked(url)[0] for url in asked] == [pytest.approx(area)]
+    assert [grid_asked(url)[0] for url in asked] == [pytest.approx(cells_of(area, 50))]
     assert grid.heights == pytest.approx(ground(*cell_centres(grid)) + 1.0, abs=1e-2)
 
 
@@ -183,15 +195,21 @@ def test_the_limits_apply_to_the_cells_asked(answering: Answering) -> None:
     assert len(asked) == 1
 
 
-@pytest.mark.parametrize(("cells", "listed"), [(1.5, False), (2.5, True)])
+@pytest.mark.parametrize(("cells", "listed"), [(1, False), (2, True)])
 def test_under_two_cells_in_the_box_skips_the_provider(
-    servers: FakeServers, cells: float, *, listed: bool
+    servers: FakeServers, cells: int, *, listed: bool
 ) -> None:
     servers.ign = flat(1.0)
-    # 1024 cells of 10 m, the last ones in the box of France
+    # 1024 cells of about 10 m, the last ones wholly in the box of France
     x, y, _, _ = around(-5.5, 47.0, 0.0, 0.0)
-    east = x + cells * 10.0
-    area = (east - 10_240.0, y, east, y + 10_240.0)
+    size = cell_size((0.0, 0.0, 10_240.0, 10_240.0), 1024)
+    east, south = math.ceil(x / size) + cells, round(y / size)
+    area = (
+        (east - 1023.499) * size,
+        (south + 0.501) * size,
+        (east - 0.501) * size,
+        (south + 1023.499) * size,
+    )
     assert (IGN in [provider.source for provider in possible_providers(area, 1024)]) is listed
     if listed:
         assert np.count_nonzero(~np.isnan(fetch_heights(area, 1024, [IGN]).heights)) == 2 * 1024
@@ -258,6 +276,37 @@ def test_every_listed_provider_is_contacted_and_no_other(
     assert list(dict.fromkeys(contacted)) == [provider.host for provider in listed]
 
 
+# Close to the limits of each provider: a place, then the width and the height on the ground
+AT_THE_LIMITS = [
+    ("nrw_dgm", (8.3, 51.5), 19_990.0, 19_990.0),
+    ("nrw_dgm", (8.3, 51.5), 19_990.0, 200.0),
+    ("mv_dgm", (12.5, 53.8), 19_990.0, 19_990.0),
+    ("brandenburg_dgm1", (13.5, 52.5), 19_990.0, 19_990.0),
+    ("bw_dgm1", (9.0, 48.5), 19_990.0, 19_990.0),
+    ("he_dgm1", (9.0, 50.5), 49_990.0, 49_990.0),
+    # 4 x 4 blocks of 5 km, then 16 x 1
+    ("gugik_nmt", (20.0, 52.0), 19_950.0, 19_950.0),
+    ("gugik_nmt", (20.0, 52.0), 79_500.0, 4_950.0),
+    ("gugik_nmt", (20.0, 52.0), 4_950.0, 79_500.0),
+    # At most 6 x 6 files of 1 km, wherever they start, then 20 x 2
+    ("swissalti3d", (8.0, 46.9), 4_800.0, 4_800.0),
+    ("swissalti3d", (8.0, 46.9), 17_500.0, 100.0),
+]
+
+
+@pytest.mark.parametrize("max_side", [128, 256, 512, 1024])
+@pytest.mark.parametrize(("source", "place", "width", "height"), AT_THE_LIMITS, ids=str)
+def test_the_cells_around_an_area_lose_no_provider(
+    source: str, place: tuple[float, float], width: float, height: float, max_side: int
+) -> None:
+    across, up = (ground_side(place[1], side) for side in (width, height))
+    x_min, y_min, x_max, y_max = around(*place, across, up)
+    # Wherever the area starts in the fixed grid
+    for shift in range(0, 1_000, 90):
+        area = (x_min + shift, y_min + 2 * shift, x_max + shift, y_max + 2 * shift)
+        assert source in [provider.source for provider in possible_providers(area, max_side)]
+
+
 def test_the_grid_asked_decides_which_providers_are_listed() -> None:
     # A strip of 300 m in the box of France: two cells of the finest grid, less than one of 128
     strip = (-715_000.0, 6_000_000.0, EARTH_RADIUS * math.radians(-5.5) + 300.0, 6_050_000.0)
@@ -286,8 +335,10 @@ def test_the_margin_reaches_no_other_box(
 
     ((left, _, right, _), _, _) = grid_asked(asked[0])
     assert left < area[0]
-    # Two cells of 50 m reach the side of the box
-    assert right == pytest.approx(area[2] + 100.0)
+    # To the last whole cell in the box
+    size = cell_size(area, 100)
+    assert right == pytest.approx(math.floor((area[2] + 100.0) / size) * size)
+    assert right > area[2]
 
 
 @pytest.mark.parametrize(

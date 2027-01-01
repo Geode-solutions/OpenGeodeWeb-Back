@@ -9,6 +9,7 @@ from typing import Any
 
 # Local application imports
 from opengeodeweb_back import geode_functions
+from opengeodeweb_back.basemap.basemap_files import write_whole
 
 # In the data folder: only topographies have one
 TOPOGRAPHY_FILE = "topography.json"
@@ -26,7 +27,7 @@ def _read(data_id: str) -> dict[str, Any]:
 
 
 def _write(data_id: str, about: dict[str, Any]) -> None:
-    _file(data_id).write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
+    write_whole(_file(data_id), json.dumps(about, ensure_ascii=False).encode())
 
 
 def save_online(data_id: str, about: dict[str, Any]) -> None:

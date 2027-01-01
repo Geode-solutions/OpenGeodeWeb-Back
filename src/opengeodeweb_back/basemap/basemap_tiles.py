@@ -7,9 +7,7 @@ import http.client
 import io
 import logging
 import math
-import os
 import ssl
-import tempfile
 import threading
 import time
 import urllib.error
@@ -27,6 +25,7 @@ from PIL import Image, ImageChops
 
 # Local application imports
 from opengeodeweb_back import geode_functions
+from opengeodeweb_back.basemap.basemap_files import cache_folder, write_cache
 from opengeodeweb_back.basemap.basemap_providers import (
     SOURCES,
     TILE_SIZE,
@@ -240,11 +239,6 @@ def tile_bbox(source: str, z: int, x: int, y: int) -> str:
     return ",".join(str(value) for value in lon_lat)
 
 
-def _cache_folder() -> Path:
-    default = Path(tempfile.gettempdir()) / "opengeodeweb_basemap_cache"
-    return Path(os.environ.get("BASEMAP_CACHE_FOLDER", str(default)))
-
-
 def _is_image(content: bytes) -> bool:
     # Error pages come back as HTTP 200 with a text body
     return content.startswith((PNG_SIGNATURE, b"\xff\xd8"))
@@ -257,23 +251,6 @@ def _read_cache(cached: Path) -> bytes | None:
         return None
     # A file broken by a crash or a disk error is downloaded again
     return content if content == MISSING_TILE or _is_image(content) else None
-
-
-def _write_cache(cached: Path, content: bytes) -> None:
-    # Best effort: a tile that cannot be cached is still used
-    try:
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(dir=cached.parent, prefix=f".{cached.name}.")
-    except OSError:
-        return
-    try:
-        with os.fdopen(descriptor, "wb") as file:
-            file.write(content)
-        # Atomic: a concurrent build never reads a half-written tile
-        Path(temporary).replace(cached)
-    except OSError:
-        with contextlib.suppress(OSError):
-            Path(temporary).unlink()
 
 
 def is_empty(content: bytes, empty_tile: str) -> bool:
@@ -332,7 +309,7 @@ def _download_tile(source: str, url: str, cached: Path) -> bytes | None:
             # network error, asking again would give the same answer
             if error.code == HTTPStatus.NOT_FOUND:
                 BREAKER.succeeded(source)
-                _write_cache(cached, MISSING_TILE)
+                write_cache(cached, MISSING_TILE)
                 return None
             BREAKER.failed(source, f"HTTP {error.code}")
             raise SourceFailedError(source) from error
@@ -346,7 +323,7 @@ def _fetch_tile(source: str, z: int, x: int, y: int, bbox: str) -> bytes | None:
     # The template hash keeps tiles of an overridden URL apart
     template = url_template(source)
     template_hash = hashlib.sha256(template.encode()).hexdigest()[:12]
-    cached = _cache_folder() / source / template_hash / str(z) / str(x) / str(y)
+    cached = cache_folder() / source / template_hash / str(z) / str(x) / str(y)
     cached_content = _read_cache(cached)
     if cached_content is not None:
         return None if cached_content == MISSING_TILE else cached_content
@@ -363,9 +340,9 @@ def _fetch_tile(source: str, z: int, x: int, y: int, bbox: str) -> bytes | None:
     BREAKER.succeeded(source)
     # Where a server has no data it may send a plain tile instead of a 404: missing as well
     if is_empty(content, SOURCES[source].empty_tile):
-        _write_cache(cached, MISSING_TILE)
+        write_cache(cached, MISSING_TILE)
         return None
-    _write_cache(cached, content)
+    write_cache(cached, content)
     return content
 
 

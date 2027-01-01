@@ -78,7 +78,7 @@
               512,
               1024
             ],
-            "description": "Number of heights on the longest side of the area, as it will be given to the topography route: the providers depend on it."
+            "description": "About the number of heights on the longest side of the area, as it will be given to the topography route: the providers depend on it."
           }
         },
         "required": [
@@ -270,7 +270,7 @@
               1024
             ],
             "default": 512,
-            "description": "Number of heights on the longest side of the area."
+            "description": "About the number of heights on the longest side of the area, within a fifth: the heights are on a fixed grid, whose nearest spacing is taken."
           },
           "sources": {
             "type": "array",
@@ -447,7 +447,7 @@
             },
             "spacing": {
               "type": "number",
-              "description": "Distance on the ground between two heights, in metres, at the centre of the area."
+              "description": "Distance on the ground between two heights of the surface, in metres, at the centre of the area."
             }
           },
           "required": [

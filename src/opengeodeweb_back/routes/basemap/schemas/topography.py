@@ -54,7 +54,9 @@ class Topography(DataClassJsonMixin):
     width or a height always gets it.
     """
     max_side: int | None = None
-    """Number of heights on the longest side of the area."""
+    """About the number of heights on the longest side of the area, within a fifth: the heights
+    are on a fixed grid, whose nearest spacing is taken.
+    """
 
 
 @dataclass
@@ -99,8 +101,9 @@ class TopographyResponse(DataClassJsonMixin):
     """The provider the heights come from, always a single one."""
 
     spacing: float
-    """Distance on the ground between two heights, in metres, at the centre of the area."""
-
+    """Distance on the ground between two heights of the surface, in metres, at the centre of
+    the area.
+    """
     viewer_object_type: ViewerObjectType
     """Kind of object the viewer draws: a mesh."""
 

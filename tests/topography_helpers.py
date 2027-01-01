@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # Standard library imports
 import math
+import shutil
 import struct
 import urllib.error
 import urllib.parse
@@ -19,7 +20,8 @@ from opengeodeweb_back.basemap import (
     topography_providers,
     topography_sources,
 )
-from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS
+from opengeodeweb_back.basemap.basemap_files import cache_folder
+from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS, HALF_WORLD
 from opengeodeweb_back.basemap.topography_sources import (
     fetch_heights,
 )
@@ -45,11 +47,46 @@ def around(longitude: float, latitude: float, width: float, height: float) -> Bo
     return (x - width / 2, y - height / 2, x + width / 2, y + height / 2)
 
 
+def cell_size(bounds: Bounds, max_side: int) -> float:
+    """The size of the cells of an area: a pixel of the map of the world in a tile of 256, divided
+    by the nearest power of the square root of two."""
+    largest = 2 * HALF_WORLD / 256
+    wanted = max(bounds[2] - bounds[0], bounds[3] - bounds[1]) / max_side
+    return float(largest / math.sqrt(2) ** round(2 * math.log2(largest / wanted)))
+
+
+def on_cells(bounds: Bounds, max_side: int) -> Bounds:
+    """About the same area, which gets exactly max_side cells on its longest side.
+
+    Its sides are just inside the centres of its outermost cells: the area of these cells is the one
+    of cells_of.
+    """
+    size = cell_size(bounds, max_side)
+    lows, highs = np.array(bounds[:2]), np.array(bounds[2:])
+    cells = np.round((highs - lows) / (highs - lows).max() * max_side)
+    first = np.round((lows + highs) / 2 / size - cells / 2)
+    x_min, y_min = ((first + 0.501) * size).tolist()
+    x_max, y_max = ((first + cells - 0.501) * size).tolist()
+    return (x_min, y_min, x_max, y_max)
+
+
+def cells_of(area: Bounds, max_side: int) -> Bounds:
+    """The sides of the cells of an area of on_cells."""
+    border = 0.501 * cell_size(area, max_side)
+    return (area[0] - border, area[1] - border, area[2] + border, area[3] + border)
+
+
+def forget_heights() -> None:
+    """Removes the heights kept on the computer: they are asked again."""
+    shutil.rmtree(cache_folder(), ignore_errors=True)
+
+
 def fetch_either(bounds: Bounds, max_side: int) -> topography_sources.HeightGrid:
     return fetch_heights(bounds, max_side, [IGN, SECOND])
 
 
-CHAMONIX = around(6.87, 45.92, 10_000.0, 5_000.0)
+# 50 x 100 cells
+CHAMONIX = on_cells(around(6.87, 45.92, 10_000.0, 5_000.0), 100)
 
 
 def http_error(code: int) -> urllib.error.HTTPError:
@@ -338,11 +375,11 @@ SERVICES = [
 ]
 
 
-def place_of(source: str, side: float = 4_000.0) -> Bounds:
-    """An area of a source, its side in metres on the ground."""
+def place_of(source: str, side: float = 4_000.0, cells: int = 50) -> Bounds:
+    """An area of a source, its side about in metres on the ground, exactly in cells."""
     (longitude, latitude) = next(item.place for item in SERVICES if item.source == source)
     stretched = side / math.cos(math.radians(latitude))
-    return around(longitude, latitude, stretched, stretched)
+    return on_cells(around(longitude, latitude, stretched, stretched), cells)
 
 
 def grid_asked(url: str) -> tuple[Bounds, int, int]:
@@ -387,6 +424,7 @@ def heights_with(
         return placed(url, geotiff(pixels))
 
     answering(answer)
+    forget_heights()
     return fetch_heights(place_of(source), 50, [source]).heights
 
 
@@ -473,11 +511,11 @@ OWN_GRIDS = [
 JAPAN = "gsi_dem"
 
 
-def own_area(service: OwnGrid, side: float = 4_000.0) -> Bounds:
-    """An area of a service, its side in metres on the ground."""
+def own_area(service: OwnGrid, side: float = 4_000.0, cells: int = 50) -> Bounds:
+    """An area of a service, its side about in metres on the ground, exactly in cells."""
     longitude, latitude = service.place
     stretched = ground_side(latitude, side)
-    return around(longitude, latitude, stretched, stretched)
+    return on_cells(around(longitude, latitude, stretched, stretched), cells)
 
 
 def converted(service: OwnGrid, x: float, y: float) -> tuple[float, float]:

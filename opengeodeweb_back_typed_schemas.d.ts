@@ -19,8 +19,8 @@ export interface BasemapTopographyProvidersParams {
      */
     margin?:  boolean;
     /**
-     * Number of heights on the longest side of the area, as it will be given to the topography
-     * route: the providers depend on it.
+     * About the number of heights on the longest side of the area, as it will be given to the
+     * topography route: the providers depend on it.
      */
     max_side: number;
 }
@@ -116,7 +116,11 @@ export interface BasemapTopographyParams {
      * width or a height always gets it.
      */
     margin?:   boolean;
-    max_side?: number; // Number of heights on the longest side of the area.
+    /**
+     * About the number of heights on the longest side of the area, within a fifth: the heights
+     * are on a fixed grid, whose nearest spacing is taken.
+     */
+    max_side?: number;
     /**
      * The providers the user agreed to send the area to: no other one is contacted. Their order
      * has no effect.
@@ -160,7 +164,11 @@ export interface BasemapTopographyResponse {
     native_file:            string; // Name of the native file of the surface.
     nb_vertices?:           number; // Number of vertices of the surface.
     source:                 string; // The provider the heights come from, always a single one.
-    spacing:                number; // Distance on the ground between two heights, in metres, at the centre of the area.
+    /**
+     * Distance on the ground between two heights of the surface, in metres, at the centre of
+     * the area.
+     */
+    spacing:                number;
     viewable_file?:         string; // Name of the file the viewer draws.
     viewer_object_type:     ViewerObjectType; // Kind of object the viewer draws: a mesh.
 }

@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 # Local application imports
-from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS
+from opengeodeweb_back.basemap.basemap_providers import TILE_SIZE
+from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS, HALF_WORLD
 
 if TYPE_CHECKING:
     from opengeodeweb_back.basemap.topography_formats import Bounds, Heights
@@ -22,6 +23,10 @@ HIGHEST_HEIGHT = 9_000.0
 MIN_SIDE = 2
 # Part of a cell
 ROUNDING = 1e-6
+# The cells of step 0 are the pixels of the map of the world in one tile. They are half as large
+# every second step, as the pixels of the next zoom
+LARGEST_CELL = 2 * HALF_WORLD / TILE_SIZE
+STEPS_PER_ZOOM = 2
 
 
 @dataclass(frozen=True)
@@ -47,6 +52,21 @@ class Block:
         right = min(self.left + self.columns, limits.left + limits.columns)
         return Block(top, left, bottom - top, right - left)
 
+    def at_least(self, side: int, limits: Block) -> Block:
+        """Widened to some rows and columns, as far as the limits allow."""
+        rows = max(self.rows, min(side, limits.rows))
+        columns = max(self.columns, min(side, limits.columns))
+        top = min(self.top, limits.top + limits.rows - rows)
+        left = min(self.left, limits.left + limits.columns - columns)
+        return Block(top, left, rows, columns)
+
+    def trimmed(self, border: int) -> Block:
+        """Without its outermost cells, but at least one is left in each direction."""
+        down, across = (max(0, min(border, (side - 1) // 2)) for side in (self.rows, self.columns))
+        return Block(
+            self.top + down, self.left + across, self.rows - 2 * down, self.columns - 2 * across
+        )
+
     def inside(self, outer: Block) -> tuple[slice, slice]:
         """Its rows and columns in an array of the cells of outer."""
         top, left = self.top - outer.top, self.left - outer.left
@@ -57,39 +77,49 @@ class Block:
         return min(self.rows, self.columns) <= 0
 
 
+def _size_of(step: int) -> float:
+    return float(LARGEST_CELL / 2 ** (step / STEPS_PER_ZOOM))
+
+
 @dataclass(frozen=True)
 class Cells:
-    """The square Web Mercator cells covering an area."""
+    """Some cells of a fixed grid of squares, the same for any area.
 
-    bounds_3857: Bounds
-    rows: int
-    columns: int
+    The columns are counted eastward and the rows southward, from the point 0, 0 of Web Mercator.
+    """
+
+    step: int
+    whole: Block
 
     @property
     def size(self) -> float:
-        return (self.bounds_3857[2] - self.bounds_3857[0]) / self.columns
+        """In metres of Web Mercator."""
+        return _size_of(self.step)
+
+    @property
+    def bounds_3857(self) -> Bounds:
+        return self.bounds_of(self.whole)
 
     @property
     def spacing(self) -> float:
         # Web Mercator stretches the ground by 1 / cos(latitude) = cosh(y / R)
-        centre_y = (self.bounds_3857[1] + self.bounds_3857[3]) / 2
+        centre_y = -(self.whole.top + self.whole.rows / 2) * self.size
         return self.size / math.cosh(centre_y / EARTH_RADIUS)
 
-    @property
-    def whole(self) -> Block:
-        return Block(0, 0, self.rows, self.columns)
-
     def bounds_of(self, block: Block) -> Bounds:
-        x_min, _, _, y_max = self.bounds_3857
-        left, top = x_min + block.left * self.size, y_max - block.top * self.size
-        return (left, top - block.rows * self.size, left + block.columns * self.size, top)
+        # From 0.0: no -0.0 in the requests
+        return (
+            block.left * self.size,
+            0.0 - (block.top + block.rows) * self.size,
+            (block.left + block.columns) * self.size,
+            0.0 - block.top * self.size,
+        )
 
     def centres_of(self, block: Block) -> tuple[Heights, Heights]:
         """One x per column and one y per row, the north row first."""
-        x_min, _, _, y_max = self.bounds_3857
         return (
-            x_min + (block.left + np.arange(block.columns) + 0.5) * self.size,
-            y_max - (block.top + np.arange(block.rows) + 0.5) * self.size,
+            (block.left + np.arange(block.columns) + 0.5) * self.size,
+            -(block.top + np.arange(block.rows) + 0.5) * self.size,
         )
 
 
@@ -101,29 +131,29 @@ def _mercator_y(latitude: float) -> float:
     return EARTH_RADIUS * math.asinh(math.tan(math.radians(latitude)))
 
 
-def square_cells(bounds_3857: Bounds, max_side: int) -> Cells:
+def cells_around(bounds_3857: Bounds, max_side: int) -> Cells:
+    """The cells of an area, about max_side on its longest side, of the nearest size there is.
+
+    The surface through their centres covers the area, and goes past it by less than a cell.
+    """
     x_min, y_min, x_max, y_max = bounds_3857
-    width, height = x_max - x_min, y_max - y_min
-    longest = max(width, height)
-    columns = max(MIN_SIDE, round(width / longest * max_side))
-    rows = max(MIN_SIDE, round(height / longest * max_side))
-    # The larger of both: the whole cells never cover less than the area
-    size = max(width / columns, height / rows)
-    x, y = (x_min + x_max) / 2, (y_min + y_max) / 2
-    half_width, half_height = columns * size / 2, rows * size / 2
-    return Cells((x - half_width, y - half_height, x + half_width, y + half_height), rows, columns)
+    wanted = max(x_max - x_min, y_max - y_min) / max_side
+    step = round(STEPS_PER_ZOOM * math.log2(LARGEST_CELL / wanted))
+    size = _size_of(step)
+    left, right = math.floor(x_min / size - 0.5), math.ceil(x_max / size - 0.5)
+    top, bottom = math.floor(-y_max / size - 0.5), math.ceil(-y_min / size - 0.5)
+    return Cells(step, Block(top, left, bottom - top + 1, right - left + 1))
 
 
 def boxes(areas: tuple[Bounds, ...], cells: Cells) -> list[Block]:
     """The cells wholly in each box in degrees, the ones outside the area included."""
-    x_min, _, _, y_max = cells.bounds_3857
     found = []
     for west, south, east, north in areas:
         # A cell on the side of the box may be just outside by rounding
-        left = math.ceil((_mercator_x(west) - x_min) / cells.size - ROUNDING)
-        right = math.floor((_mercator_x(east) - x_min) / cells.size + ROUNDING)
-        top = math.ceil((y_max - _mercator_y(north)) / cells.size - ROUNDING)
-        bottom = math.floor((y_max - _mercator_y(south)) / cells.size + ROUNDING)
+        left = math.ceil(_mercator_x(west) / cells.size - ROUNDING)
+        right = math.floor(_mercator_x(east) / cells.size + ROUNDING)
+        top = math.ceil(-_mercator_y(north) / cells.size - ROUNDING)
+        bottom = math.floor(-_mercator_y(south) / cells.size + ROUNDING)
         found.append(Block(top, left, bottom - top, right - left))
     return found
 

@@ -27,9 +27,10 @@ from opengeodeweb_back.basemap.basemap_tiles import (
     SSL_CONTEXT,
 )
 from opengeodeweb_back.basemap.topography_formats import NotHeightsError
-from opengeodeweb_back.basemap.topography_grid import square_cells
+from opengeodeweb_back.basemap.topography_grid import cells_around
 from opengeodeweb_back.basemap.topography_providers import NATIONAL_PROVIDERS
 from opengeodeweb_back.basemap.topography_services import Connection
+from opengeodeweb_back.basemap.topography_store import kept_heights
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator
@@ -37,7 +38,7 @@ if TYPE_CHECKING:
     from typing import IO
 
     from opengeodeweb_back.basemap.topography_formats import Bounds, Heights
-    from opengeodeweb_back.basemap.topography_grid import Cells
+    from opengeodeweb_back.basemap.topography_grid import Block, Cells
     from opengeodeweb_back.basemap.topography_services import Answer, Provider
 
 logger = logging.getLogger(__name__)
@@ -147,7 +148,7 @@ def _providers_of(cells: Cells) -> list[Provider]:
 
 def possible_providers(bounds_3857: Bounds, max_side: int) -> list[Provider]:
     """The providers fetch_heights may contact for the same grid, the preferred first."""
-    return _providers_of(square_cells(bounds_3857, max_side))
+    return _providers_of(cells_around(bounds_3857, max_side))
 
 
 def _is_complete(heights: Heights) -> bool:
@@ -204,10 +205,10 @@ def _best_answer[Source](
     return best
 
 
-def _ask(answer: Answer) -> Heights:
+def _ask(answer: Answer, source: str, cells: Cells, covered: Block) -> Heights:
     try:
         with _failure_of(answer.name):
-            return answer.ask()
+            return kept_heights(source, answer, cells, covered)
     except TopographyFailedError as error:
         logger.warning("%s", error)
         raise
@@ -218,30 +219,31 @@ def _provider_heights(provider: Provider, cells: Cells, connection: Connection) 
 
     Raises TopographyFailedError when it fails, even for one block.
     """
+    covered = provider.covered(cells)
     best = _best_answer(
         (
-            (answer.name, functools.partial(_ask, answer))
+            (answer.name, functools.partial(_ask, answer, provider.source, cells, covered))
             for answer in provider.answers(cells, connection)
         ),
         connection.deadline,
     )
-    heights = np.full((cells.rows, cells.columns), np.nan)
+    heights = np.full((cells.whole.rows, cells.whole.columns), np.nan)
     if best is not None:
-        heights[provider.covered(cells).inside(cells.whole)] = best[1]
+        heights[covered.inside(cells.whole)] = best[1]
     return heights
 
 
 def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) -> HeightGrid:
-    """The ground heights of an area, max_side cells on its longest side.
+    """The ground heights of an area, about max_side cells on its longest side.
 
     The area needs a width and a height. Only the offered providers named in sources are
-    contacted.
+    contacted, for the heights not kept on the computer yet.
     From the first provider having them, except in small holes, else from the one having the
     most, NaN where it has none. Sources are never mixed.
     Raises TopographyFailedError when a provider failed and no other has heights, and
     NoTopographyError when none has any.
     """
-    cells = square_cells(bounds_3857, max_side)
+    cells = cells_around(bounds_3857, max_side)
     deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
     connection = Connection(download, download_range, deadline)
     best = _best_answer(
