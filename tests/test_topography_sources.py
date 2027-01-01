@@ -68,6 +68,10 @@ from tests.topography_helpers import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from opengeodeweb_back.basemap.topography_grid import Cells
+    from opengeodeweb_back.basemap.topography_services import Connection, Provider
+    from opengeodeweb_back.basemap.topography_store import Found
+
 # The requests and the decoding are tested whatever the licence of each entry
 pytestmark = pytest.mark.usefixtures("every_height_provider_offered")
 
@@ -344,7 +348,47 @@ def test_a_partial_answer_is_used_at_the_deadline(
     hanging_host.append(SECOND_HOST)
     servers.ign = with_gap(1000.0, np.s_[:, :10])
     servers.second = flat(7.0)
-    assert fetch_either(CHAMONIX, 100).source == IGN
+    grid = fetch_either(CHAMONIX, 100)
+    assert (grid.source, grid.failed_sources) == (IGN, (SECOND,))
+
+
+def test_a_source_not_asked_in_time_is_told(
+    servers: FakeServers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    servers.ign = with_gap(1000.0, np.s_[:, :10])
+    ask = vars(topography_sources)["_provider_heights"]
+    now = time.monotonic
+
+    def late(provider: Provider, cells: Cells, connection: Connection) -> Found:
+        found: Found = ask(provider, cells, connection)
+        monkeypatch.setattr(time, "monotonic", lambda: now() + 1_000.0)
+        return found
+
+    monkeypatch.setattr(topography_sources, "_provider_heights", late)
+    assert fetch_either(CHAMONIX, 100).failed_sources == (SECOND,)
+    assert servers.hosts == [IGN_HOST]
+
+
+@pytest.mark.parametrize(
+    ("ign", "second", "source", "failed"),
+    [
+        (http_error(503), flat(7.0), SECOND, (IGN,)),
+        (with_gap(1000.0, np.s_[:, :10]), TimeoutError(), IGN, (SECOND,)),
+        (with_gap(1000.0, np.s_[:, :10]), flat(math.nan), IGN, ()),
+        # Not asked, as it is not needed
+        (flat(1000.0), http_error(503), IGN, ()),
+    ],
+)
+def test_the_sources_that_failed_are_told(
+    servers: FakeServers,
+    ign: Ground | Exception,
+    second: Ground | Exception,
+    source: str,
+    failed: tuple[str, ...],
+) -> None:
+    servers.ign, servers.second = ign, second
+    grid = fetch_either(CHAMONIX, 100)
+    assert (grid.source, grid.failed_sources) == (source, failed)
 
 
 def test_outside_france_ign_is_not_asked(servers: FakeServers) -> None:

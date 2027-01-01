@@ -239,7 +239,9 @@ def topography(params: schemas.Topography) -> schemas.TopographyResponse:
     }
     response = utils_functions.generate_files_from_object(surface)
     _save_topography(response["id"], about)
-    return schemas.TopographyResponse.from_dict(response | about)
+    # Of this answer only: it is not kept with the surface
+    failed = {"failed_sources": list(grid.failed_sources)}
+    return schemas.TopographyResponse.from_dict(response | about | failed)
 
 
 @typed_route(routes, schemas.topography_add_route)

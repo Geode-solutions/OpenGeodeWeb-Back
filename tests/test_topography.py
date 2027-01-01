@@ -254,6 +254,18 @@ def test_topography_gives_the_missing_share(client: FlaskClient, heights: FakeHe
     assert (about["missing"], about["licence"]) == (0.25, LICENCE)
 
 
+def test_topography_tells_the_sources_that_failed(
+    client: FlaskClient, heights: FakeHeights
+) -> None:
+    assert ask(client).get_json()["failed_sources"] == []
+    heights.answer = dataclasses.replace(height_grid(SLOPE), failed_sources=("ingv_tinitaly",))
+    body = ask(client).get_json()
+    assert body["failed_sources"] == ["ingv_tinitaly"]
+    with client.application.app_context():
+        kept = Path(geode_functions.data_file_path(body["id"], "topography.json"))
+        assert "failed_sources" not in kept.read_text(encoding="utf-8")
+
+
 def test_topography_without_margin(client: FlaskClient, heights: FakeHeights) -> None:
     assert ask(client, margin=False, max_side=128).status_code == 200
     assert heights.asked == [(basemap_mesh.bounds_to_3857(CHAMONIX, LAMBERT), 128)]

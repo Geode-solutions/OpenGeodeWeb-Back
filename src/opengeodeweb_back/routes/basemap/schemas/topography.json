@@ -143,6 +143,14 @@
         "maximum": 1,
         "description": "Share of the heights asked that the provider does not have, from 0 to 1: the surface has holes there."
       },
+      "failed_sources": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "The id of a provider, as in sources."
+        },
+        "description": "The providers asked that gave no answer, or not in time, even for a part of their heights: they may have some that the surface lacks. Those not asked, as the heights were already complete, are left out."
+      },
       "height_reference": {
         "type": "string",
         "description": "What the heights are measured from."
@@ -169,6 +177,7 @@
       "attribution",
       "licence",
       "missing",
+      "failed_sources",
       "height_reference",
       "spacing",
       "finest_spacing"

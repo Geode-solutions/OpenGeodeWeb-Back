@@ -72,6 +72,8 @@ class HeightGrid:
     licence: str  # its name, then its address
     spacing: float  # ground metres between points, at the centre latitude
     finest_spacing: float  # the closest ones of the provider there
+    # The ones asked that gave no answer, or not in time, even for a part of them
+    failed_sources: tuple[str, ...] = ()
 
     @property
     def missing(self) -> float:
@@ -190,34 +192,40 @@ def _failure_of(name: str) -> Iterator[None]:
 
 def _best_answer[Source](
     answers: Iterable[tuple[Source, Callable[[], Found]]], deadline: float
-) -> tuple[Source, Found] | None:
+) -> tuple[tuple[Source, Found] | None, list[Source]]:
     """The first complete answer, else the one with the largest part of its heights, never a mix.
 
     A part and not a number: the providers do not all have the same cells.
 
-    None when all answered without any height. Raises TopographyFailedError when none has any and
-    one failed.
+    None when all answered without any height. Then the sources that gave no answer, or not a whole
+    one: those left at the deadline too, but not those after a complete answer.
+    Raises TopographyFailedError when none has any height and one failed.
     """
+    failed: list[Source] = []
     failure: TopographyFailedError | None = None
     best: tuple[Source, Found] | None = None
     most = 0.0
     for source, ask in answers:
         if time.monotonic() >= deadline:
             failure = failure or TopographyFailedError("The services are too slow")
-            break
+            failed.append(source)
+            continue
         try:
             answered = ask()
         except TopographyFailedError as error:
             failure = error
+            failed.append(source)
             continue
         if _is_complete(answered.heights):
-            return source, answered
+            return (source, answered), failed
+        if answered.may_have_more:
+            failed.append(source)
         found = float(np.mean(~np.isnan(answered.heights)))
         if found > most:
             best, most = (source, answered), found
     if best is None and failure is not None:
         raise failure
-    return best
+    return best, failed
 
 
 def _ask(answer: Answer, source: str, cells: Cells, covered: Block) -> Found:
@@ -235,7 +243,7 @@ def _provider_heights(provider: Provider, cells: Cells, connection: Connection) 
     Raises TopographyFailedError when it fails, even for one block.
     """
     covered = provider.covered(cells)
-    best = _best_answer(
+    best, failed = _best_answer(
         (
             (answer.name, functools.partial(_ask, answer, provider.source, cells, covered))
             for answer in provider.answers(cells, connection)
@@ -246,7 +254,7 @@ def _provider_heights(provider: Provider, cells: Cells, connection: Connection) 
     if best is None:
         return Found(heights, today())
     heights[covered.inside(cells.whole)] = best[1].heights
-    return Found(heights, best[1].downloaded)
+    return Found(heights, best[1].downloaded, may_have_more=bool(failed))
 
 
 def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Sequence[str]) -> HeightGrid:
@@ -264,7 +272,7 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Sequence[str]) ->
     connection = Connection(download, download_range, deadline)
     asked = [found for found in _providers_of(bounds_3857, max_side) if found[0].source in sources]
     asked.sort(key=lambda found: sources.index(found[0].source))
-    best = _best_answer(
+    best, failed = _best_answer(
         (
             ((provider, cells), functools.partial(_provider_heights, provider, cells, connection))
             for provider, cells in asked
@@ -285,4 +293,5 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Sequence[str]) ->
         licence=provider.licence,
         spacing=cells.spacing,
         finest_spacing=provider.finest_spacing_at(cells.stretch),
+        failed_sources=tuple(provider.source for provider, _ in failed),
     )

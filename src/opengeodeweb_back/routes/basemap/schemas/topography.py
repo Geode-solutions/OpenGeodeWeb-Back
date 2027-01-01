@@ -72,6 +72,11 @@ class TopographyResponse(DataClassJsonMixin):
     attribution: str
     """Credits of the heights, as plain text. They must stay visible with the surface."""
 
+    failed_sources: list[str]
+    """The providers asked that gave no answer, or not in time, even for a part of their
+    heights: they may have some that the surface lacks. Those not asked, as the heights were
+    already complete, are left out.
+    """
     finest_spacing: float
     """Distance on the ground between the closest heights this provider has, in metres, at the
     centre of the area. Once spacing is not above it, this provider has nothing finer for a

@@ -1349,6 +1349,8 @@ def test_a_refusal_keeps_the_partial_layer_found_before(japan: Japan) -> None:
     grid = fetch_heights(area, 128, [JAPAN])
     assert japan.layers() == ALL_LAYERS[1:3]
     assert np.nanmin(grid.heights) == np.nanmax(grid.heights) == 5.0
+    # Its other layers may have the missing ones
+    assert (grid.source, grid.failed_sources) == (JAPAN, (JAPAN,))
 
 
 @pytest.mark.parametrize("cell", [4.8, 9.5, 19.0, 37.0, 38.0, 75.0])

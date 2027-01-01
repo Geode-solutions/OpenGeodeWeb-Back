@@ -158,6 +158,12 @@ export interface BasemapTopographyResponse {
     crs?:                   CRS; // The CRS of the surface.
     default_crs?:           DefaultCRS; // The coordinate system to display the surface in.
     /**
+     * The providers asked that gave no answer, or not in time, even for a part of their
+     * heights: they may have some that the surface lacks. Those not asked, as the heights were
+     * already complete, are left out.
+     */
+    failed_sources:         string[];
+    /**
      * Distance on the ground between the closest heights this provider has, in metres, at the
      * centre of the area. Once spacing is not above it, this provider has nothing finer for a
      * part of the area.

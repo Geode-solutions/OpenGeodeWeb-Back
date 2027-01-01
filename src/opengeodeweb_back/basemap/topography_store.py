@@ -67,6 +67,8 @@ class Found:
 
     heights: Heights
     downloaded: dt.date
+    # A part of the provider gave no answer: it may have some of the missing heights
+    may_have_more: bool = False
 
 
 def _squares(block: Block) -> Iterator[Block]:
