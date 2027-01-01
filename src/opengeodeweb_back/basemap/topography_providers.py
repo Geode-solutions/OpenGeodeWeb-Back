@@ -147,8 +147,8 @@ TURNED_GRID_BORDER = 1 / 8
 HEIGHT_REFERENCE_UNKNOWN = "Not stated by the provider"
 _GERMAN_HEIGHTS = "German main height network (DHHN2016)"
 
-# The preferred first: the order only matters where the areas overlap. Areas of one provider
-# overlap too, as the whole request must be in one of them
+# The preferred first: the order only matters where the areas overlap. A provider is asked for the
+# rectangle around the parts of the request in its areas: several follow the shape of a country
 NATIONAL_PROVIDERS: tuple[Provider, ...] = (
     Provider(
         source="ign_rge_alti",
@@ -307,8 +307,9 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         status="verified",
         exportable=True,
         areas=((12.09, 48.55, 18.86, 51.06),),
+        # The years of its survey, from the description of the service
         attribution=(
-            "ČÚZK, {today:%Y}; ČÚZK \u2013 on-line, https://www.cuzk.gov.cz/Predpisy/"
+            "ČÚZK, 2009\u20132013; ČÚZK \u2013 on-line, https://www.cuzk.gov.cz/Predpisy/"
             "Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/"
             "Podminky-poskytovani-sitovych-sluzeb-CUZK.aspx (modified)"
         ),

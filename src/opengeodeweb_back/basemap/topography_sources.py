@@ -27,7 +27,6 @@ from opengeodeweb_back.basemap.basemap_tiles import (
 )
 from opengeodeweb_back.basemap.topography_formats import NotHeightsError
 from opengeodeweb_back.basemap.topography_providers import NATIONAL_PROVIDERS
-from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, WGS84, convert_xy_corners
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -43,7 +42,10 @@ logger = logging.getLogger(__name__)
 # values where they have no height
 LOWEST_GROUND = -500.0
 HIGHEST_HEIGHT = 1e30
+# Cells on each side of a grid, and of the part of it a provider covers
 MIN_SIDE = 2
+# Part of a cell
+ROUNDING = 1e-6
 # The finest grid that can be asked, in cells on the longest side
 FINEST_SIDE = 1024
 
@@ -77,7 +79,13 @@ class HeightGrid:
     name: str
     attribution: str
     height_reference: str
+    licence: str  # its name, then its address
     spacing: float  # ground metres between points, at the centre latitude
+
+    @property
+    def missing(self) -> float:
+        """The share of the cells without height, from 0 to 1."""
+        return float(np.isnan(self.heights).mean())
 
 
 @dataclass(frozen=True)
@@ -96,6 +104,12 @@ class _Block:
             self.rows + 2 * border,
             self.columns + 2 * border,
         )
+
+    def within(self, limits: _Block) -> _Block:
+        top, left = max(self.top, limits.top), max(self.left, limits.left)
+        bottom = min(self.top + self.rows, limits.top + limits.rows)
+        right = min(self.left + self.columns, limits.left + limits.columns)
+        return _Block(top, left, bottom - top, right - left)
 
 
 @dataclass(frozen=True)
@@ -116,10 +130,22 @@ class _Cells:
         centre_y = (self.bounds_3857[1] + self.bounds_3857[3]) / 2
         return self.size / math.cosh(centre_y / EARTH_RADIUS)
 
+    @property
+    def whole(self) -> _Block:
+        return _Block(0, 0, self.rows, self.columns)
+
     def bounds_of(self, block: _Block) -> Bounds:
         x_min, _, _, y_max = self.bounds_3857
         left, top = x_min + block.left * self.size, y_max - block.top * self.size
         return (left, top - block.rows * self.size, left + block.columns * self.size, top)
+
+
+def _mercator_x(longitude: float) -> float:
+    return EARTH_RADIUS * math.radians(longitude)
+
+
+def _mercator_y(latitude: float) -> float:
+    return EARTH_RADIUS * math.asinh(math.tan(math.radians(latitude)))
 
 
 def _cells(bounds_3857: Bounds, max_side: int) -> _Cells:
@@ -189,37 +215,55 @@ def _even_parts(length: int, largest: int) -> list[tuple[int, int]]:
     return list(itertools.pairwise(length * index // count for index in range(count + 1)))
 
 
-def _blocks(provider: Provider, cells: _Cells) -> list[_Block]:
+def _covered(provider: Provider, cells: _Cells, block: _Block) -> _Block:
+    """The rectangle around the cells of a block wholly in a box of the provider, maybe empty."""
+    x_min, _, _, y_max = cells.bounds_3857
+    parts = []
+    for west, south, east, north in provider.areas:
+        # A cell on the side of the box may be just outside by rounding
+        left = math.ceil((_mercator_x(west) - x_min) / cells.size - ROUNDING)
+        right = math.floor((_mercator_x(east) - x_min) / cells.size + ROUNDING)
+        top = math.ceil((y_max - _mercator_y(north)) / cells.size - ROUNDING)
+        bottom = math.floor((y_max - _mercator_y(south)) / cells.size + ROUNDING)
+        left, right = max(left, block.left), min(right, block.left + block.columns)
+        top, bottom = max(top, block.top), min(bottom, block.top + block.rows)
+        if left < right and top < bottom:
+            parts.append((top, left, bottom, right))
+    if not parts:
+        return _Block(0, 0, 0, 0)
+    tops, lefts, bottoms, rights = zip(*parts, strict=True)
+    top, left = min(tops), min(lefts)
+    return _Block(top, left, max(bottoms) - top, max(rights) - left)
+
+
+def _blocks(provider: Provider, cells: _Cells, covered: _Block) -> list[_Block]:
     """The cells to ask at once, at most largest_block and largest_pixels wide and high."""
-    side = max(cells.rows, cells.columns)
+    side = max(covered.rows, covered.columns)
     if provider.largest_block is not None:
         side = min(side, max(1, math.floor(provider.largest_block / cells.spacing)))
     if provider.largest_pixels is not None:
         side = min(side, provider.largest_pixels // _pixels_per_cell(provider, cells))
     return [
-        _Block(top, left, bottom - top, right - left)
-        for top, bottom in _even_parts(cells.rows, side)
-        for left, right in _even_parts(cells.columns, side)
+        _Block(covered.top + top, covered.left + left, bottom - top, right - left)
+        for top, bottom in _even_parts(covered.rows, side)
+        for left, right in _even_parts(covered.columns, side)
     ]
 
 
-def _can_answer(provider: Provider, corners: list[tuple[float, float]], cells: _Cells) -> bool:
-    """Whether the provider is offered, and has an area holding the cells, not too large for it."""
-    extent = max(cells.rows, cells.columns) * cells.spacing
+def _can_answer(provider: Provider, cells: _Cells) -> bool:
+    """Whether the provider is offered, and covers enough cells but not too many for it."""
+    covered = _covered(provider, cells, cells.whole)
+    extent = max(covered.rows, covered.columns) * cells.spacing
     return (
         provider.is_offered
-        and any(
-            all(west <= lon <= east and south <= lat <= north for lon, lat in corners)
-            for west, south, east, north in provider.areas
-        )
+        and min(covered.rows, covered.columns) >= MIN_SIDE
         and (provider.largest_extent is None or extent <= provider.largest_extent)
-        and len(_blocks(provider, cells)) <= MAX_BLOCKS
+        and len(_blocks(provider, cells, covered)) <= MAX_BLOCKS
     )
 
 
 def _providers_of(cells: _Cells) -> list[Provider]:
-    corners = convert_xy_corners(cells.bounds_3857, WEB_MERCATOR, WGS84)
-    return [provider for provider in NATIONAL_PROVIDERS if _can_answer(provider, corners, cells)]
+    return [provider for provider in NATIONAL_PROVIDERS if _can_answer(provider, cells)]
 
 
 def possible_providers(bounds_3857: Bounds) -> list[Provider]:
@@ -252,29 +296,32 @@ def _is_complete(heights: Heights) -> bool:
 
 
 def _provider_heights(provider: Provider, cells: _Cells, deadline: float) -> Heights:
-    """The heights of a provider, NaN where it has none.
+    """The heights of a provider, NaN where it has none and outside its boxes.
 
     Raises TopographyFailedError when it fails, even for one block.
     """
-    blocks = _blocks(provider, cells)
+    blocks = _blocks(provider, cells, _covered(provider, cells, cells.whole))
     per_cell = _pixels_per_cell(provider, cells)
     largest = max(max(block.rows, block.columns) for block in blocks)
     border = math.ceil(largest * provider.border_ratio)
-    asked = [block.widened(border) for block in blocks]
+    # Around the area, but not outside the boxes either
+    limits = _covered(provider, cells, cells.whole.widened(border))
+    asked = [block.widened(border).within(limits) for block in blocks]
     urls = [
         provider.url(cells.bounds_of(wide), wide.columns * per_cell, wide.rows * per_cell)
         for wide in asked
     ]
-    heights = np.empty((cells.rows, cells.columns))
+    heights = np.full((cells.rows, cells.columns), np.nan)
     try:
         # A pool of its own: when it hangs, it takes no thread from the next providers
         with download_pool(min(len(blocks), BLOCK_WORKERS)) as pool:
             answers = pool.map(download, urls, timeout=deadline - time.monotonic())
             for block, wide, body in zip(blocks, asked, answers, strict=True):
+                top, left = block.top - wide.top, block.left - wide.left
                 heights[
                     block.top : block.top + block.rows, block.left : block.left + block.columns
                 ] = _block_heights(provider, wide, per_cell, body)[
-                    border : border + block.rows, border : border + block.columns
+                    top : top + block.rows, left : left + block.columns
                 ]
     except urllib.error.HTTPError as error:
         error.close()
@@ -331,6 +378,7 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) 
             name=provider.name,
             attribution=provider.attribution.format(today=datetime.now(UTC)),
             height_reference=provider.height_reference,
+            licence=provider.licence,
             spacing=cells.spacing,
         )
     if failure is not None:

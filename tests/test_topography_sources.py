@@ -167,6 +167,8 @@ def test_ign_heights_inside_france(servers: FakeServers) -> None:
     assert grid.source == "ign_rge_alti"
     assert grid.name == "IGN RGE ALTI"
     assert grid.attribution == IGN_CREDIT
+    assert grid.licence == topography_providers.NATIONAL_PROVIDERS[0].licence
+    assert grid.missing == 0
     assert grid.height_reference == (
         "French national levelling (NGF-IGN69 in mainland France, local system elsewhere)"
     )
@@ -342,18 +344,10 @@ def test_a_partial_answer_is_used_at_the_deadline(
     assert fetch_either(CHAMONIX, 100).source == IGN
 
 
-@pytest.mark.parametrize(
-    "bounds",
-    [
-        LONDON,
-        # Across the western side of the box of mainland France
-        around(-5.5, 47.0, 10_000.0, 5_000.0),
-    ],
-)
-def test_outside_france_ign_is_not_asked(servers: FakeServers, bounds: Bounds) -> None:
+def test_outside_france_ign_is_not_asked(servers: FakeServers) -> None:
     servers.ign = flat(1.0)
     servers.second = flat(7.0)
-    assert fetch_either(bounds, 100).source == SECOND
+    assert fetch_either(LONDON, 100).source == SECOND
     assert servers.hosts == [SECOND_HOST]
 
 
@@ -1051,6 +1045,134 @@ def test_poland_gets_one_pixel_per_cell_larger_than_its_data(
     assert [grid_asked(url)[1:] for url in asked] == [(pixels, pixels)]
 
 
+def mercator(box: Bounds) -> Bounds:
+    """The Web Mercator bounds of a box in degrees."""
+    west, south, east, north = box
+    return (*around(west, south, 0.0, 0.0)[:2], *around(east, north, 0.0, 0.0)[:2])
+
+
+def inside(grid: topography_sources.HeightGrid, box: Bounds) -> npt.NDArray[np.bool_]:
+    """Whether each cell is wholly in a box in degrees."""
+    x_min, y_min, x_max, y_max = mercator(box)
+    xs, ys = cell_centres(grid)
+    half = (grid.bounds_3857[2] - grid.bounds_3857[0]) / xs.size / 2
+    across = (xs - half >= x_min) & (xs + half <= x_max)
+    down = (ys - half >= y_min) & (ys + half <= y_max)
+    return np.logical_and.outer(down, across)
+
+
+FRANCE = (-5.5, 41.2, 9.7, 51.2)
+ENGLAND = (-5.72, 49.95, 1.77, 55.82)
+SAINT_PIERRE = (-56.6, 46.7, -56.0, 47.2)
+
+
+@pytest.mark.parametrize(
+    ("area", "box"),
+    [
+        pytest.param(around(-5.5, 47.0, 10_000.0, 5_000.0), FRANCE, id="west"),
+        pytest.param(around(9.69, 47.0, 10_000.0, 5_000.0), FRANCE, id="east"),
+        pytest.param(around(2.0, 51.19, 10_000.0, 5_000.0), FRANCE, id="north"),
+        pytest.param(around(2.0, 41.21, 10_000.0, 5_000.0), FRANCE, id="south"),
+        pytest.param(around(9.7, 51.2, 10_000.0, 5_000.0), FRANCE, id="corner"),
+        pytest.param(around(-56.3, 47.0, 200_000.0, 150_000.0), SAINT_PIERRE, id="around the box"),
+    ],
+)
+def test_only_the_cells_of_the_box_are_asked(
+    servers: FakeServers, area: Bounds, box: Bounds
+) -> None:
+    servers.ign = sloping_from(area)
+    grid = fetch_heights(area, 100, [IGN])
+
+    covered = inside(grid, box)
+    assert 0 < covered.sum() < covered.size
+    assert np.array_equal(~np.isnan(grid.heights), covered)
+    assert grid.heights[covered] == pytest.approx(
+        sloping_from(area)(*cell_centres(grid))[covered], rel=1e-5
+    )
+    assert grid.missing == pytest.approx(1 - covered.mean())
+    (query,) = servers.queries
+    left, bottom, right, top = map(float, query["BBOX"].split(","))
+    x_min, y_min, x_max, y_max = mercator(box)
+    tolerance = 1e-3
+    assert left >= x_min - tolerance
+    assert bottom >= y_min - tolerance
+    assert right <= x_max + tolerance
+    assert top <= y_max + tolerance
+
+
+def test_a_partly_covered_area_goes_to_a_complete_next(servers: FakeServers) -> None:
+    servers.ign = flat(1000.0)
+    servers.second = flat(7.0)
+    grid = fetch_either(around(-5.5, 47.0, 10_000.0, 5_000.0), 100)
+    assert servers.hosts == [IGN_HOST, SECOND_HOST]
+    assert np.all(grid.heights == 7.0)
+
+
+@pytest.mark.parametrize(
+    ("longitude", "latitude"),
+    [pytest.param(-5.70, 50.07, id="Land's End"), pytest.param(1.74, 52.48, id="Lowestoft")],
+)
+def test_the_wider_request_stays_in_the_box(
+    answering: Answering, longitude: float, latitude: float
+) -> None:
+    side = 5_000.0 / math.cos(math.radians(latitude))
+    area = around(longitude, latitude, side, side)
+    ground = sloping_from(area)
+    asked = answering(lambda url: geotiff(seen(ground, url)))
+    grid = fetch_heights(area, 100, ["ea_lidar_dtm"])
+
+    (url,) = asked
+    (left, bottom, right, top), _, _ = grid_asked(url)
+    x_min, y_min, x_max, y_max = mercator(ENGLAND)
+    tolerance = 1e-3
+    assert x_min - tolerance <= left < right <= x_max + tolerance
+    assert y_min - tolerance <= bottom < top <= y_max + tolerance
+    # Still wider on the other sides
+    assert bottom < area[1]
+    assert top > area[3]
+    covered = inside(grid, ENGLAND)
+    assert np.array_equal(~np.isnan(grid.heights), covered)
+    assert grid.heights[covered] == pytest.approx(ground(*cell_centres(grid))[covered], abs=1e-2)
+
+
+def test_stacked_boxes_are_asked_together(answering: Answering) -> None:
+    # Across the eastern side of the southern box and the southern side of the next one
+    area = around(12.88, 62.0, 20_000.0, 20_000.0)
+    ground = sloping_from(area)
+    asked = answering(lambda url: geotiff(seen(ground, url) + 1.0))
+    grid = fetch_heights(area, 50, ["kartverket_nhm"])
+    assert [grid_asked(url)[0] for url in asked] == [pytest.approx(area)]
+    assert grid.heights == pytest.approx(ground(*cell_centres(grid)) + 1.0, abs=1e-2)
+
+
+def test_the_limits_apply_to_the_cells_asked(answering: Answering) -> None:
+    # 30 km, of which about 15 are in the box of North Rhine-Westphalia
+    side = 30_000.0 / math.cos(math.radians(51.5))
+    area = around(9.47, 51.5, side, side / 2)
+    asked = answering(lambda url: geotiff(slope(*grid_asked(url)[1:])))
+    assert "nrw_dgm" in [provider.source for provider in possible_providers(area)]
+    assert fetch_heights(area, 100, ["nrw_dgm"]).source == "nrw_dgm"
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize(("cells", "listed"), [(1.5, False), (2.5, True)])
+def test_under_two_cells_in_the_box_skips_the_provider(
+    servers: FakeServers, cells: float, *, listed: bool
+) -> None:
+    servers.ign = flat(1.0)
+    # 1024 cells of 10 m, the last ones in the box of France
+    x, y, _, _ = around(-5.5, 47.0, 0.0, 0.0)
+    east = x + cells * 10.0
+    area = (east - 10_240.0, y, east, y + 10_240.0)
+    assert (IGN in [provider.source for provider in possible_providers(area)]) is listed
+    if listed:
+        assert np.count_nonzero(~np.isnan(fetch_heights(area, 1024, [IGN]).heights)) == 2 * 1024
+    else:
+        with pytest.raises(NoTopographyError):
+            fetch_heights(area, 1024, [IGN])
+    assert servers.hosts == [IGN_HOST] * listed
+
+
 def test_poland_is_asked_by_blocks(answering: Answering) -> None:
     # About 12 x 7 km on the ground
     x_min, y_min, x_max, y_max = place_of("gugik_nmt", 12_000.0)
@@ -1203,6 +1325,13 @@ def test_only_verified_and_exportable_providers_are_offered(
     with pytest.raises(TopographyFailedError if offered else NoTopographyError):
         fetch_heights(CHAMONIX, 10, ["new"])
     assert bool(asked) is offered
+
+
+def test_the_czech_credit_gives_the_years_of_the_data(answering: Answering) -> None:
+    answering(lambda url: geotiff(slope(*grid_asked(url)[1:])))
+    credit = fetch_heights(place_of("cuzk_dmr5g"), 10, ["cuzk_dmr5g"]).attribution
+    assert credit.startswith("ČÚZK, 2009\u20132013; ČÚZK \u2013 on-line, https://www.cuzk.gov.cz/")
+    assert str(datetime.now(UTC).year) not in credit
 
 
 def test_the_licences_left_to_check() -> None:

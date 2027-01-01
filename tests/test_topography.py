@@ -52,6 +52,7 @@ CHAMONIX_3857 = (760_000.0, 5_765_000.0, 764_000.0, 5_768_000.0)
 SOURCES = ["ign_rge_alti", "ingv_tinitaly"]
 CREDIT = "© IGN"
 REFERENCE = "French national levelling"
+LICENCE = "Licence Ouverte 2.0, https://example.test/licence"
 
 
 def height_grid(heights: list[list[float]]) -> HeightGrid:
@@ -61,6 +62,7 @@ def height_grid(heights: list[list[float]]) -> HeightGrid:
         source="ign_rge_alti",
         name="IGN RGE ALTI",
         attribution=CREDIT,
+        licence=LICENCE,
         height_reference=REFERENCE,
         spacing=695.5,
     )
@@ -126,7 +128,7 @@ def test_surface_in_web_mercator() -> None:
 def test_surface_outside_the_project_crs() -> None:
     utm = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "32631", "WGS 84 / UTM zone 31N")
     half = basemap_tiles.HALF_WORLD
-    world = HeightGrid((-half, -half, half, half), np.zeros((32, 32)), "", "", "", "", 1.0)
+    world = HeightGrid((-half, -half, half, half), np.zeros((32, 32)), "", "", "", "", "", 1.0)
     with pytest.raises(basemap_mesh.OutsideProjectionError):
         build_topography(world, utm)
 
@@ -205,6 +207,8 @@ def test_topography_route(client: FlaskClient, heights: FakeHeights) -> None:
     about = {
         "source": "ign_rge_alti",
         "attribution": CREDIT,
+        "licence": LICENCE,
+        "missing": 0.0,
         "height_reference": REFERENCE,
         "spacing": 695.5,
     }
@@ -220,6 +224,17 @@ def test_topography_route(client: FlaskClient, heights: FakeHeights) -> None:
     area = basemap_mesh.bounds_to_3857(CHAMONIX, LAMBERT)
     assert heights.asked == [(blueprint_basemap.padded(area), 512)]
     assert heights.sources == SOURCES
+
+
+def test_topography_gives_the_missing_share(client: FlaskClient, heights: FakeHeights) -> None:
+    # 3 of the 12 cells, leaving whole triangles
+    heights.answer = height_grid([*SLOPE[:2], [np.nan, np.nan, np.nan, 9.0]])
+    body = ask(client).get_json()
+    assert body["missing"] == 0.25
+    with client.application.app_context():
+        kept = Path(geode_functions.data_file_path(body["id"], "topography.json"))
+        about = json.loads(kept.read_text(encoding="utf-8"))
+    assert (about["missing"], about["licence"]) == (0.25, LICENCE)
 
 
 def test_topography_without_margin(client: FlaskClient, heights: FakeHeights) -> None:

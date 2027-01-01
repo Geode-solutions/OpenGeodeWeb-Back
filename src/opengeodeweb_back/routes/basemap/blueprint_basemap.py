@@ -231,6 +231,8 @@ def topography(params: schemas.Topography) -> schemas.TopographyResponse:
     about = {
         "source": grid.source,
         "attribution": grid.attribution,
+        "licence": grid.licence,
+        "missing": grid.missing,
         "height_reference": grid.height_reference,
         "spacing": grid.spacing,
     }

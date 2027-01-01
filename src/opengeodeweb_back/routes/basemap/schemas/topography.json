@@ -133,6 +133,16 @@
         "type": "string",
         "description": "Credits of the heights, as plain text. They must stay visible with the surface."
       },
+      "licence": {
+        "type": "string",
+        "description": "Name of the licence of the heights, then the address of its text."
+      },
+      "missing": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "description": "Share of the heights asked that the provider does not have, from 0 to 1: the surface has holes there."
+      },
       "height_reference": {
         "type": "string",
         "description": "What the heights are measured from."
@@ -152,6 +162,8 @@
       "geode_id",
       "source",
       "attribution",
+      "licence",
+      "missing",
       "height_reference",
       "spacing"
     ],

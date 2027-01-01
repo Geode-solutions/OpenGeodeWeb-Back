@@ -82,6 +82,13 @@ class TopographyResponse(DataClassJsonMixin):
     is_viewable: bool
     """Whether the viewer can draw the surface."""
 
+    licence: str
+    """Name of the licence of the heights, then the address of its text."""
+
+    missing: float
+    """Share of the heights asked that the provider does not have, from 0 to 1: the surface has
+    holes there.
+    """
     name: str
     """Name of the surface, with the source of its heights."""
 

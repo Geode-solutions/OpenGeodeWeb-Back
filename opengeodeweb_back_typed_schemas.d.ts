@@ -40,7 +40,8 @@ export interface BasemapTopographyProvidersResponse {
     /**
      * The providers whose licence was checked and allows the heights in the project, in the
      * order they are contacted: the first one having the heights, except in small holes, is
-     * used, else the one having the most. Empty when no provider covers the area.
+     * used, else the one having the most. One covering only a part of the area is listed too,
+     * and only receives that part. Empty when none covers any.
      */
     providers: TopographyProvider[];
 }
@@ -117,6 +118,12 @@ export interface BasemapTopographyResponse {
     height_reference:       string; // What the heights are measured from.
     id:                     DataId; // Identifier of the created data.
     is_viewable:            boolean; // Whether the viewer can draw the surface.
+    licence:                string; // Name of the licence of the heights, then the address of its text.
+    /**
+     * Share of the heights asked that the provider does not have, from 0 to 1: the surface has
+     * holes there.
+     */
+    missing:                number;
     name:                   string; // Name of the surface, with the source of its heights.
     native_file:            string; // Name of the native file of the surface.
     nb_vertices?:           number; // Number of vertices of the surface.

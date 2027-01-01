@@ -92,7 +92,8 @@ class TopographyProvidersResponse(DataClassJsonMixin):
     providers: list[TopographyProvider]
     """The providers whose licence was checked and allows the heights in the project, in the
     order they are contacted: the first one having the heights, except in small holes, is
-    used, else the one having the most. Empty when no provider covers the area.
+    used, else the one having the most. One covering only a part of the area is listed too,
+    and only receives that part. Empty when none covers any.
     """
 
 
