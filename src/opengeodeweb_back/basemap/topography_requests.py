@@ -116,6 +116,11 @@ def wcs_scaled(url: str, coverage: str) -> Request:
     return request
 
 
+def coarsest_copy(copies: tuple[int, ...], pixel: float) -> int | None:
+    """The side of the pixels of the copy to ask for a size, None for the whole heights."""
+    return max((copy for copy in copies if copy <= pixel), default=None)
+
+
 def wcs_copies(url: str, coverage: str, copies: tuple[int, ...]) -> Request:
     """WCS 2.0.1 of a server refusing a number of pixels, but having coarser copies.
 
@@ -124,7 +129,7 @@ def wcs_copies(url: str, coverage: str, copies: tuple[int, ...]) -> Request:
 
     def request(bounds: Bounds, columns: int, _rows: int) -> str:
         pixel = (bounds[2] - bounds[0]) / columns
-        copy = max((copy for copy in copies if copy <= pixel), default=None)
+        copy = coarsest_copy(copies, pixel)
         name = coverage if copy is None else f"{coverage}_{copy}"
         return _address(url, _wcs_2(name, bounds))
 

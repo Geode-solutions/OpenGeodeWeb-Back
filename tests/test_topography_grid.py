@@ -284,11 +284,11 @@ AT_THE_LIMITS = [
     ("brandenburg_dgm1", (13.5, 52.5), 19_990.0, 19_990.0),
     ("bw_dgm1", (9.0, 48.5), 19_990.0, 19_990.0),
     ("he_dgm1", (9.0, 50.5), 49_990.0, 49_990.0),
-    # 4 x 4 blocks of 5 km, then 16 x 1
+    # 4 x 4 blocks of 5 km, then 8 x 2
     ("gugik_nmt", (20.0, 52.0), 19_950.0, 19_950.0),
-    ("gugik_nmt", (20.0, 52.0), 79_500.0, 4_950.0),
-    ("gugik_nmt", (20.0, 52.0), 4_950.0, 79_500.0),
-    # At most 6 x 6 files of 1 km, wherever they start, then 20 x 2
+    ("gugik_nmt", (20.0, 52.0), 39_500.0, 9_500.0),
+    ("gugik_nmt", (20.0, 52.0), 9_500.0, 39_500.0),
+    # At most 7 x 7 files of 1 km, wherever they start, then 20 x 3
     ("swissalti3d", (8.0, 46.9), 4_800.0, 4_800.0),
     ("swissalti3d", (8.0, 46.9), 17_500.0, 100.0),
 ]

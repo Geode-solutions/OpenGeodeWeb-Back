@@ -13,6 +13,8 @@ from opengeodeweb_back.basemap.basemap_providers import TILE_SIZE
 from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS, HALF_WORLD
 
 if TYPE_CHECKING:
+    import numpy.typing as npt
+
     from opengeodeweb_back.basemap.topography_formats import Bounds, Heights
 
 # Lower than the shore of the Dead Sea (-430 m), or higher than Mount Everest (8849 m): the
@@ -27,6 +29,13 @@ ROUNDING = 1e-6
 # every second step, as the pixels of the next zoom
 LARGEST_CELL = 2 * HALF_WORLD / TILE_SIZE
 STEPS_PER_ZOOM = 2
+# The cells an area has at most more than it is wide: the surface starts and ends at their centres
+OUTER_CELLS = 3
+# Cells of a part asked alone: a service may refuse a thinner one, or badly place its few pixels
+MIN_STRIP = 16
+# Instead of the height of a cell never asked, or whose answer is not sure. NaN is a cell without
+# height, as its provider said
+UNKNOWN = np.inf
 
 
 @dataclass(frozen=True)
@@ -52,6 +61,9 @@ class Block:
         right = min(self.left + self.columns, limits.left + limits.columns)
         return Block(top, left, bottom - top, right - left)
 
+    def moved(self, down: int, across: int) -> Block:
+        return Block(self.top + down, self.left + across, self.rows, self.columns)
+
     def at_least(self, side: int, limits: Block) -> Block:
         """Widened to some rows and columns, as far as the limits allow."""
         rows = max(self.rows, min(side, limits.rows))
@@ -59,13 +71,6 @@ class Block:
         top = min(self.top, limits.top + limits.rows - rows)
         left = min(self.left, limits.left + limits.columns - columns)
         return Block(top, left, rows, columns)
-
-    def trimmed(self, border: int) -> Block:
-        """Without its outermost cells, but at least one is left in each direction."""
-        down, across = (max(0, min(border, (side - 1) // 2)) for side in (self.rows, self.columns))
-        return Block(
-            self.top + down, self.left + across, self.rows - 2 * down, self.columns - 2 * across
-        )
 
     def inside(self, outer: Block) -> tuple[slice, slice]:
         """Its rows and columns in an array of the cells of outer."""
@@ -105,6 +110,12 @@ class Cells:
         # Web Mercator stretches the ground by 1 / cos(latitude) = cosh(y / R)
         centre_y = -(self.whole.top + self.whole.rows / 2) * self.size
         return self.size / math.cosh(centre_y / EARTH_RADIUS)
+
+    def widest(self, block: Block) -> float:
+        """The largest ground metres between the centres of the cells of a block."""
+        top, bottom = block.top * self.size, (block.top + block.rows) * self.size
+        nearest_to_the_equator = max(top, -bottom, 0.0)
+        return self.size / math.cosh(nearest_to_the_equator / EARTH_RADIUS)
 
     def bounds_of(self, block: Block) -> Bounds:
         # From 0.0: no -0.0 in the requests
@@ -173,6 +184,15 @@ def covered_part(areas: tuple[Bounds, ...], cells: Cells, margin: int = 0) -> Bl
     bottom = max(part.top + part.rows for part in parts)
     right = max(part.left + part.columns for part in parts)
     return Block(top, left, bottom - top, right - left)
+
+
+def around(cells: npt.NDArray[np.bool_]) -> Block | None:
+    """The smallest rectangle with all the cells told, None without any."""
+    rows, columns = np.flatnonzero(cells.any(axis=1)), np.flatnonzero(cells.any(axis=0))
+    if not rows.size:
+        return None
+    top, left = int(rows[0]), int(columns[0])
+    return Block(top, left, int(rows[-1]) + 1 - top, int(columns[-1]) + 1 - left)
 
 
 def without_missing(heights: Heights, missing: tuple[float, ...]) -> Heights:

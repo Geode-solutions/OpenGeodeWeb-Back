@@ -11,7 +11,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import TYPE_CHECKING, override
 
@@ -30,7 +29,7 @@ from opengeodeweb_back.basemap.topography_formats import NotHeightsError
 from opengeodeweb_back.basemap.topography_grid import cells_around
 from opengeodeweb_back.basemap.topography_providers import NATIONAL_PROVIDERS
 from opengeodeweb_back.basemap.topography_services import Connection
-from opengeodeweb_back.basemap.topography_store import kept_heights
+from opengeodeweb_back.basemap.topography_store import Found, kept_heights, today
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Iterator
@@ -176,36 +175,36 @@ def _failure_of(name: str) -> Iterator[None]:
 
 
 def _best_answer[Source](
-    answers: Iterable[tuple[Source, Callable[[], Heights]]], deadline: float
-) -> tuple[Source, Heights] | None:
+    answers: Iterable[tuple[Source, Callable[[], Found]]], deadline: float
+) -> tuple[Source, Found] | None:
     """The first complete answer, else the one with the most heights, never a mix.
 
     None when all answered without any height. Raises TopographyFailedError when none has any and
     one failed.
     """
     failure: TopographyFailedError | None = None
-    best: tuple[Source, Heights] | None = None
+    best: tuple[Source, Found] | None = None
     most = 0
     for source, ask in answers:
         if time.monotonic() >= deadline:
             failure = failure or TopographyFailedError("The services are too slow")
             break
         try:
-            heights = ask()
+            answered = ask()
         except TopographyFailedError as error:
             failure = error
             continue
-        if _is_complete(heights):
-            return source, heights
-        found = int(np.count_nonzero(~np.isnan(heights)))
+        if _is_complete(answered.heights):
+            return source, answered
+        found = int(np.count_nonzero(~np.isnan(answered.heights)))
         if found > most:
-            best, most = (source, heights), found
+            best, most = (source, answered), found
     if best is None and failure is not None:
         raise failure
     return best
 
 
-def _ask(answer: Answer, source: str, cells: Cells, covered: Block) -> Heights:
+def _ask(answer: Answer, source: str, cells: Cells, covered: Block) -> Found:
     try:
         with _failure_of(answer.name):
             return kept_heights(source, answer, cells, covered)
@@ -214,7 +213,7 @@ def _ask(answer: Answer, source: str, cells: Cells, covered: Block) -> Heights:
         raise
 
 
-def _provider_heights(provider: Provider, cells: Cells, connection: Connection) -> Heights:
+def _provider_heights(provider: Provider, cells: Cells, connection: Connection) -> Found:
     """The heights of a provider, NaN where it has none and outside its boxes.
 
     Raises TopographyFailedError when it fails, even for one block.
@@ -228,9 +227,10 @@ def _provider_heights(provider: Provider, cells: Cells, connection: Connection) 
         connection.deadline,
     )
     heights = np.full((cells.whole.rows, cells.whole.columns), np.nan)
-    if best is not None:
-        heights[covered.inside(cells.whole)] = best[1]
-    return heights
+    if best is None:
+        return Found(heights, today())
+    heights[covered.inside(cells.whole)] = best[1].heights
+    return Found(heights, best[1].downloaded)
 
 
 def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) -> HeightGrid:
@@ -257,13 +257,13 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) 
     if best is None:
         msg = "No height in this area from the chosen sources"
         raise NoTopographyError(msg)
-    provider, heights = best
+    provider, found = best
     return HeightGrid(
         bounds_3857=cells.bounds_3857,
-        heights=heights,
+        heights=found.heights,
         source=provider.source,
         name=provider.name,
-        attribution=provider.attribution.format(today=datetime.now(UTC)),
+        attribution=provider.attribution.format(downloaded=found.downloaded),
         height_reference=provider.height_reference,
         licence=provider.licence,
         spacing=cells.spacing,

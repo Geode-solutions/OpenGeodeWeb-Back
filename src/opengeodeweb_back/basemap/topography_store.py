@@ -1,15 +1,19 @@
 """The heights already downloaded, kept on the computer by squares of the grid of the cells.
 
 A cell is unknown, without height as its provider said, or with a height: a square may have the
-three. Only the unknown ones are asked.
+three. Only the unknown ones are asked. Each square has the day of its oldest download: it is
+forgotten after some time, and the credit of some providers gives it.
 """
 
 from __future__ import annotations
 
 # Standard library imports
+import datetime as dt
 import hashlib
+import struct
 import threading
 import zlib
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 # Third party imports
@@ -18,36 +22,51 @@ import numpy.typing as npt
 
 # Local application imports
 from opengeodeweb_back.basemap.basemap_files import cache_folder, write_cache
-from opengeodeweb_back.basemap.topography_grid import Block
+from opengeodeweb_back.basemap.topography_grid import MIN_STRIP, UNKNOWN, Block
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from opengeodeweb_back.basemap.topography_formats import Heights
     from opengeodeweb_back.basemap.topography_grid import Cells
-    from opengeodeweb_back.basemap.topography_services import Answer
+    from opengeodeweb_back.basemap.topography_services import Answer, Mask
 
 # As kept: the height, NaN where there is none, or UNKNOWN. A float32 is exact to under a
 # millimetre at the highest summit
 type _Kept = npt.NDArray[np.float32]
 KEPT_DTYPE = np.dtype("<f4")
-UNKNOWN = np.inf
 
 FOLDER = "topography"
 # To change when the same answers would give other heights, or other files
-VERSION = 1
+VERSION = 2
 SQUARE_SIDE = 128
 # The fastest
 COMPRESSION = 1
 # What reading a missing or a damaged file raises
 BROKEN_FILE_ERRORS = (OSError, zlib.error)
-# Cells of a strip: a service may refuse a thinner one, or badly place its few pixels
-MIN_STRIP = 16
+# Before the heights: the day of the oldest download, counted as by date.toordinal
+DAY = struct.Struct("<I")
+# Days the heights are used: the providers correct them, or publish newer ones
+KEPT_DAYS = 180
+# The part of its cells a single rectangle must spare to be cut in two, which takes more requests
+SPARED_PART = 0.25
 
 # A square is read, completed and written by one request at a time. Another process may still lose
 # some cells of this one: they are only asked again
 _WRITING = threading.Lock()
+
+
+def today() -> dt.date:
+    return dt.datetime.now(dt.UTC).date()
+
+
+@dataclass(frozen=True)
+class Found:
+    """The heights of some cells, NaN where there is none, and the day of their oldest download."""
+
+    heights: Heights
+    downloaded: dt.date
 
 
 def _squares(block: Block) -> Iterator[Block]:
@@ -58,16 +77,20 @@ def _squares(block: Block) -> Iterator[Block]:
             yield Block(row * side, column * side, side, side)
 
 
-def _read(file: Path) -> _Kept:
-    """A kept square, all unknown when there is none or when it is broken."""
+def _read(file: Path, now: dt.date) -> tuple[_Kept, dt.date]:
+    """A kept square and its day, all unknown when there is none, or when it is broken or old."""
     try:
         # Its checksum is verified too
         body = zlib.decompress(file.read_bytes())
     except BROKEN_FILE_ERRORS:
         body = b""
-    if len(body) != SQUARE_SIDE * SQUARE_SIDE * KEPT_DTYPE.itemsize:
-        return np.full((SQUARE_SIDE, SQUARE_SIDE), UNKNOWN, np.float32)
-    return np.frombuffer(body, KEPT_DTYPE).astype(np.float32).reshape(SQUARE_SIDE, SQUARE_SIDE)
+    if len(body) == DAY.size + SQUARE_SIDE * SQUARE_SIDE * KEPT_DTYPE.itemsize:
+        (day,) = DAY.unpack_from(body)
+        # Not one to come either: the clock of the computer was wrong
+        if 0 <= now.toordinal() - day <= KEPT_DAYS:
+            kept = np.frombuffer(body, KEPT_DTYPE, offset=DAY.size).astype(np.float32)
+            return kept.reshape(SQUARE_SIDE, SQUARE_SIDE), dt.date.fromordinal(day)
+    return np.full((SQUARE_SIDE, SQUARE_SIDE), UNKNOWN, np.float32), now
 
 
 def _completed(known: _Kept, found: _Kept) -> _Kept:
@@ -77,7 +100,8 @@ def _completed(known: _Kept, found: _Kept) -> _Kept:
 class _Store:
     """The squares of one origin of heights, at one size of cells."""
 
-    def __init__(self, source: str, origin: str, step: int) -> None:
+    def __init__(self, source: str, origin: str, step: int, now: dt.date) -> None:
+        self._now = now
         # The hash keeps the heights of a changed source apart
         digest = hashlib.sha256(f"{VERSION}\n{origin}".encode()).hexdigest()[:12]
         self._folder = cache_folder() / FOLDER / source / digest / str(step)
@@ -85,22 +109,30 @@ class _Store:
     def _file(self, square: Block) -> Path:
         return self._folder / str(square.left // SQUARE_SIDE) / str(square.top // SQUARE_SIDE)
 
-    def read(self, block: Block) -> _Kept:
+    def read(self, block: Block) -> tuple[_Kept, dt.date]:
         known = np.full((block.rows, block.columns), UNKNOWN, np.float32)
+        oldest = self._now
         for square in _squares(block):
             part = square.within(block)
-            known[part.inside(block)] = _read(self._file(square))[part.inside(square)]
-        return known
+            kept, day = _read(self._file(square), self._now)
+            cells = kept[part.inside(square)]
+            known[part.inside(block)] = cells
+            if not (cells == UNKNOWN).all():
+                oldest = min(oldest, day)
+        return known, oldest
 
     def add(self, block: Block, found: _Kept) -> None:
         """Completes the squares: the cells already known do not change."""
         for square in _squares(block):
             part = square.within(block)
-            file, cells = self._file(square), part.inside(square)
+            file, cells, new = self._file(square), part.inside(square), found[part.inside(block)]
+            if (new == UNKNOWN).all():
+                continue
             with _WRITING:
-                known = _read(file)
-                known[cells] = _completed(known[cells], found[part.inside(block)])
-                write_cache(file, zlib.compress(known.astype(KEPT_DTYPE).tobytes(), COMPRESSION))
+                known, day = _read(file, self._now)
+                known[cells] = _completed(known[cells], new)
+                body = DAY.pack(day.toordinal()) + known.astype(KEPT_DTYPE).tobytes()
+                write_cache(file, zlib.compress(body, COMPRESSION))
 
 
 def _cuts(missing: npt.NDArray[np.bool_]) -> list[list[Block]]:
@@ -132,32 +164,56 @@ def _turned(block: Block) -> Block:
     return Block(block.left, block.top, block.columns, block.rows)
 
 
-def _strips(missing: npt.NDArray[np.bool_]) -> list[Block]:
-    """One or two rectangles with all the missing cells, and as few others as possible."""
+def _strips(missing: Mask, allowed: Callable[[list[Block]], bool]) -> list[Block]:
+    """One rectangle with all the missing cells, or two when they spare many others."""
     if not missing.any():
         return []
     rows, columns = missing.shape
-    choices = [
-        *_cuts(missing),
-        *([_turned(block) for block in blocks] for blocks in _cuts(missing.T)),
-    ]
     limits = Block(0, 0, rows, columns)
-    wide = ([block.at_least(MIN_STRIP, limits) for block in blocks] for blocks in choices)
-    # The single rectangle is the first one: two are never asked without sparing any cell
-    return min(wide, key=lambda blocks: sum(block.rows * block.columns for block in blocks))
+    single, *choices = (
+        [block.at_least(MIN_STRIP, limits) for block in blocks]
+        for blocks in (
+            *_cuts(missing),
+            *([_turned(block) for block in blocks] for blocks in _cuts(missing.T)),
+        )
+    )
+
+    def asked(blocks: list[Block]) -> int:
+        return sum(block.rows * block.columns for block in blocks)
+
+    best = min(choices, key=asked)
+    spares = asked(best) <= (1 - SPARED_PART) * asked(single)
+    return best if spares and allowed(best) else single
 
 
-def kept_heights(source: str, answer: Answer, cells: Cells, block: Block) -> Heights:
-    """The heights of a block of cells, NaN where there is none: only the unknown are asked.
+def kept_heights(source: str, answer: Answer, cells: Cells, block: Block) -> Found:
+    """The heights of a block of cells: only the ones not known are asked.
 
-    What is received is kept, unless the answer raises.
+    What is received is kept, even when the rest fails.
     """
-    store = _Store(source, answer.origin, cells.step)
-    known = store.read(block)
-    for strip in _strips(known == UNKNOWN):
-        asked = Block(block.top + strip.top, block.left + strip.left, strip.rows, strip.columns)
-        found = answer.ask(asked).astype(np.float32)
-        store.add(asked, found)
-        place = asked.inside(block)
-        known[place] = _completed(known[place], found)
-    return known.astype(np.float64)
+    store = _Store(source, answer.origin, cells.step, today())
+    known, oldest = store.read(block)
+    missing = known == UNKNOWN
+    if missing.any():
+        # The cells left out by our tables stay unknown: they may have heights once corrected
+        reached = answer.reached(block)
+        missing &= reached
+
+        def allowed(strips: list[Block]) -> bool:
+            requests = (
+                answer.requests(strip.moved(block.top, block.left), missing[strip.inside(whole)])
+                for strip in strips
+            )
+            return sum(requests) <= answer.most_requests
+
+        whole = Block(0, 0, block.rows, block.columns)
+        for strip in _strips(missing, allowed):
+            wanted = missing[strip.inside(whole)]
+            for part, heights in answer.ask(strip.moved(block.top, block.left), wanted):
+                place = part.inside(block)
+                found = np.where(reached[place], heights, UNKNOWN).astype(np.float32)
+                store.add(part, found)
+                known[place] = _completed(known[place], found)
+    heights = known.astype(np.float64)
+    heights[known == UNKNOWN] = np.nan
+    return Found(heights, oldest)

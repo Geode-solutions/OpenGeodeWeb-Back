@@ -117,8 +117,8 @@ export interface BasemapTopographyParams {
      */
     margin?:   boolean;
     /**
-     * About the number of heights on the longest side of the area, within a fifth: the heights
-     * are on a fixed grid, whose nearest spacing is taken.
+     * About the number of heights on the longest side of the area, give or take about a fifth:
+     * the heights are on a fixed grid, whose nearest spacing is taken.
      */
     max_side?: number;
     /**

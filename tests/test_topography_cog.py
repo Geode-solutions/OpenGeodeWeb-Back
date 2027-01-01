@@ -16,14 +16,22 @@ import numpy as np
 import pytest
 
 # Local application imports
-from opengeodeweb_back.basemap import topography_cog, topography_services, topography_sources
+from opengeodeweb_back.basemap import (
+    topography_cog,
+    topography_providers,
+    topography_services,
+    topography_sources,
+)
+from opengeodeweb_back.basemap.basemap_tiles import HALF_WORLD
 from opengeodeweb_back.basemap.topography_formats import NotHeightsError
+from opengeodeweb_back.basemap.topography_grid import cells_around
 from opengeodeweb_back.basemap.topography_sources import (
     NoTopographyError,
     TopographyFailedError,
     fetch_heights,
     possible_providers,
 )
+from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, convert_xy_corners
 from tests.cog_helpers import (
     AUSTRIA,
     COG_SERVICES,
@@ -48,6 +56,7 @@ from tests.topography_helpers import (
     flat,
     ground_side,
     http_error,
+    mercator,
     own_area,
     plane_at,
     plane_of,
@@ -79,6 +88,13 @@ def serving(monkeypatch: pytest.MonkeyPatch) -> Serving:
         return server
 
     return install
+
+
+def provider_of(source: str) -> topography_services.Provider:
+    (provider,) = (
+        entry for entry in topography_providers.NATIONAL_PROVIDERS if entry.source == source
+    )
+    return dataclasses.replace(provider, status="verified", exportable=True)
 
 
 def area_at(longitude: float, latitude: float, side: float) -> Bounds:
@@ -270,7 +286,7 @@ def test_heights_of_a_file_above_any_ground_are_gaps(serving: Serving) -> None:
     assert np.all(heights[:, 28:] == 8_849.0)
 
 
-@pytest.mark.parametrize(("side", "listed"), [(4_000.0, True), (7_500.0, False)])
+@pytest.mark.parametrize(("side", "listed"), [(4_000.0, True), (9_500.0, False)])
 def test_too_many_files_skip_the_provider(serving: Serving, side: float, *, listed: bool) -> None:
     service = cog_service(SWITZERLAND)
     server = serving(service, flat(500.0))
@@ -280,7 +296,7 @@ def test_too_many_files_skip_the_provider(serving: Serving, side: float, *, list
     ) is listed
     if listed:
         assert fetch_heights(area, 128, [SWITZERLAND]).source == SWITZERLAND
-        assert len(server.files) <= 40
+        assert len(server.files) <= 64
     else:
         with pytest.raises(NoTopographyError):
             fetch_heights(area, 128, [SWITZERLAND])
@@ -293,6 +309,100 @@ def test_the_files_around_the_limited_cells_are_few_too() -> None:
     # limits count, and 306 for all of them
     area = around(5.1314361, 47.5712925, 282_899.4, 5_658.0)
     assert SWITZERLAND not in [provider.source for provider in possible_providers(area, 128)]
+
+
+@pytest.mark.parametrize("source", [AUSTRIA, SWITZERLAND, UNITED_STATES, NEW_ZEALAND])
+def test_a_surface_never_takes_too_many_files(monkeypatch: pytest.MonkeyPatch, source: str) -> None:
+    provider = provider_of(source)
+    assert isinstance(provider, topography_services.FilesProvider)
+    listed: list[int] = []
+
+    def addresses(self: object, places: list[tuple[int, int]], *_: object) -> dict[object, str]:
+        del self
+        files = getattr(provider, "files", None)
+        listed.append(len([place for place in places if files is None or place in files]))
+        return {}
+
+    monkeypatch.setattr(type(provider), "_addresses", addresses)
+    west, south, east, north = mercator(provider.areas[0])
+    offered = 0
+    for size in (60.0, 300.0, 1_400.0, 6_000.0, 20_000.0):
+        for held in (3.5, 9.5, 20.5):
+            for x, y in ((west, south), (east, north)):
+                side = 128 * size
+                left = x + held * size - side if x == west else x - held * size
+                bottom = y + held * size - side if y == south else y - held * size
+                with contextlib.suppress(NoTopographyError, TopographyFailedError):
+                    fetch_heights((left, bottom, left + side, bottom + side), 128, [source])
+    offered = len(listed)
+    assert offered
+    assert max(listed) <= 64
+
+
+def test_an_empty_swiss_list_is_not_kept(serving: Serving) -> None:
+    server = serving(cog_service(SWITZERLAND), flat(500.0))
+    years = server.years
+    server.years = lambda _column, _row: ()
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(own_area(cog_service(SWITZERLAND)), 64, [SWITZERLAND])
+    server.years = years
+    grid = fetch_heights(own_area(cog_service(SWITZERLAND)), 64, [SWITZERLAND])
+    assert np.all(grid.heights == 500.0)
+
+
+def test_an_empty_swiss_list_is_kept_when_the_service_answers(serving: Serving) -> None:
+    server = serving(cog_service(SWITZERLAND), flat(500.0))
+    # Only around Bern
+    server.years = lambda column, row: (2019,) if (column, row) == (2_600, 1_199) else ()
+    abroad = area_at(8.9, 45.9, 2_000.0)
+    for _ in range(2):
+        with pytest.raises(NoTopographyError):
+            fetch_heights(abroad, 64, [SWITZERLAND])
+    # The area, then the witness: nothing the second time
+    assert len(server.lists) == 2
+
+
+def test_a_corrected_list_of_files_leaves_no_hole(
+    serving: Serving, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = cog_service(AUSTRIA)
+    server = serving(service, flat(500.0))
+    right = provider_of(AUSTRIA)
+    assert isinstance(right, topography_services.NamedFilesProvider)
+    assert right.files is not None
+    # Across two files, side by side at E 4 500 000
+    x, y = convert_xy_corners(
+        (4_500_000.0, 2_675_000.0) * 2, topography_providers.ETRS89_LAEA, WEB_MERCATOR
+    )[0]
+    area = (x - 3_000.0, y - 3_000.0, x + 3_000.0, y + 3_000.0)
+    wrong = dataclasses.replace(right, files=right.files - {(90, 53)})
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (wrong,))
+    holes = np.isnan(fetch_heights(area, 64, [AUSTRIA]).heights)
+    assert 0.3 < holes.mean() < 0.7
+    requests = len(server.asked)
+    # The file left out is never asked: nothing more to ask
+    fetch_heights(area, 64, [AUSTRIA])
+    assert len(server.asked) == requests
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (right,))
+    assert np.all(fetch_heights(area, 64, [AUSTRIA]).heights == 500.0)
+
+
+def test_the_levels_of_a_file_are_not_mixed(serving: Serving) -> None:
+    # The same cells are narrower on the ground at the north: another level of the file is read
+    service = cog_service(UNITED_STATES)
+    server = serving(service, flat(500.0))
+    origins = set()
+    provider = provider_of(UNITED_STATES)
+    connection = topography_services.Connection(
+        server.get, server.get_range, time.monotonic() + 10.0
+    )
+    size = 2 * HALF_WORLD / 256 / 2**12.5
+    for latitude in (36.0, 45.0):
+        x, y, _, _ = around(-105.0, latitude, 0.0, 0.0)
+        cells = cells_around((x, y, x + 63 * size, y + 63 * size), 64)
+        assert cells.size == pytest.approx(size)
+        origins |= {answer.origin for answer in provider.answers(cells, connection)}
+    assert len(origins) == 2
 
 
 def test_the_newest_swiss_survey_is_used(serving: Serving) -> None:

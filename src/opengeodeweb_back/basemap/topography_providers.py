@@ -53,6 +53,8 @@ NAD83 = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "4269", "NAD83")
 TURNED_GRID_BORDER = 1 / 8
 
 HEIGHT_REFERENCE_UNKNOWN = "Not stated by the provider"
+# The sides of the pixels of the coarser copies, in metres
+_HESSIAN_COPIES = (2, 4, 8, 16, 32)
 _GERMAN_HEIGHTS = "German main height network (DHHN2016)"
 
 
@@ -308,8 +310,8 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         exportable=True,
         areas=((21.77, 57.50, 28.21, 59.69),),
         attribution=(
-            "Elevation data {today:%Y-%m-%d}: Republic of Estonia Land and Spatial Development "
-            "Board, https://geoportaal.maaruum.ee/opendata-licence"
+            "Elevation data {downloaded:%Y-%m-%d}: Republic of Estonia Land and Spatial "
+            "Development Board, https://geoportaal.maaruum.ee/opendata-licence"
         ),
         height_reference="Estonian height system (EH2000)",
         url=wcs("https://teenus.maaamet.ee/ows/wcs-dtm", "dtm-1"),
@@ -339,8 +341,11 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         ),
         decode=decode_tiff,
         missing=(0.0,),
-        # It answers zeros in the middle of larger requests
+        # It answers zeros in the middle of requests of 10 km
         largest_block=5_000.0,
+        doubtful_when_empty=True,
+        # It takes 3 to 9 s for each, four at once: more would not fit in the time of a surface
+        max_blocks=16,
         # The spacing of its data
         single_pixel_above=1.0,
     ),
@@ -373,7 +378,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         status="to_check",
         areas=((11.26, 51.36, 14.77, 53.56),),
         attribution=(
-            "© GeoBasis-DE/LGB ({today:%Y}), dl-de/by-2-0; "
+            "© GeoBasis-DE/LGB ({downloaded:%Y}), dl-de/by-2-0; "
             "© Geoportal Berlin, dl-de/by-2-0 (Daten geändert)"
         ),
         height_reference=_GERMAN_HEIGHTS,
@@ -391,7 +396,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         status="verified",
         exportable=True,
         areas=((10.59, 53.11, 14.42, 54.69),),
-        attribution="© GeoBasis-DE/M-V {today:%Y}, CC BY 4.0 (modified)",
+        attribution="© GeoBasis-DE/M-V {downloaded:%Y}, CC BY 4.0 (modified)",
         height_reference=_GERMAN_HEIGHTS,
         url=wcs("https://www.geodaten-mv.de/dienste/dgm_wcs", "mv_dgm"),
         decode=decode_tiff,
@@ -462,7 +467,8 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         areas=((7.77, 49.39, 10.24, 51.66),),
         attribution="HVBG - DGM1, dl-de/zero-2-0 (modified)",
         height_reference=_GERMAN_HEIGHTS,
-        url=wcs_copies("https://inspire-hessen.de/raster/dgm1/ows", "he_dgm1", (2, 4, 8, 16, 32)),
+        url=wcs_copies("https://inspire-hessen.de/raster/dgm1/ows", "he_dgm1", _HESSIAN_COPIES),
+        copies=_HESSIAN_COPIES,
         crs=UTM_32,
         data_spacing=1.0,
         # A copy between half a cell and a cell
@@ -481,7 +487,9 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         status="verified",
         exportable=True,
         areas=((7.51, 47.53, 10.50, 49.80),),
-        attribution=("Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0 ({today:%Y}, Daten geändert)"),
+        attribution=(
+            "Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0 ({downloaded:%Y}, Daten geändert)"
+        ),
         height_reference=_GERMAN_HEIGHTS,
         url=wcs_scaled(
             "https://owsproxy.lgl-bw.de/owsproxy/wcs/WCS_INSP_BW_Hoehe_Coverage_DGM1",
@@ -603,6 +611,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         ),
         item=re.compile(r"swissalti3d_\d{4}_(\d{4})-(\d{4})", re.ASCII),
         url=_swiss_file,
+        listed_place=(2_600, 1_199),  # Bern
         crs=LV95,
         corner=(0.0, 0.0),
         size=(1_000.0, 1_000.0),

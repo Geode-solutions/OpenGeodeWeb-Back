@@ -3,6 +3,7 @@ from __future__ import annotations
 # Standard library imports
 import contextlib
 import dataclasses
+import http.client
 import io
 import math
 import threading
@@ -19,6 +20,8 @@ from PIL import Image
 # Local application imports
 from opengeodeweb_back.basemap import (
     topography_formats,
+    topography_providers,
+    topography_requests,
     topography_services,
     topography_sources,
 )
@@ -469,6 +472,188 @@ def test_a_block_without_heights_is_a_hole(answering: Answering) -> None:
     missing = np.isnan(fetch_heights(area, 128, ["gugik_nmt"]).heights)
     assert missing[:64, 64:].all()
     assert missing.sum() == 64 * 64
+
+
+def corner_areas(box: Bounds, size: float, cells: int) -> list[Bounds]:
+    """Areas of some cells of a size on the ground, the box holding a few rows or columns of them
+    at each of its corners."""
+    west, south, east, north = mercator(box)
+    side = cells * size
+    return [
+        (x, y, x + side, y + side)
+        for held_x, held_y in ((5.5, 32.5), (32.5, 5.5), (12.5, 2.5), (20.5, 20.5))
+        for x in (west + held_x * size - side, east - held_x * size)
+        for y in (south + held_y * size - side, north - held_y * size)
+    ]
+
+
+@pytest.mark.parametrize("size", [2_600.0, 1_300.0, 600.0, 160.0])
+def test_a_surface_never_takes_too_many_requests(answering: Answering, size: float) -> None:
+    asked = answering(lambda url: placed(url, geotiff(slope(*grid_asked(url)[1:]))))
+    poland = (14.12, 49.00, 24.15, 54.84)
+    offered = 0
+    for area in corner_areas(poland, size / math.cos(math.radians(52)), 256):
+        asked.clear()
+        with contextlib.suppress(NoTopographyError):
+            fetch_heights(area, 256, ["gugik_nmt"])
+            offered += 1
+        assert len(asked) <= 24
+        for (left, bottom, right, top), rows, columns in map(grid_asked, asked):
+            # It answers zeros in larger ones, and a TIFF of one pixel cannot be read
+            on_the_ground = 1 / math.cosh((bottom + top) / 2 / EARTH_RADIUS)
+            assert max(right - left, top - bottom) * on_the_ground <= 6_100
+            assert min(rows, columns) > 1
+    # Small corners of large cells are still asked
+    assert offered or size > 160.0
+
+
+def test_a_block_received_is_kept_when_another_fails(
+    answering: Answering, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    area = place_of("gugik_nmt", 18_000.0, 128)
+    ground = sloping_from(area)
+    first = answering(lambda url: placed(url, geotiff(seen(ground, url) + 1.0)))
+    fetch_heights(area, 128, ["gugik_nmt"])
+    blocks = sorted(first)
+    assert len(blocks) == 16
+    forget_heights()
+    # Away from each other, so that no rectangle holds them alone
+    failing = {blocks[1], blocks[6], blocks[11]}
+    monkeypatch.setattr(topography_services, "BLOCK_WORKERS", 16)
+    together = threading.Barrier(16, timeout=10)
+
+    def some_fail(url: str) -> bytes:
+        together.wait()
+        if url in failing:
+            raise http_error(500)
+        return placed(url, geotiff(seen(ground, url) + 1.0))
+
+    answering(some_fail)
+    with pytest.raises(TopographyFailedError, match="HTTP 500"):
+        fetch_heights(area, 128, ["gugik_nmt"])
+    again = answering(lambda url: placed(url, geotiff(seen(ground, url) + 1.0)))
+    grid = fetch_heights(area, 128, ["gugik_nmt"])
+    assert set(again) == failing
+    assert grid.heights == pytest.approx(ground(*cell_centres(grid)) + 1.0, rel=1e-5)
+
+
+def test_a_closed_connection_is_opened_again_once(answering: Answering) -> None:
+    area = place_of("gugik_nmt", 9_999.0, 128)
+    seen_once: set[str] = set()
+
+    def closing(url: str) -> bytes:
+        if url not in seen_once and len(seen_once) < 2:
+            seen_once.add(url)
+            raise http.client.RemoteDisconnected(url)
+        return placed(url, geotiff(slope(*grid_asked(url)[1:])))
+
+    asked = answering(closing)
+    fetch_heights(area, 128, ["gugik_nmt"])
+    assert len(asked) == 4 + 2
+
+
+def test_closed_connections_are_not_opened_again_for_ever(answering: Answering) -> None:
+    def closing(url: str) -> bytes:
+        raise http.client.RemoteDisconnected(url)
+
+    asked = answering(closing)
+    with pytest.raises(TopographyFailedError, match="RemoteDisconnected"):
+        fetch_heights(place_of("gugik_nmt", 18_000.0, 128), 128, ["gugik_nmt"])
+    assert len(asked) <= 24
+
+
+def test_a_failing_server_is_left_alone(answering: Answering) -> None:
+    together = threading.Barrier(4, timeout=10)
+
+    def silent(_url: str) -> bytes:
+        with contextlib.suppress(threading.BrokenBarrierError):
+            together.wait()
+        raise TimeoutError
+
+    asked = answering(silent)
+    with pytest.raises(TopographyFailedError, match="TimeoutError"):
+        fetch_heights(place_of("gugik_nmt", 18_000.0, 128), 128, ["gugik_nmt"])
+    # The ones sent together, and no other
+    assert len(asked) == 4
+
+
+def test_a_polish_block_of_zeros_is_asked_again(answering: Answering) -> None:
+    area = place_of("gugik_nmt", 9_999.0, 128)
+    zeros = answering(lambda url: placed(url, geotiff(np.zeros(grid_asked(url)[1:]))))
+    with pytest.raises(NoTopographyError):
+        fetch_heights(area, 128, ["gugik_nmt"])
+    assert len(zeros) == 4
+    west = min(zeros)
+    answering(
+        lambda url: placed(
+            url, geotiff((np.zeros if url == west else np.ones)(grid_asked(url)[1:]))
+        )
+    )
+    assert np.isnan(fetch_heights(area, 128, ["gugik_nmt"]).heights).sum() == 64 * 64
+    again = answering(lambda url: placed(url, geotiff(np.ones(grid_asked(url)[1:]))))
+    assert np.all(fetch_heights(area, 128, ["gugik_nmt"]).heights == 1.0)
+    assert again == [west]
+
+
+def test_the_sea_of_the_others_is_not_asked_again(answering: Answering) -> None:
+    asked = answering(lambda url: placed(url, geotiff(np.zeros(grid_asked(url)[1:]))))
+    for _ in range(2):
+        with pytest.raises(NoTopographyError):
+            fetch_heights(place_of("maaamet_dtm"), 50, ["maaamet_dtm"])
+    assert len(asked) == 1
+
+
+def own_provider(source: str) -> topography_services.GridProvider:
+    (provider,) = (
+        dataclasses.replace(provider, status="verified", exportable=True)
+        for provider in topography_providers.NATIONAL_PROVIDERS
+        if provider.source == source
+    )
+    assert isinstance(provider, topography_services.GridProvider)
+    return provider
+
+
+def test_a_corrected_extent_leaves_no_hole(
+    answering: Answering, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = own_grid(HESSE)
+    area = own_area(service)
+    plane = plane_of(service)
+    asked = answering(lambda url: own_grid_answer(url, plane))
+    middle, _ = converted(service, *around(*service.place, 0.0, 0.0)[:2])
+    right = own_provider(HESSE)
+    assert right.extent is not None
+    wrong = dataclasses.replace(right, extent=(*right.extent[:2], middle, right.extent[3]))
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (wrong,))
+    holed = fetch_heights(area, 50, [HESSE]).heights
+    assert np.isnan(holed[:, 30:]).all()
+    # What the extent leaves out is never asked: nothing more to ask
+    fetch_heights(area, 50, [HESSE])
+    assert len(asked) == 1
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (right,))
+    grid = fetch_heights(area, 50, [HESSE])
+    assert not np.isnan(grid.heights).any()
+    for row, column in ((0, 0), (24, 25), (49, 49), (10, 27)):
+        assert grid.heights[row, column] == pytest.approx(
+            plane_at(service, grid, row, column), abs=2e-3
+        )
+
+
+def test_the_heights_of_two_copies_are_not_mixed(
+    answering: Answering, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = own_grid(HESSE)
+    asked = answering(lambda url: own_grid_answer(url, plane_of(service)))
+    url = "https://inspire-hessen.de/raster/dgm1/ows"
+    for copies in ((2, 4, 8, 16), (2, 4, 8, 16, 32)):
+        changed = dataclasses.replace(
+            own_provider(HESSE), url=topography_requests.wcs_copies(url, "he_dgm1", copies)
+        )
+        if "copies" in {field.name for field in dataclasses.fields(changed)}:
+            changed = dataclasses.replace(changed, copies=copies)
+        monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (changed,))
+        fetch_heights(own_area(service), 50, [HESSE])
+    assert [own_grid_asked(url)[1] for url in asked] == [16, 32]
 
 
 each_own_grid = pytest.mark.parametrize("service", OWN_GRIDS, ids=lambda service: service.source)

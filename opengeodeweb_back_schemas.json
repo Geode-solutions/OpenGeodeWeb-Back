@@ -270,7 +270,7 @@
               1024
             ],
             "default": 512,
-            "description": "About the number of heights on the longest side of the area, within a fifth: the heights are on a fixed grid, whose nearest spacing is taken."
+            "description": "About the number of heights on the longest side of the area, give or take about a fifth: the heights are on a fixed grid, whose nearest spacing is taken."
           },
           "sources": {
             "type": "array",

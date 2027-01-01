@@ -3,10 +3,12 @@ from __future__ import annotations
 # Standard library imports
 import itertools
 import math
+import threading
 import time
 import urllib.error
 import urllib.parse
 from abc import ABC, abstractmethod
+from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from functools import partial
 from http import HTTPStatus
@@ -32,13 +34,18 @@ from opengeodeweb_back.basemap.topography_formats import (
 )
 from opengeodeweb_back.basemap.topography_grid import (
     MIN_SIDE,
+    MIN_STRIP,
+    OUTER_CELLS,
     ROUNDING,
+    UNKNOWN,
     Block,
+    around,
     bilinear,
     covered_part,
     sampled,
     without_missing,
 )
+from opengeodeweb_back.basemap.topography_requests import coarsest_copy
 from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, WGS84, convert_xy, convert_xy_corners
 
 if TYPE_CHECKING:
@@ -53,7 +60,8 @@ if TYPE_CHECKING:
     from opengeodeweb_back.basemap.topography_grid import Cells
     from opengeodeweb_back.basemap.topography_requests import Request
 
-# As in the registry of the geological maps: "to_check" until the licence was read
+# As in the registry of the geological maps: "to_check" until the licence was read, or while the
+# service does not answer well enough
 type Status = Literal["verified", "to_check"]
 # The heights of a body, as a number of rows and columns, the north row first, and their bounds
 # when it gives them
@@ -65,9 +73,22 @@ type Decoder = Callable[[bytes, int, int], tuple[Heights, Bounds | None]]
 PIXELS_PER_CELL = (2, 2)
 # Valid pixels a cell needs, as a part of them
 MIN_VALID_PIXELS = 0.5
-# A provider asked by blocks: larger areas skip it, and it gets a few requests at once
-MAX_BLOCKS = 16
+# Cells on a side: cut in smaller blocks, a surface may get some of a single cell, and the answer of
+# a single pixel of Poland cannot be read
+MIN_BLOCK_SIDE = 3
+# Requests one surface takes at most from a provider asked by blocks, the ones sent again included:
+# larger areas skip it. It gets a few at once
+MAX_BLOCKS = 24
 BLOCK_WORKERS = 4
+# Of them, the ones sent again as the server closed the connection without an answer
+MAX_RECONNECTIONS = 4
+# Times largest_block, and largest_extent: what the outermost cells of a surface may add to them.
+# A block of their own would cost a request, and the whole area would be refused for them
+BLOCK_TOLERANCE = 1.2
+# Of it, what the blocks may have without them: an area as large as some whole blocks is a little
+# wider on the side of the equator
+BLOCK_ROUNDING = 1.02
+EXTENT_TOLERANCE = 1.05
 # Around the cells sampled in another grid: the server may leave out the pixels on the sides
 GRID_MARGIN_PIXELS = 2
 # Parts of a pixel an answer may be away from the bounds asked: measured under 0.0001 for the
@@ -75,17 +96,12 @@ GRID_MARGIN_PIXELS = 2
 MAX_SHIFT = 0.1
 # Times the pixels asked. Hesse answers finer ones, the others the very ones asked
 MAX_COARSENING = 1.5
-# Cells on each side which the limits do not count: they are past the area or cross its side, and a
-# provider must not be lost for them
-UNLIMITED_BORDER = 2
 # Of one layer. A few at once: more than for blocks, as they are small files or parts of files
 MAX_TILES = 64
 TILE_WORKERS = 8
-# Files one surface may need, and what may be asked of them: the real ones need far less
-MAX_FILES = 40
-# With the ones only reached by the cells which the limits do not count: for a strip of 40 files,
-# these cells may reach a row on each side
-MAX_FILES_AROUND = 130
+# Files one surface may need: larger areas skip the provider
+MAX_FILES = 64
+# What may be asked of them: the real ones need far less
 MAX_PARTS = 400
 MAX_PARTS_BYTES = 100_000_000
 # Of a list of files. The real ones have a few surveys of each: up to three for now
@@ -111,13 +127,40 @@ class Connection:
             return list(pool.map(get, asked, timeout=self.deadline - time.monotonic()))
 
 
+# Of the cells of a block: the ones to ask, or the ones a provider may have
+type Mask = npt.NDArray[np.bool_]
+
+
+def _all_cells(block: Block) -> Mask:
+    return np.ones((block.rows, block.columns), dtype=np.bool_)
+
+
 @dataclass(frozen=True)
 class Answer:
-    """Heights a provider can give for the cells it covers, not asked yet."""
+    """Heights a provider can give for the cells it covers, not asked yet.
+
+    They come by parts, which may be wider than the cells to ask. The ones received before a failure
+    are given first.
+    """
 
     name: str  # who fails when it does
     origin: str  # all that changes the heights of a cell: the address, the layer, the pixels
-    ask: Callable[[Block], Heights]  # of some of the cells covered
+    # Of some of the cells covered, at least for the ones to ask
+    ask: Callable[[Block, Mask], Iterator[tuple[Block, Heights]]]
+    # The cells of a block that our tables do not leave out
+    reached: Callable[[Block], Mask] = _all_cells
+    # How many requests some cells take, and how many they all may
+    requests: Callable[[Block, Mask], int] = lambda _block, _wanted: 1
+    most_requests: int = 2
+
+
+def _at_once(
+    heights: Callable[[Block], Heights],
+) -> Callable[[Block, Mask], Iterator[tuple[Block, Heights]]]:
+    def ask(block: Block, _wanted: Mask) -> Iterator[tuple[Block, Heights]]:
+        yield block, heights(block)
+
+    return ask
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -142,13 +185,14 @@ class Provider(ABC):
 
     # Where it has heights, as (west, south, east, north) degrees
     areas: tuple[Bounds, ...]
-    # {today} is replaced by the date of the request. Where the licence asks for it, it says that
-    # the heights are modified: they are resampled
+    # {downloaded} is replaced by the day of the download, the oldest one. Where the licence asks
+    # for it, it says that the heights are modified: they are resampled
     attribution: str
     height_reference: str
     # Heights meaning that there is none, besides the ones no ground can have
     missing: tuple[float, ...] = ()
-    # Metres on the ground, None without a limit: larger areas skip the provider
+    # Metres on the ground, None without a limit: larger areas skip the provider. Up to a
+    # twentieth more is asked, for the outermost cells
     largest_extent: float | None = None
 
     @property
@@ -177,24 +221,22 @@ class Provider(ABC):
         """The cells it is asked for."""
         return covered_part(self.areas, cells)
 
-    def _limited(self, cells: Cells) -> Block:
-        """The cells its limits count, of the ones it is asked for."""
-        return self.covered(cells).trimmed(UNLIMITED_BORDER)
-
     def can_answer(self, cells: Cells) -> bool:
         """Whether it is offered, and covers enough cells but not too many for it."""
-        covered, limited = self.covered(cells), self._limited(cells)
-        extent = max(limited.rows, limited.columns) * cells.spacing
+        covered = self.covered(cells)
+        if not self.is_offered or min(covered.rows, covered.columns) < MIN_SIDE:
+            return False
+        if self.largest_extent is None:
+            return True
+        side = max(covered.rows, covered.columns)
         return (
-            self.is_offered
-            and min(covered.rows, covered.columns) >= MIN_SIDE
-            and (self.largest_extent is None or extent <= self.largest_extent)
+            (side - OUTER_CELLS) * cells.spacing <= self.largest_extent
+            and side * cells.spacing <= EXTENT_TOLERANCE * self.largest_extent
         )
 
 
-def _even_parts(length: int, largest: int) -> list[tuple[int, int]]:
-    """The start and the end of the fewest parts, without a small one left at the end."""
-    count = math.ceil(length / largest)
+def _even_parts(length: int, count: int) -> list[tuple[int, int]]:
+    """The start and the end of each part, without a small one left at the end."""
     return list(itertools.pairwise(length * index // count for index in range(count + 1)))
 
 
@@ -228,6 +270,35 @@ def _at_bounds(pixels: Heights, placed: Bounds, asked: Bounds, border_ratio: flo
     return sampled(pixels, placed, *np.meshgrid(xs, ys))
 
 
+class _BlockServer:
+    """A server asked for the blocks of one surface, and no more once one failed.
+
+    A connection closed without an answer is opened again, a few times in all: seen in Poland, where
+    it came at once for some blocks while the others were answered.
+    """
+
+    def __init__(self, reconnections: int) -> None:
+        self._reconnections = reconnections
+        self._has_failed = False
+        self._lock = threading.Lock()
+
+    def ask(self, get: Callable[[], bytes]) -> bytes:
+        if self._has_failed:
+            raise CancelledError
+        try:
+            try:
+                return get()
+            except ConnectionError:
+                with self._lock:
+                    self._reconnections -= 1
+                    if self._reconnections < 0:
+                        raise
+                return get()
+        except DOWNLOAD_ERRORS:
+            self._has_failed = True
+            raise
+
+
 @dataclass(frozen=True, kw_only=True)
 class CellsProvider(Provider):
     """A service answering the Web Mercator cells asked."""
@@ -236,8 +307,13 @@ class CellsProvider(Provider):
     decode: Decoder
     # Rows, then columns
     pixels_per_cell: tuple[int, int] = PIXELS_PER_CELL
-    # Metres on the ground, None to ask the whole area at once
+    # Metres on the ground, None to ask the whole area at once. Up to a fifth more is asked, rather
+    # than the outermost cells alone
     largest_block: float | None = None
+    # Requests for one surface: fewer for a server too slow to answer them all in time
+    max_blocks: int = MAX_BLOCKS
+    # Whether it may answer a block without any height where there are some: it is not kept
+    doubtful_when_empty: bool = False
     # Pixels per side of one request, the ones added by border_ratio included, None without a limit
     largest_pixels: int | None = None
     # Metres on the ground: larger cells get a single pixel, for a server too slow to average more.
@@ -254,15 +330,30 @@ class CellsProvider(Provider):
 
     @override
     def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
-        origin = self._origin(self._pixels_per_cell(cells))
-        yield Answer(self.name, origin, partial(self._heights, cells, connection))
+        blocks = self._blocks(cells, self.covered(cells))
+        # A move may take two strips where the whole area is a single request
+        most = max(2, len(blocks))
+        server = _BlockServer(min(MAX_RECONNECTIONS, MAX_BLOCKS - most))
+        parts_to_ask = partial(_parts_to_ask, blocks)
+        yield Answer(
+            self.name,
+            self._origin(self._pixels_per_cell(cells)),
+            lambda asked, wanted: self._heights(
+                cells, connection, server, parts_to_ask(asked, wanted)
+            ),
+            requests=lambda asked, wanted: len(parts_to_ask(asked, wanted)),
+            most_requests=most,
+        )
 
     @override
     def can_answer(self, cells: Cells) -> bool:
-        return (
-            super().can_answer(cells)
-            and self._fewest_blocks(cells, self._limited(cells)) <= MAX_BLOCKS
-        )
+        if not super().can_answer(cells):
+            return False
+        covered = self.covered(cells)
+        if self.largest_block and self._cells_of_a_block(cells, covered) < MIN_BLOCK_SIDE:
+            return False
+        blocks = self._blocks(cells, covered)
+        return len(blocks) <= self.max_blocks
 
     def _pixels_per_cell(self, cells: Cells) -> tuple[int, int]:
         above = self.single_pixel_above
@@ -282,22 +373,27 @@ class CellsProvider(Provider):
                 side -= 1
         return side
 
-    def _fewest_blocks(self, cells: Cells, covered: Block) -> int:
-        """How many requests some cells need, were largest_block a whole number of them."""
-        side: float = self._largest_side(cells, covered)
-        if self.largest_block is not None:
-            side = min(side, self.largest_block / cells.spacing)
-        return math.ceil(covered.rows / side) * math.ceil(covered.columns / side)
+    def _cells_of_a_block(self, cells: Cells, covered: Block) -> int:
+        """The most cells on a side, for largest_block."""
+        if self.largest_block is None:
+            return max(covered.rows, covered.columns)
+        return int(BLOCK_TOLERANCE * self.largest_block / cells.widest(covered))
 
     def _blocks(self, cells: Cells, covered: Block) -> list[Block]:
         """The cells to ask at once, at most largest_block and largest_pixels wide and high."""
-        side = self._largest_side(cells, covered)
-        if self.largest_block is not None:
-            side = min(side, max(1, math.floor(self.largest_block / cells.spacing)))
+        most = min(self._largest_side(cells, covered), self._cells_of_a_block(cells, covered))
+        largest = self.largest_block
+        wanted = math.inf if largest is None else BLOCK_ROUNDING * largest / cells.widest(covered)
+
+        def parts(length: int) -> list[tuple[int, int]]:
+            # The outermost cells only widen the blocks, when they can
+            count = max(1, math.ceil((length - OUTER_CELLS) / wanted), math.ceil(length / most))
+            return _even_parts(length, count)
+
         return [
             Block(covered.top + top, covered.left + left, bottom - top, right - left)
-            for top, bottom in _even_parts(covered.rows, side)
-            for left, right in _even_parts(covered.columns, side)
+            for top, bottom in parts(covered.rows)
+            for left, right in parts(covered.columns)
         ]
 
     def _block_heights(
@@ -316,24 +412,68 @@ class CellsProvider(Provider):
         heights[valid < MIN_VALID_PIXELS * down * across] = np.nan
         return heights
 
-    def _heights(self, cells: Cells, connection: Connection, covered: Block) -> Heights:
-        """The heights of the cells covered, asked by blocks."""
-        blocks = self._blocks(cells, covered)
+    def _heights(
+        self,
+        cells: Cells,
+        connection: Connection,
+        server: _BlockServer,
+        parts: list[Block],
+    ) -> Iterator[tuple[Block, Heights]]:
+        """The heights of each part.
+
+        Raises the first failure after the last part received.
+        """
         down, across = per_cell = self._pixels_per_cell(cells)
-        margin = self._margin(max(max(block.rows, block.columns) for block in blocks))
+        margin = self._margin(max(max(part.rows, part.columns) for part in parts))
         # Around the area, but not outside the boxes either
         limits = covered_part(self.areas, cells, margin)
-        asked = [block.widened(margin).within(limits) for block in blocks]
-        urls = [
-            self.url(cells.bounds_of(wide), wide.columns * across, wide.rows * down)
-            for wide in asked
-        ]
-        heights = np.full((covered.rows, covered.columns), np.nan)
-        answers = connection.all(connection.get, urls, BLOCK_WORKERS)
-        for block, wide, body in zip(blocks, asked, answers, strict=True):
-            pixels = self._block_heights(wide, cells.bounds_of(wide), per_cell, body)
-            heights[block.inside(covered)] = pixels[block.inside(wide)]
-        return heights
+        wider = [part.widened(margin).within(limits) for part in parts]
+        failure: Exception | None = None
+        with download_pool(min(len(parts), BLOCK_WORKERS)) as pool:
+            answers = [
+                pool.submit(
+                    server.ask,
+                    partial(
+                        connection.get,
+                        self.url(cells.bounds_of(wide), wide.columns * across, wide.rows * down),
+                    ),
+                )
+                for wide in wider
+            ]
+            for part, wide, answer in zip(parts, wider, answers, strict=True):
+                try:
+                    left = max(0.0, connection.deadline - time.monotonic())
+                    pixels = self._block_heights(
+                        wide, cells.bounds_of(wide), per_cell, answer.result(left)
+                    )
+                except CancelledError:
+                    continue
+                except (*DOWNLOAD_ERRORS, NotHeightsError) as error:
+                    failure = failure or error
+                    # No more requests, but the ones already sent may be answered
+                    for following in answers:
+                        following.cancel()
+                    continue
+                heights = pixels[part.inside(wide)]
+                if self.doubtful_when_empty and np.isnan(heights).all():
+                    heights = np.full_like(heights, UNKNOWN)
+                yield part, heights
+        if failure is not None:
+            raise failure
+
+
+def _parts_to_ask(blocks: list[Block], asked: Block, wanted: Mask) -> list[Block]:
+    """Of each block, the rectangle around the cells wanted, which are given for the ones asked."""
+    parts = []
+    for block in blocks:
+        common = block.within(asked)
+        if common.is_empty:
+            continue
+        found = around(wanted[common.inside(asked)])
+        if found is not None:
+            part = found.moved(common.top, common.left)
+            parts.append(part.at_least(MIN_STRIP, block))
+    return parts
 
 
 def _centres(
@@ -390,6 +530,8 @@ class GridProvider(Provider):
     sheet_side: float | None = None
     # The bounds of its heights in its CRS, for a server refusing any area going past them
     extent: Bounds | None = None
+    # For a server having coarser copies of its heights: the sides of their pixels
+    copies: tuple[int, ...] = ()
 
     @property
     @override
@@ -398,8 +540,27 @@ class GridProvider(Provider):
 
     @override
     def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
-        origin = self._origin(self.pixels_per_side)
-        yield Answer(self.name, origin, partial(self._heights, cells, connection))
+        covered = self.covered(cells)
+        # The same ones for all the parts asked
+        sizes = self._pixel_sizes(cells, covered)
+        origin = self._origin(
+            self.pixels_per_side,
+            self.sheet_side,
+            # The cells on its sides have no height, as their pixels are not all asked
+            self.extent,
+            coarsest_copy(self.copies, sizes[0]),
+        )
+        heights = partial(self._heights, cells, connection, sizes)
+        yield Answer(self.name, origin, _at_once(heights), partial(self._reached, cells))
+
+    def _reached(self, cells: Cells, block: Block) -> Mask:
+        """The cells in its extent."""
+        if self.extent is None:
+            return _all_cells(block)
+        centres = _centres(cells, block, self.crs)
+        inside = (centres >= self.extent[:2]) & (centres <= self.extent[2:])
+        mask: Mask = inside.all(axis=1).reshape(block.rows, block.columns)
+        return mask
 
     def _pixel_sizes(self, cells: Cells, covered: Block) -> list[float]:
         """The width and the height of the pixels to ask, in the CRS of the provider."""
@@ -412,10 +573,11 @@ class GridProvider(Provider):
             sizes.append(size)
         return sizes
 
-    def _heights(self, cells: Cells, connection: Connection, covered: Block) -> Heights:
+    def _heights(
+        self, cells: Cells, connection: Connection, pixel: list[float], covered: Block
+    ) -> Heights:
         """The heights of the cells covered, found at their centres in the grid of the provider."""
         centres = _centres(cells, covered, self.crs)
-        pixel = self._pixel_sizes(cells, covered)
         sizes = np.array(pixel)
         # Whole pixels from the origin of the CRS, as the sheets of the provider
         first = np.floor(centres.min(axis=0) / sizes) - GRID_MARGIN_PIXELS
@@ -524,7 +686,7 @@ class TileProvider(Provider):
             layer, zoom = asked
             origin = self._origin(self.url(layer, zoom, 0, 0))
             ask = partial(self._layer_heights, server, asked, cells, connection)
-            yield Answer(f"{self.name} ({layer})", origin, ask)
+            yield Answer(f"{self.name} ({layer})", origin, _at_once(ask))
 
     def _layer_zooms(self, cells: Cells, covered: Block) -> list[tuple[str, int]]:
         """The layers to ask, in order, each with its zoom."""
@@ -623,16 +785,35 @@ class FilesProvider(Provider, ABC):
 
     @override
     def can_answer(self, cells: Cells) -> bool:
-        return (
-            super().can_answer(cells)
-            and len(self._places(cells, self._limited(cells))) <= MAX_FILES
-            and len(self._places(cells, self.covered(cells))) <= MAX_FILES_AROUND
-        )
+        return super().can_answer(cells) and len(self._files_of(cells)) <= MAX_FILES
 
     @override
     def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
-        origin = self._origin()
-        yield Answer(self.name, origin, partial(self._heights, cells, connection))
+        # The same ones for all the parts asked
+        sides = _cell_sides(cells, self.covered(cells), self.crs)
+        # The copy read in a file: each one is half as large as the one before
+        halves = math.floor(math.log2(min(sides) / self.pixel) + ROUNDING)
+        origin = self._origin(self.corner, self.size, self.copies, max(0, halves))
+        heights = partial(self._heights, cells, connection, sides)
+        yield Answer(self.name, origin, _at_once(heights), partial(self._reached, cells))
+
+    def _may_exist(self, _place: _Place) -> bool:
+        """Whether our table of its files does not leave out a place."""
+        return True
+
+    def _files_of(self, cells: Cells) -> list[_Place]:
+        """The places of the files to ask for a surface, all of them when the list is not known."""
+        places = self._places(cells, self.covered(cells))
+        return [place for place in places if self._may_exist(place)]
+
+    def _reached(self, cells: Cells, block: Block) -> Mask:
+        """The cells in the files that may exist."""
+        places = self._place_of(_centres(cells, block, self.crs))
+        reached = np.zeros(len(places), dtype=np.bool_)
+        for place in self._places(cells, block):
+            if self._may_exist(place):
+                reached |= (places == place).all(axis=1)
+        return reached.reshape(block.rows, block.columns)
 
     def _places(self, cells: Cells, whole: Block) -> list[_Place]:
         """The places of the files around a block of cells."""
@@ -675,10 +856,11 @@ class FilesProvider(Provider, ABC):
         ):
             raise NotHeightsError
 
-    def _heights(self, cells: Cells, connection: Connection, covered: Block) -> Heights:
+    def _heights(
+        self, cells: Cells, connection: Connection, sides: tuple[float, float], covered: Block
+    ) -> Heights:
         """The heights of the cells covered, found at their centres in the files."""
         centres = _centres(cells, covered, self.crs)
-        sides = _cell_sides(cells, covered, self.crs)
         places = self._place_of(centres)
         server = _Server(connection.deadline)
 
@@ -773,9 +955,11 @@ class NamedFilesProvider(FilesProvider):
     def _addresses(
         self, places: list[_Place], server: _Server, connection: Connection
     ) -> dict[_Place, str]:
-        return {
-            place: self.url(*place) for place in places if self.files is None or place in self.files
-        }
+        return {place: self.url(*place) for place in places if self._may_exist(place)}
+
+    @override
+    def _may_exist(self, place: _Place) -> bool:
+        return self.files is None or place in self.files
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -786,6 +970,8 @@ class ListedFilesProvider(FilesProvider):
     # The names of its items, with the column then the row: the last one in order is the newest
     item: re.Pattern[str]
     url: Callable[[str], str]  # of an item, on the host of the list
+    # A file known to exist: an empty list may come from a service that lost its items
+    listed_place: _Place
 
     @property
     @override
@@ -803,6 +989,8 @@ class ListedFilesProvider(FilesProvider):
             if found is not None:
                 place = int(found[1]), int(found[2])
                 names[place] = max(name, names.get(place, name))
+        if not listed and not list(self._names([self.listed_place], server, connection)):
+            raise NotHeightsError
         # The files have other names now
         if listed and not names:
             raise NotHeightsError

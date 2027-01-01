@@ -4,6 +4,7 @@ from __future__ import annotations
 
 # Standard library imports
 import dataclasses
+import datetime as dt
 import itertools
 import math
 import shutil
@@ -19,6 +20,7 @@ import pytest
 from opengeodeweb_back.basemap import (
     topography_providers,
     topography_sources,
+    topography_store,
 )
 from opengeodeweb_back.basemap.topography_services import CellsProvider
 from opengeodeweb_back.basemap.topography_sources import (
@@ -408,4 +410,64 @@ def test_the_margin_around_a_strip_is_not_kept(
     after = fetch_heights(moved(CHAMONIX, 2_500.0, 0.0), 128, [IGN])
     assert len(servers.hosts) == 2
     assert not math.isnan(before.heights.sum() + after.heights.sum())
+    check_heights(after, hills)
+
+
+DOWNLOADED = dt.date(2026, 12, 30)
+
+
+def on(monkeypatch: pytest.MonkeyPatch, days: int) -> None:
+    """Some days after the first download."""
+    day = DOWNLOADED + dt.timedelta(days=days)
+    monkeypatch.setattr(topography_store, "today", lambda: day, raising=False)
+
+
+def dated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Makes the IGN the only provider, with the day in its credit."""
+    only(
+        monkeypatch,
+        dataclasses.replace(ign_provider(), attribution="IGN {downloaded:%Y-%m-%d}"),
+    )
+
+
+def test_the_credit_has_the_day_of_the_download(
+    servers: FakeServers, hills: Ground, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dated(monkeypatch)
+    on(monkeypatch, 0)
+    assert fetch_heights(AREA, 128, [IGN]).attribution == "IGN 2026-12-30"
+    on(monkeypatch, 3)
+    kept = fetch_heights(AREA, 128, [IGN])
+    assert kept.attribution == "IGN 2026-12-30"
+    check_heights(kept, hills)
+    assert len(servers.hosts) == 1
+    # The oldest one of its heights
+    assert fetch_heights(moved(AREA, 2_500.0, 0.0), 128, [IGN]).attribution == "IGN 2026-12-30"
+    assert fetch_heights(moved(AREA, 90_000.0, 0.0), 128, [IGN]).attribution == "IGN 2027-01-02"
+
+
+@pytest.mark.parametrize(("days", "requests"), [(180, 1), (181, 2), (-1, 2)])
+@pytest.mark.usefixtures("hills")
+def test_old_heights_are_asked_again(
+    servers: FakeServers, monkeypatch: pytest.MonkeyPatch, days: int, requests: int
+) -> None:
+    dated(monkeypatch)
+    on(monkeypatch, 0)
+    fetch_heights(AREA, 128, [IGN])
+    on(monkeypatch, days)
+    fetch_heights(AREA, 128, [IGN])
+    grid = fetch_heights(AREA, 128, [IGN])
+    assert len(servers.hosts) == requests
+    day = DOWNLOADED + dt.timedelta(days=days if requests == 2 else 0)
+    assert grid.attribution == f"IGN {day}"
+
+
+def test_two_rectangles_are_asked_only_when_they_spare_much(
+    servers: FakeServers, hills: Ground
+) -> None:
+    fetch_either(AREA, 128)
+    servers.queries.clear()
+    # A tenth of the cells is known, in a corner
+    after = fetch_either(moved(AREA, 6_800.0, 6_800.0), 128)
+    assert cells_asked(servers) == [after.heights.shape]
     check_heights(after, hills)
