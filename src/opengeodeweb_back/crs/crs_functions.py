@@ -254,6 +254,16 @@ def vertical_coordinate_systems() -> frozenset[str]:
     return frozenset(f"{authority}:{code}" for authority, code in rows)
 
 
+@functools.cache
+def geocentric_coordinate_systems() -> frozenset[str]:
+    """CRS PROJ knows whose X, Y, Z start at the centre of the Earth, as "AUTHORITY:CODE"."""
+    rows = (
+        _query_proj_database("SELECT auth_name, code FROM geodetic_crs WHERE type = 'geocentric'")
+        or []
+    )
+    return frozenset(f"{authority}:{code}" for authority, code in rows)
+
+
 def longitude_width(west: float, east: float) -> float:
     """Degrees from west to east, going eastward: west > east crosses the antimeridian."""
     return east - west if west <= east else east - west + FULL_TURN

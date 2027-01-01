@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # Standard library imports
+import dataclasses
 import json
 import zipfile
 from dataclasses import dataclass, field
@@ -16,14 +17,23 @@ from opengeodeweb_microservice.database.data import Data
 
 # Local application imports
 from opengeodeweb_back import geode_functions
-from opengeodeweb_back.basemap import basemap_mesh, basemap_tiles, topography_sources
-from opengeodeweb_back.basemap.topography_mesh import build_topography
+from opengeodeweb_back.basemap import (
+    basemap_mesh,
+    basemap_tiles,
+    topography_mesh,
+    topography_sources,
+)
+from opengeodeweb_back.basemap.topography_mesh import HeightsChangedError, build_topography
 from opengeodeweb_back.basemap.topography_sources import (
     HeightGrid,
     NoTopographyError,
     TopographyFailedError,
 )
-from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, convert_xy_corners
+from opengeodeweb_back.crs.crs_functions import (
+    WEB_MERCATOR,
+    convert_xy_corners,
+    geographic_coordinate_systems,
+)
 from opengeodeweb_back.routes.basemap import blueprint_basemap
 from tests.basemap_helpers import LAMBERT_JSON
 from tests.native_save_helpers import export
@@ -83,6 +93,24 @@ def test_surface_looks_up_and_its_triangles_are_connected() -> None:
     # 36 triangle sides, of which 10 are on the border of the 3 x 2 squares
     borders = sum(len(surface.polygon_edges_on_border(polygon)) for polygon in polygons)
     assert borders == 10
+
+
+# The axes of EPSG:5513 run south and west, the ones of EPSG:5514 east and north
+@pytest.mark.parametrize("code", ["5513", "5514"])
+def test_surface_looks_up_whatever_the_axes(code: str) -> None:
+    krovak = geographic_coordinate_systems(True)[f"EPSG:{code}"]  # noqa: FBT003
+    prague = (1_601_000.0, 6_462_000.0, 1_605_000.0, 6_465_000.0)
+    grid = dataclasses.replace(height_grid(SLOPE), bounds_3857=prague)
+    surface = build_topography(grid, krovak).triangulated_surface
+    normals = [surface.polygon_normal(polygon) for polygon in range(surface.nb_polygons())]
+    assert len(normals) == 12
+    assert all(normal is not None and normal.value(2) > 0 for normal in normals)
+
+
+def test_a_conversion_changing_the_heights_is_refused() -> None:
+    geocentric = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "4978", "WGS 84")
+    with pytest.raises(HeightsChangedError):
+        build_topography(height_grid(SLOPE), geocentric)
 
 
 def test_surface_in_web_mercator() -> None:
@@ -188,7 +216,10 @@ def test_topography_without_margin(client: FlaskClient, heights: FakeHeights) ->
 
 
 @pytest.mark.parametrize("margin", [True, False])
-@pytest.mark.parametrize(("width", "height"), [(0.0, 0.0), (0.0, 3.0), (3.0, 0.0)])
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(0.0, 0.0), (0.0, 3.0), (3.0, 0.0), (1e-10, 1e-10), (1e-9, 1e-9)],
+)
 def test_area_without_a_size_gets_the_margin(
     client: FlaskClient, heights: FakeHeights, width: float, height: float, *, margin: bool
 ) -> None:
@@ -240,6 +271,30 @@ def test_unknown_crs_is_400(client: FlaskClient, heights: FakeHeights) -> None:
     unknown = {"authority": "FOO", "code": "1", "name": "x"}
     assert ask(client, crs=unknown).status_code == 400
     assert heights.asked == []
+
+
+def test_geocentric_crs_is_400(client: FlaskClient, heights: FakeHeights) -> None:
+    geocentric = {"authority": "EPSG", "code": "4978", "name": "WGS 84"}
+    # Chamonix, from the centre of the Earth
+    area = (4_413_000.0, 531_000.0, 4_414_000.0, 532_000.0)
+    response = ask(client, area, crs=geocentric)
+    assert response.status_code == 400
+    assert "geocentric" in response.get_json()["description"]
+    assert heights.asked == []
+
+
+def test_changed_heights_are_400(
+    client: FlaskClient, heights: FakeHeights, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def changed(*_args: object) -> None:
+        msg = "The CRS changes the heights"
+        raise HeightsChangedError(msg)
+
+    monkeypatch.setattr(topography_mesh, "build_topography", changed)
+    response = ask(client)
+    assert response.status_code == 400
+    assert response.get_json()["description"] == "The CRS changes the heights"
+    assert len(heights.asked) == 1
 
 
 def test_invalid_area_or_side_is_400(client: FlaskClient, heights: FakeHeights) -> None:

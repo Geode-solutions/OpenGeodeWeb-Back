@@ -20,7 +20,10 @@ from opengeodeweb_back.basemap import (
     topography_mesh,
     topography_sources,
 )
-from opengeodeweb_back.crs.crs_functions import geographic_coordinate_systems
+from opengeodeweb_back.crs.crs_functions import (
+    geocentric_coordinate_systems,
+    geographic_coordinate_systems,
+)
 from opengeodeweb_back.routes.basemap import schemas
 from opengeodeweb_back.typed_route import parse_params, raw_route, typed_route
 
@@ -38,6 +41,8 @@ logger = logging.getLogger(__name__)
 MARGIN_RATIO = 0.5
 MIN_SIZE = 1_000.0  # metres, in Web Mercator
 DEFAULT_MAX_SIDE = 512
+# Metres, in Web Mercator: shorter sides are lost in the rounding of the coordinates
+MIN_SIDE = 1e-3
 # In the data folder: where the heights come from, exported with the project
 TOPOGRAPHY_FILE = "topography.json"
 
@@ -154,12 +159,20 @@ def build(params: schemas.Build) -> schemas.BuildResponse:
 def _topography_area(
     params: schemas.Topography, crs: og_geosciences.GeographicCoordinateSystemInfo
 ) -> tuple[float, float, float, float]:
+    if crs.authority_code() in geocentric_coordinate_systems():
+        flask.abort(400, f"The CRS {crs.authority_code()} is geocentric: its Z is not a height")
     bounds = params.bounds
     projected = basemap_mesh.bounds_to_3857(
         (bounds.x_min, bounds.y_min, bounds.x_max, bounds.y_max), crs
     )
-    # No surface can be made without a width and a height
-    without_size = bounds.x_min == bounds.x_max or bounds.y_min == bounds.y_max
+    x_min, y_min, x_max, y_max = projected
+    # No surface can be made without a width and a height. In the CRS too: a line along one of its
+    # axes may get a small width once projected
+    without_size = (
+        bounds.x_min == bounds.x_max
+        or bounds.y_min == bounds.y_max
+        or min(x_max - x_min, y_max - y_min) < MIN_SIDE
+    )
     with_margin = params.margin is None or params.margin
     return padded(projected) if with_margin or without_size else projected
 
@@ -183,7 +196,7 @@ def topography(params: schemas.Topography) -> schemas.TopographyResponse:
             _topography_area(params, crs), params.max_side or DEFAULT_MAX_SIDE
         )
         surface = topography_mesh.build_topography(grid, crs)
-    except basemap_mesh.OutsideProjectionError as error:
+    except (basemap_mesh.OutsideProjectionError, topography_mesh.HeightsChangedError) as error:
         flask.abort(400, str(error))
     except topography_sources.NoTopographyError as error:
         flask.abort(_not_found(str(error)))

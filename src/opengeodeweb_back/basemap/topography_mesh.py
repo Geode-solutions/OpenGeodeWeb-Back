@@ -14,9 +14,25 @@ from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
 )
 
 if TYPE_CHECKING:
+    import numpy.typing as npt
     import opengeode_geosciences as og_geosciences
 
     from opengeodeweb_back.basemap.topography_sources import HeightGrid
+
+
+# Metres a conversion may move a height by: some CRS do, slightly
+HEIGHT_TOLERANCE = 1.0
+
+
+class HeightsChangedError(Exception):
+    """The Z of the CRS is not the supplied height."""
+
+
+def _looks_down(points: npt.NDArray[np.float64], triangles: npt.NDArray[np.int64]) -> bool:
+    """Whether the triangles are clockwise in XY, from the sum of their signed areas."""
+    first, second, third = (points[triangles[:, corner], :2] for corner in range(3))
+    u, v = second - first, third - first
+    return bool(np.sum(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]) < 0)
 
 
 def build_topography(
@@ -24,7 +40,8 @@ def build_topography(
 ) -> GeodeTriangulatedSurface3D:
     """Surface through the heights, in crs, with a hole where a height is missing.
 
-    Raises NoTopographyError when the heights are too sparse for any triangle.
+    Raises NoTopographyError when the heights are too sparse for any triangle, and
+    HeightsChangedError when crs does not keep the heights.
     """
     present = ~np.isnan(grid.heights)
     # Squares between four neighbouring cell centres, by their north-west corner
@@ -54,7 +71,7 @@ def build_topography(
     )
     north_west, north_east = vertices[:-1, :-1][squares], vertices[:-1, 1:][squares]
     south_west, south_east = vertices[1:, :-1][squares], vertices[1:, 1:][squares]
-    # Counterclockwise seen from above: the normals look up
+    # Counterclockwise seen from above, in Web Mercator
     triangles = np.column_stack(
         (south_west, south_east, north_east, south_west, north_east, north_west)
     ).reshape(-1, 3)
@@ -63,7 +80,14 @@ def build_topography(
     builder = surface.builder()
     builder.set_name(f"Topography ({grid.name})")
     builder.create_points(points)
+    convert_from_web_mercator(surface, crs)
+    converted = surface.triangulated_surface.points_array()
+    if np.abs(converted[:, 2] - points[:, 2]).max() > HEIGHT_TOLERANCE:
+        msg = f"The CRS {crs.authority_code()} does not keep the heights"
+        raise HeightsChangedError(msg)
+    # Axes running south or west may mirror the triangles: the normals must still look up
+    if _looks_down(converted, triangles):
+        triangles = triangles[:, ::-1]
     builder.create_triangles(triangles)
     builder.compute_polygon_adjacencies()
-    convert_from_web_mercator(surface, crs)
     return surface
