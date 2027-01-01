@@ -21,7 +21,12 @@ from sqlalchemy.exc import OperationalError
 # Local application imports
 from opengeodeweb_back import background_save, geode_functions, test_utils
 from opengeodeweb_back.app import create_app, register_ogw_back_blueprints
-from opengeodeweb_back.basemap import basemap_tiles, topography_providers, topography_sources
+from opengeodeweb_back.basemap import (
+    basemap_tiles,
+    topography_providers,
+    topography_services,
+    topography_sources,
+)
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
@@ -48,6 +53,7 @@ from tests.routes_helpers import (
     PHYSICAL_PROPERTIES_FILE,
     write_physical_properties_brep,
 )
+from tests.topography_helpers import IGN_HOST, SECOND, SECOND_HOST, FakeServers
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -412,3 +418,52 @@ def every_height_provider_offered(monkeypatch: pytest.MonkeyPatch) -> None:
         for provider in topography_providers.NATIONAL_PROVIDERS
     )
     monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", nationals)
+
+
+@pytest.fixture
+def servers(monkeypatch: pytest.MonkeyPatch) -> FakeServers:
+    """The second provider covers the world, and comes after all the others."""
+    providers = topography_providers.NATIONAL_PROVIDERS
+    ign = providers[0]
+    assert isinstance(ign, topography_services.CellsProvider)
+    second = dataclasses.replace(
+        ign,
+        source=SECOND,
+        name="Second",
+        areas=((-180.0, -90.0, 180.0, 90.0),),
+        attribution="Second credit",
+        height_reference="Second reference",
+        url=lambda *asked: ign.url(*asked).replace(IGN_HOST, SECOND_HOST),
+    )
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (*providers, second))
+    fake = FakeServers()
+    monkeypatch.setattr(topography_sources, "download", fake.get)
+    return fake
+
+
+@pytest.fixture
+def answering(monkeypatch: pytest.MonkeyPatch) -> Callable[[Callable[[str], bytes]], list[str]]:
+    """Makes every server answer a body, and returns the addresses asked."""
+
+    def install(body: Callable[[str], bytes]) -> list[str]:
+        asked: list[str] = []
+
+        def get(url: str) -> bytes:
+            asked.append(url)
+            return body(url)
+
+        monkeypatch.setattr(topography_sources, "download", get)
+        return asked
+
+    return install
+
+
+@pytest.fixture
+def england() -> topography_services.CellsProvider:
+    """A provider asked around the area."""
+    return next(
+        provider
+        for provider in topography_providers.NATIONAL_PROVIDERS
+        if isinstance(provider, topography_services.CellsProvider)
+        and provider.source == "ea_lidar_dtm"
+    )

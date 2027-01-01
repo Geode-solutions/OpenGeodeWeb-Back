@@ -1,0 +1,963 @@
+from __future__ import annotations
+
+# Standard library imports
+import contextlib
+import dataclasses
+import io
+import math
+import threading
+import urllib.error
+import urllib.parse
+from collections import Counter
+from dataclasses import dataclass, field
+
+# Third party imports
+import numpy as np
+import pytest
+from PIL import Image
+
+# Local application imports
+from opengeodeweb_back.basemap import (
+    topography_formats,
+    topography_services,
+    topography_sources,
+)
+from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS, HALF_WORLD
+from opengeodeweb_back.basemap.topography_sources import (
+    NoTopographyError,
+    TopographyFailedError,
+    fetch_heights,
+    possible_providers,
+)
+from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, convert_xy_corners
+from tests.topography_helpers import (
+    AUSTRALIA,
+    HESSE,
+    JAPAN,
+    OWN_GRIDS,
+    SERVICES,
+    WURTTEMBERG,
+    XML_ERROR,
+    Answering,
+    Bounds,
+    Ground,
+    Heights,
+    OwnGrid,
+    Service,
+    arcgrid,
+    around,
+    cell_centres,
+    flat,
+    geotiff,
+    grid_asked,
+    ground_side,
+    heights_with,
+    http_error,
+    inside,
+    located,
+    mercator,
+    missing_cells,
+    place_of,
+    placed,
+    seen,
+    slope,
+    sloping_from,
+)
+
+# The requests and the decoding are tested whatever the licence of each entry
+pytestmark = pytest.mark.usefixtures("every_height_provider_offered")
+
+
+@pytest.mark.parametrize("service", SERVICES, ids=lambda service: service.source)
+def test_each_provider_builds_its_request(service: Service, answering: Answering) -> None:
+
+    def answer(url: str) -> bytes:
+        heights = slope(*grid_asked(url)[1:])
+        if service.query.get("FORMAT") == "ArcGrid":
+            return arcgrid(heights)
+        return placed(url, geotiff(heights))
+
+    asked = answering(answer)
+    bounds = place_of(service.source)
+    grid = fetch_heights(bounds, 50, [service.source])
+
+    (url,) = asked
+    parts = urllib.parse.urlsplit(url)
+    assert f"{parts.scheme}://{parts.netloc}{parts.path}" == service.address
+    query = dict(urllib.parse.parse_qsl(parts.query))
+    assert query.items() >= service.query.items()
+    area, rows, columns = grid_asked(url)
+    border = service.border * (bounds[2] - bounds[0]) / 50
+    x_min, y_min, x_max, y_max = bounds
+    assert area == pytest.approx((x_min - border, y_min - border, x_max + border, y_max + border))
+    pixels = service.pixels
+    side = pixels * (50 + 2 * service.border)
+    assert (rows, columns) == (side, side)
+    assert set(query) - set(service.query) in (
+        {"BBOX", "WIDTH", "HEIGHT"},
+        {"bbox", "size"},
+        {"BOUNDINGBOX", "GRIDOFFSETS"},
+    )
+    assert grid.source == service.source
+    # The north row first, the pixels of a cell averaged
+    inside = slice(pixels * service.border, side - pixels * service.border)
+    blocks = slope(side, side)[inside, inside].reshape(50, pixels, 50, pixels)
+    assert np.array_equal(grid.heights, blocks.mean(axis=(1, 3)))
+
+
+def turned(url: str, ground: Ground, degrees: float) -> bytes:
+    """What a server with a national grid turned in Web Mercator answers.
+
+    It fills the rectangle of its grid around the area, and answers the Web Mercator rectangle
+    around that one: of the size asked, but wider, with empty corners.
+    """
+    (left, bottom, right, top), rows, columns = grid_asked(url)
+    width, height = right - left, top - bottom
+    sine, cosine = math.sin(math.radians(degrees)), math.cos(math.radians(degrees))
+    beside, above = height * sine * cosine, width * sine * cosine
+    pixel = ((width + 2 * beside) / columns, (height + 2 * above) / rows)
+    xs = left - beside + (np.arange(columns) + 0.5) * pixel[0]
+    ys = top + above - (np.arange(rows) + 0.5) * pixel[1]
+    x, y = xs - (left + right) / 2, ys[:, None] - (bottom + top) / 2
+    empty = np.abs(x * cosine + y * sine) > (width * cosine + height * sine) / 2
+    empty |= np.abs(y * cosine - x * sine) > (width * sine + height * cosine) / 2
+    assert empty[0, 0]
+    heights = np.where(empty, -9999.0, ground(xs, ys))
+    return located(geotiff(heights), (left - beside, top + above), pixel)
+
+
+TURNING = ["ea_lidar_dtm", "ingv_tinitaly"]
+
+
+@pytest.mark.parametrize("source", TURNING)
+@pytest.mark.parametrize("degrees", [1.4, 6.0])
+@pytest.mark.parametrize("height", [1.0, 0.5])
+def test_the_heights_of_a_turned_grid_are_at_their_place(
+    answering: Answering, source: str, degrees: float, height: float
+) -> None:
+    left, bottom, right, top = place_of(source)
+    area = (left, bottom, right, bottom + (top - bottom) * height)
+    ground = sloping_from(area)
+    asked = answering(lambda url: turned(url, ground, degrees))
+    grid = fetch_heights(area, 50, [source])
+    assert len(asked) == 1
+    # No hole, and no shift: the next column differs by more than a metre
+    assert grid.heights == pytest.approx(ground(*cell_centres(grid)), abs=5e-3)
+
+
+TIFF_SOURCES = [service.source for service in SERVICES if service.query.get("FORMAT") != "ArcGrid"]
+
+
+@pytest.mark.parametrize("source", TIFF_SOURCES)
+@pytest.mark.parametrize(
+    ("across", "down", "scale"),
+    [(1.0, 0.0, 1.0), (0.0, -1.0, 1.0), (0.3, 0.0, 1.0), (1_000.0, 0.0, 1.0), (0.0, 0.0, 2.0)],
+)
+def test_a_tiff_placed_elsewhere_is_a_failure(
+    answering: Answering, source: str, across: float, down: float, scale: float
+) -> None:
+    def elsewhere(url: str) -> bytes:
+        # Moved by some pixels, or with larger ones
+        (left, bottom, right, top), rows, columns = grid_asked(url)
+        width, height = (right - left) / columns, (top - bottom) / rows
+        corner = (left + across * width, top + down * height)
+        return located(geotiff(slope(rows, columns)), corner, (width * scale, height * scale))
+
+    answering(elsewhere)
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(place_of(source), 50, [source])
+
+
+@pytest.mark.parametrize(
+    ("source", "value", "nodata"),
+    [
+        ("ahn_dtm", 3.4028234663852886e38, None),
+        ("ahn_dtm", 3.4028234663852886e38, "3.4028234663852886e+38"),
+        ("ea_lidar_dtm", -3.4028234663852886e38, "-3.4028234663852886e+38"),
+        ("dhmv_dtm", -9999.0, "-9999"),
+        ("cuzk_dmr5g", -9999.0, None),
+        ("nrw_dgm", -9999.0, None),
+        ("brandenburg_dgm1", -9999.0, None),
+        ("ingv_tinitaly", -9999.0, None),
+        ("kartverket_nhm", -9999.0, None),
+        ("nrcan_hrdem", -32767.0, "-32767.0"),
+        ("nrcan_hrdem", -32767.0, None),
+        ("ign_es_mdt", -9999.0, None),
+        ("ign_es_mdt", -32768.0, "-32768"),
+        ("maaamet_dtm", -9999.0, None),
+        ("maaamet_dtm", math.nan, None),
+        # Written over the foreign land, without a tag
+        ("gugik_nmt", 0.0, None),
+        ("mv_dgm", 0.0, None),
+        ("ign_es_mdt", 0.0, None),
+        ("maaamet_dtm", 0.0, None),
+    ],
+)
+def test_no_data_values_are_gaps(
+    answering: Answering, source: str, value: float, nodata: str | None
+) -> None:
+    def across_a_border(url: str) -> bytes:
+        (left, _, right, _), rows, columns = grid_asked(url)
+        heights = slope(rows, columns)
+        # The first 20 of the 50 columns of the area, and what is asked before them
+        x_min, _, x_max, _ = place_of(source)
+        border = x_min + (x_max - x_min) * 20 / 50
+        heights[:, : round((border - left) / (right - left) * columns)] = value
+        if source == "ign_es_mdt":
+            return arcgrid(heights, nodata="" if nodata is None else f"NODATA_value {nodata}\n")
+        return placed(url, geotiff(heights, nodata=nodata))
+
+    answering(across_a_border)
+    missing = np.isnan(fetch_heights(place_of(source), 50, [source]).heights)
+    assert missing[:, :20].all()
+    assert not missing[:, 20:].any()
+
+
+def test_the_sea_at_zero_is_a_height(answering: Answering) -> None:
+    # Norway tags the cells without data, and writes the sea as 0
+    answering(lambda url: placed(url, geotiff(np.zeros(grid_asked(url)[1:]), nodata="-9999")))
+    grid = fetch_heights(place_of("kartverket_nhm"), 50, ["kartverket_nhm"])
+    assert np.all(grid.heights == 0.0)
+
+
+def test_low_ground_is_a_height(answering: Answering) -> None:
+    # The shore of the Dead Sea is the lowest
+    answering(lambda url: placed(url, geotiff(np.full(grid_asked(url)[1:], -430.0))))
+    assert np.all(fetch_heights(place_of("nrw_dgm"), 50, ["nrw_dgm"]).heights == -430.0)
+
+
+def test_a_cell_needs_half_of_its_pixels(answering: Answering) -> None:
+    def hole(pixels: Heights) -> None:
+        pixels[40, 60:62] = -9999.0  # half of a cell
+        pixels[50, 70:72] = -9999.0  # three quarters of another
+        pixels[51, 70] = -9999.0
+
+    heights = heights_with(answering, hole)
+    assert heights[20, 30] == slope(100, 100)[41, 60:62].mean()
+    assert missing_cells(heights) == [[25, 35]]
+
+
+def test_empty_tiff_tile_is_a_gap(answering: Answering) -> None:
+    # Not tagged: read as zeros otherwise, a cliff at the border
+    answering(lambda url: placed(url, geotiff(slope(*grid_asked(url)[1:]), empty={2})))
+    heights = fetch_heights(place_of("kartverket_nhm"), 50, ["kartverket_nhm"]).heights
+    # The south-west tile, of 64 pixels in an answer of 100: 36 rows of it
+    expected = np.zeros((50, 50), bool)
+    expected[32:, :32] = True
+    assert np.array_equal(np.isnan(heights), expected)
+    pixels = slope(100, 100).reshape(50, 2, 50, 2).mean(axis=(1, 3))
+    assert np.array_equal(heights[~expected], pixels[~expected])
+
+
+def test_only_empty_tiff_tiles_are_no_height(answering: Answering) -> None:
+    assert np.isnan(topography_formats.decode_tiff(geotiff(slope(4, 4), empty={0}), 4, 4)[0]).all()
+    answering(lambda url: placed(url, geotiff(slope(*grid_asked(url)[1:]), empty=range(4))))
+    with pytest.raises(NoTopographyError):
+        fetch_heights(place_of("kartverket_nhm"), 50, ["kartverket_nhm"])
+
+
+@pytest.mark.parametrize("source", ["nrw_dgm", "brandenburg_dgm1", "mv_dgm", "gugik_nmt"])
+def test_too_large_area_skips_the_provider(answering: Answering, source: str) -> None:
+    asked = answering(lambda url: placed(url, geotiff(slope(*grid_asked(url)[1:]))))
+    large, small = place_of(source, 21_000.0), place_of(source, 19_000.0)
+    with pytest.raises(NoTopographyError):
+        fetch_heights(large, 128, [source])
+    assert asked == []
+    assert source not in [provider.source for provider in possible_providers(large, 128)]
+    assert fetch_heights(small, 128, [source]).source == source
+    assert source in [provider.source for provider in possible_providers(small, 128)]
+
+
+@pytest.mark.parametrize(("max_side", "requests"), [(512, 1), (1000, 1), (1024, 4)])
+def test_north_rhine_westphalia_is_asked_by_blocks_of_pixels(
+    answering: Answering, max_side: int, requests: int
+) -> None:
+    bounds = place_of("nrw_dgm")
+    ground = sloping_from(bounds)
+    asked = answering(lambda url: placed(url, geotiff(seen(ground, url))))
+    grid = fetch_heights(bounds, max_side, ["nrw_dgm"])
+
+    assert len(asked) == requests
+    # It refuses more than 2020
+    assert max(max(grid_asked(url)[1:]) for url in asked) <= 2_000
+    assert grid.heights.shape == (max_side, max_side)
+    assert grid.heights == pytest.approx(ground(*cell_centres(grid)), abs=1e-3)
+
+
+def test_canada_is_asked_by_blocks_of_pixels(answering: Answering) -> None:
+    bounds = place_of("nrcan_hrdem")
+    ground = sloping_from(bounds)
+    asked = answering(
+        lambda url: placed(url, geotiff(seen(ground, url), order=">", nodata="-32767.0"))
+    )
+    grid = fetch_heights(bounds, 1024, ["nrcan_hrdem"])
+    # A single request of 2048 pixels takes about the whole time a server gets to answer
+    assert [grid_asked(url)[1:] for url in asked] == [(1024, 1024)] * 4
+    assert grid.heights == pytest.approx(ground(*cell_centres(grid)), abs=1e-3)
+
+
+@pytest.mark.parametrize(("side", "pixels"), [(200.0, 100), (50.0, 200)])
+def test_poland_gets_one_pixel_per_cell_larger_than_its_data(
+    answering: Answering, side: float, pixels: int
+) -> None:
+    # 100 cells of 2 m, then of 0.5 m, for heights every metre
+    asked = answering(lambda url: placed(url, geotiff(slope(*grid_asked(url)[1:]))))
+    fetch_heights(place_of("gugik_nmt", side), 100, ["gugik_nmt"])
+    assert [grid_asked(url)[1:] for url in asked] == [(pixels, pixels)]
+
+
+@pytest.mark.parametrize("max_side", [50, 79, 80, 81, 100, 200])
+def test_the_largest_request_counts_its_margin(
+    monkeypatch: pytest.MonkeyPatch,
+    answering: Answering,
+    england: topography_services.CellsProvider,
+    max_side: int,
+) -> None:
+    changed = dataclasses.replace(england, largest_pixels=200)
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (changed,))
+    bounds = place_of("ea_lidar_dtm")
+    ground = sloping_from(bounds)
+    asked = answering(lambda url: placed(url, geotiff(seen(ground, url))))
+    grid = fetch_heights(bounds, max_side, ["ea_lidar_dtm"])
+
+    assert max(max(grid_asked(url)[1:]) for url in asked) <= 200
+    # 80 cells and 10 more on each side, by 2 pixels: not cut more than needed
+    assert len(asked) == math.ceil(max_side / 80) ** 2
+    assert grid.heights == pytest.approx(ground(*cell_centres(grid)), abs=1e-2)
+
+
+def test_poland_is_asked_by_blocks(answering: Answering) -> None:
+    # About 12 x 7 km on the ground
+    x_min, y_min, x_max, y_max = place_of("gugik_nmt", 12_000.0)
+    bounds = (x_min, y_min, x_max, y_min + (y_max - y_min) * 7 / 12)
+    ground = sloping_from(bounds)
+    asked = answering(lambda url: placed(url, geotiff(seen(ground, url) + 1.0)))
+    grid = fetch_heights(bounds, 120, ["gugik_nmt"])
+
+    assert len(asked) == 6
+    on_the_ground = math.cos(math.radians(49.3))
+    for left, bottom, right, top in (grid_asked(url)[0] for url in asked):
+        assert (right - left) * on_the_ground <= 5_001
+        assert (top - bottom) * on_the_ground <= 5_001
+    assert grid.heights == pytest.approx(ground(*cell_centres(grid)) + 1.0, rel=1e-5)
+
+
+@pytest.mark.parametrize("side", [5_000.0, 5_004.0])
+def test_no_block_is_a_sliver(answering: Answering, side: float) -> None:
+    # About the size of the largest block, or a little over: a TIFF of one pixel cannot be read
+    asked = answering(lambda url: placed(url, geotiff(slope(*grid_asked(url)[1:]))))
+    fetch_heights(place_of("gugik_nmt", side), 1024, ["gugik_nmt"])
+    assert min(min(grid_asked(url)[1:]) for url in asked) >= 512
+
+
+def test_only_the_edge_of_the_whole_grid_counts_between_blocks(answering: Answering) -> None:
+    def zeros_on_the_join(url: str) -> bytes:
+        # The western blocks lack their last column, which is inside the grid
+        bounds, rows, columns = grid_asked(url)
+        pixels = slope(rows, columns)
+        if bounds[0] < place_of("gugik_nmt", 0.0)[0] - 1:
+            pixels[10:12, -1:] = 0.0
+        return placed(url, geotiff(pixels))
+
+    asked = answering(zeros_on_the_join)
+    heights = fetch_heights(place_of("gugik_nmt", 9_999.0), 128, ["gugik_nmt"]).heights
+    assert len(asked) == 4
+    assert missing_cells(heights) == [[10, 63], [11, 63], [74, 63], [75, 63]]
+
+
+def test_a_block_without_heights_is_a_hole(answering: Answering) -> None:
+    def answer(url: str) -> bytes:
+        bounds, rows, columns = grid_asked(url)
+        centre = place_of("gugik_nmt", 0.0)
+        north_east = bounds[0] >= centre[0] - 1 and bounds[1] >= centre[1] - 1
+        pixels = np.zeros((rows, columns)) if north_east else slope(rows, columns)
+        return placed(url, geotiff(pixels))
+
+    answering(answer)
+    missing = np.isnan(fetch_heights(place_of("gugik_nmt", 9_999.0), 128, ["gugik_nmt"]).heights)
+    assert missing[:64, 64:].all()
+    assert missing.sum() == 64 * 64
+
+
+each_own_grid = pytest.mark.parametrize("service", OWN_GRIDS, ids=lambda service: service.source)
+# The south-west corner of the cells of Hesse
+HESSE_CORNER = (411_000, 5_471_000)
+# The height of the sheets of Baden-Württemberg
+BW_SHEET = 20_000
+
+
+def own_grid(source: str) -> OwnGrid:
+    return next(service for service in OWN_GRIDS if service.source == source)
+
+
+def own_area(service: OwnGrid, side: float = 4_000.0) -> Bounds:
+    """An area of a service, its side in metres on the ground."""
+    longitude, latitude = service.place
+    stretched = ground_side(latitude, side)
+    return around(longitude, latitude, stretched, stretched)
+
+
+def interval(text: str, axis: str) -> tuple[float, float]:
+    """The numbers of "axis(low,high)"."""
+    low, high = text.removeprefix(f"{axis}(").removesuffix(")").split(",")
+    return float(low), float(high)
+
+
+def own_grid_asked(url: str) -> tuple[Bounds, float, float]:
+    """The bounds of a request in the CRS of the service, and its pixels in these units."""
+    pairs = urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)
+    query = dict(pairs)
+    if "BBOX" in query:
+        bounds, rows, columns = grid_asked(url)
+    else:
+        east, north = (text for name, text in pairs if name == "SUBSET")
+        (x_min, x_max), (y_min, y_max) = interval(east, "E"), interval(north, "N")
+        bounds = (x_min, y_min, x_max, y_max)
+        if "SCALESIZE" not in query:
+            copy = float(query["COVERAGEID"].removeprefix("he_dgm1").removeprefix("_") or 1)
+            return bounds, copy, copy
+        across, down = query["SCALESIZE"].split("),")
+        columns = int(across.removeprefix("x("))
+        rows = int(down.removeprefix("y(").removesuffix(")"))
+    return bounds, (bounds[2] - bounds[0]) / columns, (bounds[3] - bounds[1]) / rows
+
+
+def own_grid_answer(url: str, ground: Ground) -> bytes:
+    """A GeoTIFF of a ground given in the CRS of the service, placed as the service does."""
+    (left, bottom, right, top), across, down = own_grid_asked(url)
+    if "inspire-hessen" in url:
+        # Its own cells, the ones wholly inside the area: neither the bounds nor the size asked
+        x, y = HESSE_CORNER
+        left = x + math.ceil((left - x) / across) * across
+        right = x + math.floor((right - x) / across) * across
+        bottom = y + math.ceil((bottom - y) / down) * down
+        top = y + math.floor((top - y) / down) * down
+    columns, rows = round((right - left) / across), round((top - bottom) / down)
+    xs = left + (np.arange(columns) + 0.5) * across
+    ys = top - (np.arange(rows) + 0.5) * down
+    heights = ground(xs, ys)
+    if "lgl-bw" in url:
+        # The rows of pixels across two of its sheets stay empty
+        heights[np.abs(ys - np.round(ys / BW_SHEET) * BW_SHEET) < down / 2 - 1e-6] = 0.0
+    return located(geotiff(heights), (left, top), (across, down))
+
+
+def converted(service: OwnGrid, x: float, y: float) -> tuple[float, float]:
+    """A Web Mercator position in the CRS of the service."""
+    return convert_xy_corners((x, y, x, y), WEB_MERCATOR, service.crs)[0]
+
+
+def plane_of(service: OwnGrid) -> Ground:
+    """A linear slope in the CRS of the service: 500 m at its place, steeper northward."""
+    x, y = converted(service, *around(*service.place, 0.0, 0.0)[:2])
+    rise = service.rise
+    return lambda xs, ys: 500.0 + rise * (xs - x) + 3 * rise * (ys[:, None] - y)
+
+
+def plane_at(service: OwnGrid, grid: topography_sources.HeightGrid, row: int, column: int) -> float:
+    xs, ys = cell_centres(grid)
+    x, y = converted(service, xs[column], ys[row])
+    return float(plane_of(service)(np.array([x]), np.array([y]))[0, 0])
+
+
+@each_own_grid
+@pytest.mark.parametrize("side", [100.0, 4_000.0])
+def test_a_slope_of_another_crs_stays_linear(
+    answering: Answering, service: OwnGrid, side: float
+) -> None:
+    plane = plane_of(service)
+    asked = answering(lambda url: own_grid_answer(url, plane))
+    grid = fetch_heights(own_area(service, side), 50, [service.source])
+
+    assert len(asked) == 1
+    assert grid.source == service.source
+    assert grid.heights.shape == (50, 50)
+    assert not np.isnan(grid.heights).any()
+    for row, column in ((0, 0), (0, 49), (49, 0), (49, 49), (24, 25), (10, 40)):
+        # In millimetres: a shift of a tenth of a metre would show
+        assert grid.heights[row, column] == pytest.approx(
+            plane_at(service, grid, row, column), abs=2e-3
+        )
+
+
+def test_an_australian_slope_follows_the_latitude(answering: Answering) -> None:
+    # Without the CRS functions: GDA94 and WGS 84 are taken as the same
+    service = own_grid(AUSTRALIA)
+    answering(lambda url: own_grid_answer(url, lambda xs, ys: 10 * (xs - 150) - 20 * ys[:, None]))
+    grid = fetch_heights(own_area(service), 50, [AUSTRALIA])
+    xs, ys = cell_centres(grid)
+    longitudes = np.degrees(xs / EARTH_RADIUS)
+    latitudes = np.degrees(np.arctan(np.sinh(ys / EARTH_RADIUS)))
+    expected = 10 * (longitudes - 150) - 20 * latitudes[:, None]
+    assert grid.heights == pytest.approx(expected, abs=1e-3)
+
+
+@each_own_grid
+def test_an_own_grid_is_asked_a_little_wider_than_the_cells(
+    answering: Answering, service: OwnGrid
+) -> None:
+    asked = answering(lambda url: own_grid_answer(url, plane_of(service)))
+    area = own_area(service)
+    fetch_heights(area, 50, [service.source])
+
+    (url,) = asked
+    parts = urllib.parse.urlsplit(url)
+    assert f"{parts.scheme}://{parts.netloc}{parts.path}" == service.address
+    pairs = urllib.parse.parse_qsl(parts.query)
+    assert [pair for pair in pairs if pair in service.fixed] == service.fixed
+    variable = [name for name, value in pairs if (name, value) not in service.fixed]
+    assert (
+        variable
+        == {
+            HESSE: ["COVERAGEID", "SUBSET", "SUBSET"],
+            WURTTEMBERG: ["SUBSET", "SUBSET", "SCALESIZE"],
+            AUSTRALIA: ["BBOX", "WIDTH", "HEIGHT"],
+        }[service.source]
+    )
+
+    (left, bottom, right, top), across, down = own_grid_asked(url)
+    corners = convert_xy_corners(area, WEB_MERCATOR, service.crs)
+    xs, ys = zip(*corners, strict=True)
+    # From the outermost centres, half a cell of 80 m inside
+    cell_x, cell_y = (max(xs) - min(xs)) / 50, (max(ys) - min(ys)) / 50
+    for outside, pixel, cell in (
+        (min(xs) - left, across, cell_x),
+        (right - max(xs), across, cell_x),
+        (min(ys) - bottom, down, cell_y),
+        (top - max(ys), down, cell_y),
+    ):
+        assert -cell / 2 < outside <= 3 * max(pixel, cell)
+    # Cells of 80 m: one of the copies of Hesse, two pixels per cell in Australia
+    part = {HESSE: 32 / 80, WURTTEMBERG: 1.0, AUSTRALIA: 1 / 2}[service.source]
+    assert across / cell_x == pytest.approx(part, rel=0.1)
+    assert down / cell_y == pytest.approx(part, rel=0.1)
+
+
+@pytest.mark.parametrize(
+    ("cell", "coverage"),
+    [
+        (0.4, "he_dgm1"),
+        (1.9, "he_dgm1"),
+        (2.1, "he_dgm1_2"),
+        (7.9, "he_dgm1_4"),
+        (19.5, "he_dgm1_16"),
+        (33.0, "he_dgm1_32"),
+        (390.0, "he_dgm1_32"),
+    ],
+)
+def test_hesse_answers_the_coarsest_copy_not_coarser_than_the_cells(
+    answering: Answering, cell: float, coverage: str
+) -> None:
+    service = own_grid(HESSE)
+    asked = answering(lambda url: own_grid_answer(url, plane_of(service)))
+    grid = fetch_heights(own_area(service, 128 * cell), 128, [HESSE])
+    (url,) = asked
+    assert dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))["COVERAGEID"] == coverage
+    assert grid.heights[5, 120] == pytest.approx(plane_at(service, grid, 5, 120), abs=1e-2)
+
+
+@pytest.mark.parametrize(("source", "spacing"), [(WURTTEMBERG, 1.0), (AUSTRALIA, 5.0)])
+def test_no_finer_heights_than_the_data_are_asked(
+    answering: Answering, source: str, spacing: float
+) -> None:
+    # Cells of 10 cm: the same heights would be repeated, and draw steps
+    service = own_grid(source)
+    asked = answering(lambda url: own_grid_answer(url, plane_of(service)))
+    fetch_heights(own_area(service, 12.8), 128, [source])
+    bounds, across, down = own_grid_asked(asked[0])
+    metres = 111_320.0 if source == AUSTRALIA else 1.0
+    assert down * metres == pytest.approx(spacing, rel=0.25)
+    assert across * metres * (
+        math.cos(math.radians(service.place[1])) if source == AUSTRALIA else 1.0
+    ) == pytest.approx(spacing, rel=0.25)
+    assert (bounds[3] - bounds[1]) * metres < 50.0
+
+
+@pytest.mark.parametrize(
+    ("source", "missing"),
+    [(HESSE, -9999.0), (WURTTEMBERG, 0.0), (WURTTEMBERG, 32_768.0), (AUSTRALIA, 0.0)],
+)
+def test_gaps_of_an_own_grid_are_not_blended(
+    answering: Answering, source: str, missing: float
+) -> None:
+    service = own_grid(source)
+    middle, _ = converted(service, *around(*service.place, 0.0, 0.0)[:2])
+
+    def ground(xs: Heights, ys: Heights) -> Heights:
+        heights = np.full((ys.size, xs.size), 500.0)
+        heights[:, xs < middle] = missing
+        return heights
+
+    answering(lambda url: own_grid_answer(url, ground))
+    heights = fetch_heights(own_area(service), 50, [source]).heights
+    assert np.isnan(heights[:, :23]).all()
+    assert np.all(heights[:, 27:] == 500.0)
+    assert set(np.unique(heights[~np.isnan(heights)])) == {500.0}
+
+
+def test_an_own_grid_stays_empty_outside_its_box(answering: Answering) -> None:
+    service = own_grid(WURTTEMBERG)
+    # Across the western side of its box
+    side = ground_side(48.0, 5_000.0)
+    asked = answering(lambda url: own_grid_answer(url, plane_of(service)))
+    grid = fetch_heights(around(7.51, 48.0, side, side), 50, [WURTTEMBERG])
+    covered = inside(grid, (7.51, 47.53, 10.50, 49.80))
+    assert np.array_equal(~np.isnan(grid.heights), covered)
+    row, column = map(int, np.argwhere(covered)[0])
+    assert grid.heights[row, column] == pytest.approx(
+        plane_at(service, grid, row, column), abs=2e-3
+    )
+    (left, _, right, _), _, _ = own_grid_asked(asked[0])
+    assert right - left < 3_100.0
+
+
+@each_own_grid
+@pytest.mark.parametrize("body", [XML_ERROR, b""])
+def test_an_error_page_instead_of_an_own_grid_is_a_failure(
+    answering: Answering, service: OwnGrid, body: bytes
+) -> None:
+    answering(lambda _url: body)
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(own_area(service), 50, [service.source])
+
+
+@each_own_grid
+@pytest.mark.parametrize(
+    ("west", "east"),
+    [
+        pytest.param(25.0, 25.0, id="elsewhere"),
+        pytest.param(0.5, 0.0, id="without its western half"),
+        pytest.param(0.0, -0.1, id="without its eastern tenth"),
+    ],
+)
+def test_an_own_grid_not_covering_the_cells_is_a_failure(
+    answering: Answering, service: OwnGrid, west: float, east: float
+) -> None:
+    def answer(url: str) -> bytes:
+        (left, bottom, right, top), across, down = own_grid_asked(url)
+        width = right - left
+        columns = round(width * (1 + east - west) / across)
+        rows = round((top - bottom) / down)
+        corner = (left + west * width, top)
+        return located(geotiff(slope(rows, columns)), corner, (across, down))
+
+    answering(answer)
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(own_area(service), 50, [service.source])
+
+
+@each_own_grid
+def test_an_own_grid_much_coarser_than_asked_is_a_failure(
+    answering: Answering, service: OwnGrid
+) -> None:
+    def coarse(url: str) -> bytes:
+        (left, bottom, right, top), _, _ = own_grid_asked(url)
+        return located(geotiff(slope(4, 5)), (left, top), ((right - left) / 5, (top - bottom) / 4))
+
+    answering(coarse)
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(own_area(service), 50, [service.source])
+
+
+@pytest.mark.parametrize(
+    ("source", "place", "extent"),
+    [
+        (HESSE, (10.2, 49.6), (411_000, 5_471_000, 587_000, 5_724_000)),
+        (WURTTEMBERG, (10.48, 47.75), (387_999.5, 5_263_999.5, 611_000.5, 5_520_000.5)),
+    ],
+)
+def test_an_own_grid_is_not_asked_past_its_coverage(
+    answering: Answering, source: str, place: tuple[float, float], extent: Bounds
+) -> None:
+    # These servers refuse an area going past it, however little. Across its eastern side here
+    service = own_grid(source)
+    asked = answering(lambda url: own_grid_answer(url, flat(500.0)))
+    side = ground_side(place[1], 6_000.0)
+    grid = fetch_heights(around(*place, side, side), 64, [source])
+    (left, bottom, right, top), _, _ = own_grid_asked(asked[0])
+    assert extent[0] <= left < right <= extent[2]
+    assert extent[1] <= bottom < top <= extent[3]
+    # The cells past it stay missing, the others have their heights
+    xs, ys = cell_centres(grid)
+    for column in (0, 20, 63):
+        east, _ = converted(service, xs[column], ys[32])
+        if abs(east - extent[2]) > 200:
+            assert np.isnan(grid.heights[32, column]) == (east > extent[2])
+    # Nothing to ask wholly outside
+    asked.clear()
+    beyond = {HESSE: (10.235, 49.45), WURTTEMBERG: (10.499, 47.56)}[source]
+    with pytest.raises(NoTopographyError):
+        fetch_heights(around(*beyond, 300.0, 300.0), 64, [source])
+    assert asked == []
+
+
+@pytest.mark.parametrize("side", [3_000.0, 19_900.0])
+@pytest.mark.parametrize("max_side", [50, 128])
+def test_the_joins_of_the_sheets_leave_no_line_of_holes(
+    answering: Answering, side: float, max_side: int
+) -> None:
+    # The sheets join at N 5 300 000, which is at 47.85 degrees here, and every 20 km from it
+    service = own_grid(WURTTEMBERG)
+    answering(lambda url: own_grid_answer(url, plane_of(service)))
+    stretched = ground_side(47.85, side)
+    grid = fetch_heights(around(8.0, 47.85, stretched, stretched), max_side, [WURTTEMBERG])
+    assert not np.isnan(grid.heights).any()
+    last = max_side - 1
+    for row, column in ((0, last), (last // 2, 0), (last, last)):
+        assert grid.heights[row, column] == pytest.approx(
+            plane_at(service, grid, row, column), abs=2e-3
+        )
+
+
+def test_hesse_has_a_largest_area(answering: Answering) -> None:
+    service = own_grid(HESSE)
+    answering(lambda url: own_grid_answer(url, plane_of(service)))
+    sources = [
+        [provider.source for provider in possible_providers(own_area(service, side), 1024)]
+        for side in (49_000.0, 51_000.0)
+    ]
+    assert HESSE in sources[0]
+    assert HESSE not in sources[1]
+
+
+# Around Hakone: 128 cells of this size in Web Mercator
+HAKONE = (139.02, 35.22)
+
+
+def gsi_png(heights: Heights) -> bytes:
+    """A tile of heights, written as the GSI does."""
+    missing = np.isnan(heights)
+    values = np.round(np.where(missing, 0.0, heights) * 100).astype(int) % (1 << 24)
+    values[missing] = 1 << 23
+    pixels = np.stack((values >> 16, values >> 8 & 255, values & 255), axis=-1)
+    file = io.BytesIO()
+    Image.fromarray(pixels.astype(np.uint8)).save(file, "PNG")
+    return file.getvalue()
+
+
+@dataclass
+class Japan:
+    """The tiles of the GSI: a ground per layer, no tile for the other layers."""
+
+    grounds: dict[str, Ground | Exception] = field(default_factory=dict)
+    # Layer, zoom, column and row of each tile asked
+    asked: list[tuple[str, int, int, int]] = field(default_factory=list)
+
+    def get(self, url: str) -> bytes:
+        prefix = "https://cyberjapandata.gsi.go.jp/xyz/"
+        assert url.startswith(prefix)
+        assert url.endswith(".png")
+        layer, *numbers = url.removeprefix(prefix).removesuffix(".png").split("/")
+        zoom, column, row = map(int, numbers)
+        self.asked.append((layer, zoom, column, row))
+        ground = self.grounds.get(layer, http_error(404))
+        if isinstance(ground, Exception):
+            raise ground
+        pixel = 2 * HALF_WORLD / 256 / 2**zoom
+        xs = -HALF_WORLD + (column * 256 + np.arange(256) + 0.5) * pixel
+        ys = HALF_WORLD - (row * 256 + np.arange(256) + 0.5) * pixel
+        return gsi_png(ground(xs, ys))
+
+    def layers(self) -> list[tuple[str, int]]:
+        """The layers asked, each with its zoom, in order."""
+        return list(dict.fromkeys((layer, zoom) for layer, zoom, _, _ in self.asked))
+
+
+@pytest.fixture
+def japan(monkeypatch: pytest.MonkeyPatch) -> Japan:
+    fake = Japan()
+    monkeypatch.setattr(topography_sources, "download", fake.get)
+    return fake
+
+
+def hakone(cell: float, side: int = 128) -> Bounds:
+    """An area of square cells, their size in Web Mercator metres."""
+    return around(*HAKONE, side * cell, side * cell)
+
+
+ALL_LAYERS = [
+    ("dem1a_png", 17),
+    ("dem5a_png", 15),
+    ("dem5b_png", 15),
+    ("dem5c_png", 15),
+    ("dem_png", 14),
+]
+
+
+@pytest.mark.parametrize(
+    ("cell", "layers"),
+    [
+        # The pixels are 1.19 m wide at zoom 17, 4.78 at 15, 9.55 at 14 and 19.1 at 13
+        (0.5, ALL_LAYERS),
+        (1.2, ALL_LAYERS),
+        (2.5, ALL_LAYERS[1:]),
+        (4.8, ALL_LAYERS[1:]),
+        (9.6, ALL_LAYERS[4:]),
+        (19.2, [("dem_png", 13)]),
+        (700.0, [("dem_png", 8)]),
+    ],
+)
+def test_the_layers_of_japan_are_asked_in_order_at_a_useful_zoom(
+    japan: Japan, cell: float, layers: list[tuple[str, int]]
+) -> None:
+    with pytest.raises(NoTopographyError):
+        fetch_heights(hakone(cell), 128, [JAPAN])
+    assert japan.layers() == layers
+
+
+@pytest.mark.parametrize("cell", [1.5, 5.0, 24.0])
+def test_a_slope_over_the_tiles_of_japan_stays_linear(japan: Japan, cell: float) -> None:
+    area = hakone(cell, 256)
+
+    def ground(xs: Heights, ys: Heights) -> Heights:
+        # From below the sea level, in steps of a centimetre
+        return -100.0 + (xs - area[0]) / 2 + (ys[:, None] - area[1]) / 3
+
+    japan.grounds = dict.fromkeys(dict(ALL_LAYERS), ground)
+    grid = fetch_heights(area, 256, [JAPAN])
+    assert grid.source == JAPAN
+    assert grid.heights.min() < 0
+    assert grid.heights == pytest.approx(ground(*cell_centres(grid)), abs=6e-3)
+    assert len(japan.layers()) == 1
+    assert len({(column, row) for _, _, column, row in japan.asked}) > 1
+
+
+def test_a_layer_of_japan_without_tiles_moves_to_the_next(japan: Japan) -> None:
+    japan.grounds = {"dem5b_png": flat(7.0), "dem_png": flat(9.0)}
+    grid = fetch_heights(hakone(5.0), 128, [JAPAN])
+    assert np.all(grid.heights == 7.0)
+    assert japan.layers() == ALL_LAYERS[1:3]
+
+
+def west_of(x: float, height: float) -> Ground:
+    """A flat ground without heights east of x."""
+    return lambda xs, ys: np.where(xs < x, height, np.nan) + np.zeros((ys.size, 1))
+
+
+def test_the_layers_of_japan_are_never_mixed(japan: Japan) -> None:
+    area = hakone(5.0)
+    width = area[2] - area[0]
+    japan.grounds = {
+        "dem5a_png": west_of(area[0] + width / 4, 5.0),
+        "dem5c_png": west_of(area[0] + width / 2, 6.0),
+        "dem_png": lambda xs, ys: (
+            np.where(xs > area[2] - width / 4, 9.0, np.nan) + np.zeros((ys.size, 1))
+        ),
+    }
+    grid = fetch_heights(area, 128, [JAPAN])
+    # The one having the most
+    assert japan.layers() == ALL_LAYERS[1:]
+    assert np.nanmin(grid.heights) == np.nanmax(grid.heights) == 6.0
+    assert grid.missing == pytest.approx(0.5, abs=0.02)
+
+
+def test_a_missing_tile_of_japan_is_a_hole(japan: Japan, monkeypatch: pytest.MonkeyPatch) -> None:
+    japan.grounds = {"dem_png": flat(9.0)}
+    area = hakone(24.0, 256)
+    fetch_heights(area, 256, [JAPAN])
+    _, zoom, column, row = max(japan.asked)
+
+    def get(url: str) -> bytes:
+        if url.endswith(f"/{zoom}/{column}/{row}.png"):
+            raise http_error(404)
+        return japan.get(url)
+
+    monkeypatch.setattr(topography_sources, "download", get)
+    grid = fetch_heights(area, 256, [JAPAN])
+    span = 2 * HALF_WORLD / 2**zoom
+    left, top = -HALF_WORLD + column * span, HALF_WORLD - row * span
+    xs, ys = cell_centres(grid)
+    in_the_tile = np.logical_and.outer(ys < top, xs > left)
+    missing = np.isnan(grid.heights)
+    assert missing[in_the_tile].all()
+    # And at most the cells whose four pixels reach it
+    assert in_the_tile.sum() <= missing.sum() <= in_the_tile.sum() + 2 * 256
+    assert np.all(grid.heights[~missing] == 9.0)
+
+
+@pytest.mark.parametrize("failure", [http_error(500), TimeoutError()])
+def test_a_failing_layer_of_japan_moves_to_the_next(japan: Japan, failure: Exception) -> None:
+    japan.grounds = {"dem5a_png": failure, "dem5b_png": flat(7.0)}
+    assert np.all(fetch_heights(hakone(5.0), 128, [JAPAN]).heights == 7.0)
+
+
+def test_a_failure_of_japan_is_not_taken_for_no_height(japan: Japan) -> None:
+    japan.grounds = {"dem5a_png": http_error(503)}
+    with pytest.raises(TopographyFailedError, match="HTTP 503"):
+        fetch_heights(hakone(5.0), 128, [JAPAN])
+
+
+@pytest.mark.parametrize("code", [429, 503])
+def test_japan_is_left_alone_once_it_refuses(
+    japan: Japan, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    japan.grounds = {"dem5b_png": flat(7.0), "dem_png": flat(9.0)}
+    slow = threading.Event()
+
+    def get(url: str) -> bytes:
+        first = not japan.asked
+        with contextlib.suppress(urllib.error.HTTPError):
+            japan.get(url)
+        if first:
+            # Still running when another tile is refused
+            slow.wait(0.3)
+            return gsi_png(np.zeros((256, 256)))
+        raise http_error(code)
+
+    monkeypatch.setattr(topography_sources, "download", get)
+    with pytest.raises(TopographyFailedError, match=f"HTTP {code}"):
+        fetch_heights(hakone(4.8, 1024), 1024, [JAPAN])
+    # The tiles already started, out of 25 or more, and no other layer
+    assert japan.layers() == [("dem5a_png", 15)]
+    assert len(japan.asked) <= topography_services.TILE_WORKERS
+
+
+def test_a_refusal_keeps_the_partial_layer_found_before(japan: Japan) -> None:
+    area = hakone(5.0)
+    japan.grounds = {
+        "dem5a_png": west_of((area[0] + area[2]) / 2, 5.0),
+        "dem5b_png": http_error(429),
+        "dem5c_png": flat(6.0),
+    }
+    grid = fetch_heights(area, 128, [JAPAN])
+    assert japan.layers() == ALL_LAYERS[1:3]
+    assert np.nanmin(grid.heights) == np.nanmax(grid.heights) == 5.0
+
+
+@pytest.mark.parametrize("cell", [4.8, 9.5, 19.0, 37.0, 38.0, 75.0])
+def test_japan_gets_few_requests_per_layer(japan: Japan, cell: float) -> None:
+    # Up to twice as many pixels as cells: 1024 cells may be over more than 8 x 8 tiles
+    japan.grounds = {"dem5b_png": flat(7.0), "dem_png": flat(9.0)}
+    area = hakone(cell, 1024)
+    assert JAPAN in [provider.source for provider in possible_providers(area, 1024)]
+    grid = fetch_heights(area, 1024, [JAPAN])
+    assert not np.isnan(grid.heights).any()
+    requests = Counter((layer, zoom) for layer, zoom, _, _ in japan.asked)
+    assert max(requests.values()) <= 64
+
+
+def test_no_tile_of_japan_is_asked_for_the_cells_outside_its_boxes(japan: Japan) -> None:
+    # Across the northern side of the box ending at 45.52 N
+    japan.grounds = {"dem_png": flat(9.0)}
+    area = around(142.0, 45.52, 20_000.0, 20_000.0)
+    grid = fetch_heights(area, 128, [JAPAN])
+    covered = inside(grid, (139.40, 41.60, 145.80, 45.52))
+    assert np.array_equal(~np.isnan(grid.heights), covered)
+    _, _, _, north = mercator((139.40, 41.60, 145.80, 45.52))
+    for _, zoom, _, row in japan.asked:
+        assert HALF_WORLD - (row + 1) * 2 * HALF_WORLD / 2**zoom < north
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<html>maintenance</html>",
+        b"",
+        gsi_png(slope(256, 256))[:2_000],
+        gsi_png(np.zeros((128, 256))),
+    ],
+)
+def test_a_damaged_tile_of_japan_is_a_failure(answering: Answering, body: bytes) -> None:
+    answering(lambda _url: body)
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(hakone(24.0), 128, [JAPAN])

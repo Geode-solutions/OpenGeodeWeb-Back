@@ -206,7 +206,7 @@ def topography_providers(
             "name": provider.name,
             "provider": provider.provider,
             "country": provider.country,
-            "host": topography_sources.host(provider),
+            "host": provider.host,
             "licence": provider.licence,
             "exportable": provider.exportable,
             "equivalent_protection": provider.equivalent_protection,
