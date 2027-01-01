@@ -7,11 +7,11 @@ import http.client
 import io
 import math
 import threading
-import time
 import urllib.error
 import urllib.parse
 from collections import Counter
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 # Third party imports
 import numpy as np
@@ -75,6 +75,9 @@ from tests.topography_helpers import (
     slope,
     sloping_from,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The requests and the decoding are tested whatever the licence of each entry
 pytestmark = pytest.mark.usefixtures("every_height_provider_offered")
@@ -567,77 +570,93 @@ def polish_block(url: str) -> bytes:
     return placed(url, geotiff(slope(*grid_asked(url)[1:])))
 
 
+@dataclass
+class BlocksWatched:
+    """What happens to the blocks of a surface, to wait for it."""
+
+    failed: threading.Event = field(default_factory=threading.Event)  # nothing more may be asked
+    ended: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(0))  # each one
+
+
+@pytest.fixture
+def blocks_watched(monkeypatch: pytest.MonkeyPatch) -> BlocksWatched:
+    watched = BlocksWatched()
+    server = vars(topography_services)["_BlockServer"]
+    stop, ask = server.stop, server.ask
+
+    def stopped(self: object) -> None:
+        stop(self)
+        watched.failed.set()
+
+    def ended(self: object, get: Callable[[], bytes]) -> bytes:
+        try:
+            body: bytes = ask(self, get)
+            return body
+        finally:
+            watched.ended.release()
+
+    monkeypatch.setattr(server, "stop", stopped)
+    monkeypatch.setattr(server, "ask", ended)
+    return watched
+
+
 def test_a_closed_connection_is_not_opened_again_once_another_block_failed(
-    answering: Answering,
+    answering: Answering, blocks_watched: BlocksWatched
 ) -> None:
-    lock, others = threading.Lock(), threading.Event()
-    count = 0
+    together = threading.Barrier(4, timeout=10)
 
     def closing(url: str) -> bytes:
-        nonlocal count
-        with lock:
-            count += 1
-            place = count
-        if place == 1:
-            # Its connection is closed once the other block has failed
-            others.wait(10)
-            time.sleep(0.2)
-            raise http.client.RemoteDisconnected(url)
-        if place == 2:
-            others.set()
+        place = together.wait()
+        if place == 0:
             raise http_error(500)
-        others.wait(10)
+        assert blocks_watched.failed.wait(10)
+        if place == 1:
+            raise http.client.RemoteDisconnected(url)
         return polish_block(url)
 
     asked = answering(closing)
     with pytest.raises(TopographyFailedError, match="HTTP 500"):
         fetch_heights(place_of("gugik_nmt", 9_999.0, 128), 128, ["gugik_nmt"])
-    assert len(asked) == len(set(asked))
+    assert all(blocks_watched.ended.acquire(timeout=10) for _ in range(4))
+    assert len(asked) == len(set(asked)) == 4
 
 
 def test_a_closed_connection_is_not_opened_again_after_an_answer_that_cannot_be_read(
-    answering: Answering,
+    answering: Answering, blocks_watched: BlocksWatched
 ) -> None:
-    lock, last = threading.Lock(), threading.Event()
+    together = threading.Barrier(4, timeout=10)
     blocks: list[str] = []
 
     def closing(url: str) -> bytes:
-        with lock:
-            blocks.append(url)
-            place = len(blocks)
-        if place == 4:
-            last.set()
-        last.wait(10)
+        blocks.append(url)
+        together.wait()
+        # Not the first one read, which is waited for before the others
         if url == max(blocks):
-            # After the other ones were read
-            time.sleep(0.5)
+            assert blocks_watched.failed.wait(10)
             raise http.client.RemoteDisconnected(url)
         return b"not heights"
 
     asked = answering(closing)
     with pytest.raises(TopographyFailedError, match="not a height grid"):
         fetch_heights(place_of("gugik_nmt", 9_999.0, 128), 128, ["gugik_nmt"])
+    assert all(blocks_watched.ended.acquire(timeout=10) for _ in range(4))
     assert len(asked) == len(set(asked)) == 4
 
 
 def test_a_closed_connection_is_not_opened_again_past_the_deadline(
-    answering: Answering, monkeypatch: pytest.MonkeyPatch
+    answering: Answering, monkeypatch: pytest.MonkeyPatch, blocks_watched: BlocksWatched
 ) -> None:
     monkeypatch.setattr(topography_sources, "FETCH_DEADLINE_SECONDS", 0.3)
-    closed = threading.Event()
 
     def closing(url: str) -> bytes:
-        if len(asked) > 1:
-            return polish_block(url)
-        time.sleep(0.6)
-        closed.set()
+        # The surface is over, without its only block
+        assert blocks_watched.failed.wait(10)
         raise http.client.RemoteDisconnected(url)
 
     asked = answering(closing)
     with pytest.raises(TopographyFailedError):
         fetch_heights(place_of("maaamet_dtm"), 50, ["maaamet_dtm"])
-    assert closed.wait(10)
-    time.sleep(0.2)
+    assert blocks_watched.ended.acquire(timeout=10)
     assert len(asked) == 1
 
 
