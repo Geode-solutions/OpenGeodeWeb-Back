@@ -1,6 +1,264 @@
 {
   "opengeodeweb_back": {
     "basemap": {
+      "topography": {
+        "$id": "opengeodeweb_back/basemap/topography",
+        "route": "/topography",
+        "methods": [
+          "POST"
+        ],
+        "description": "Download the ground heights of an area and add them to the project as a triangulated surface. Answers 400 when the CRS is unknown or cannot represent the area, 404 when no height exists in the area, and 502 when the servers give no answer.",
+        "type": "object",
+        "properties": {
+          "bounds": {
+            "title": "TopographyBounds",
+            "type": "object",
+            "description": "The area to cover, in the units of the CRS.",
+            "properties": {
+              "x_min": {
+                "type": "number",
+                "description": "Lowest X coordinate."
+              },
+              "y_min": {
+                "type": "number",
+                "description": "Lowest Y coordinate."
+              },
+              "x_max": {
+                "type": "number",
+                "description": "Highest X coordinate."
+              },
+              "y_max": {
+                "type": "number",
+                "description": "Highest Y coordinate."
+              }
+            },
+            "required": [
+              "x_min",
+              "y_min",
+              "x_max",
+              "y_max"
+            ],
+            "additionalProperties": false
+          },
+          "crs": {
+            "title": "CRS",
+            "description": "The CRS of the bounds, also the one of the surface.",
+            "type": "object",
+            "properties": {
+              "authority": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "authority",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "margin": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether to also cover a margin around the area, as the basemap does. An area without a width or a height always gets it."
+          },
+          "max_side": {
+            "type": "integer",
+            "enum": [
+              128,
+              256,
+              512,
+              1024
+            ],
+            "default": 512,
+            "description": "Number of heights on the longest side of the area."
+          }
+        },
+        "required": [
+          "bounds",
+          "crs"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "description": "The created surface, and where its heights come from.",
+          "properties": {
+            "native_file": {
+              "type": "string",
+              "description": "Name of the native file of the surface."
+            },
+            "id": {
+              "title": "DataId",
+              "description": "Identifier of the created data.",
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 32
+            },
+            "name": {
+              "type": "string",
+              "description": "Name of the surface, with the source of its heights."
+            },
+            "viewer_object_type": {
+              "title": "ViewerObjectType",
+              "description": "Kind of object the viewer draws: a mesh.",
+              "type": "string",
+              "enum": [
+                "image",
+                "mesh",
+                "model"
+              ]
+            },
+            "is_viewable": {
+              "type": "boolean",
+              "description": "Whether the viewer can draw the surface."
+            },
+            "geode_object_type": {
+              "title": "GeodeObjectType",
+              "description": "Type of the created object: a triangulated surface.",
+              "type": "string",
+              "enum": [
+                "RasterImage2D",
+                "RasterImage3D",
+                "VertexSet",
+                "Graph",
+                "PointSet2D",
+                "PointSet3D",
+                "EdgedCurve2D",
+                "EdgedCurve3D",
+                "PolygonalSurface2D",
+                "PolygonalSurface3D",
+                "TriangulatedSurface2D",
+                "TriangulatedSurface3D",
+                "RegularGrid2D",
+                "LightRegularGrid2D",
+                "PolyhedralSolid3D",
+                "TetrahedralSolid3D",
+                "HybridSolid3D",
+                "RegularGrid3D",
+                "LightRegularGrid3D",
+                "BRep",
+                "Section",
+                "StructuralModel",
+                "CrossSection",
+                "ImplicitStructuralModel",
+                "ImplicitCrossSection",
+                "HorizonStack3D",
+                "Wire",
+                "Well",
+                "PhysicalProblem"
+              ]
+            },
+            "viewable_file": {
+              "type": "string",
+              "description": "Name of the file the viewer draws."
+            },
+            "binary_light_viewable": {
+              "type": "string",
+              "description": "Light file to draw at once in the browser, in base64."
+            },
+            "nb_vertices": {
+              "type": "integer",
+              "description": "Number of vertices of the surface."
+            },
+            "geode_id": {
+              "title": "GeodeId",
+              "description": "Identifier of the surface in its native file.",
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 36
+            },
+            "crs": {
+              "title": "CRS",
+              "description": "The CRS of the surface.",
+              "type": "object",
+              "properties": {
+                "authority": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "authority",
+                "code",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "description": "The coordinate system to display the surface in.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            },
+            "source": {
+              "title": "TopographySource",
+              "type": "string",
+              "enum": [
+                "ign_rge_alti",
+                "aws_terrain_tiles"
+              ],
+              "description": "The server the heights come from, always a single one."
+            },
+            "attribution": {
+              "type": "string",
+              "description": "Credits of the heights, as plain text. They must stay visible with the surface."
+            },
+            "height_reference": {
+              "type": "string",
+              "description": "What the heights are measured from."
+            },
+            "spacing": {
+              "type": "number",
+              "description": "Distance on the ground between two heights, in metres, at the centre of the area."
+            }
+          },
+          "required": [
+            "native_file",
+            "id",
+            "name",
+            "viewer_object_type",
+            "is_viewable",
+            "geode_object_type",
+            "geode_id",
+            "source",
+            "attribution",
+            "height_reference",
+            "spacing"
+          ],
+          "additionalProperties": false
+        }
+      },
       "tile": {
         "$id": "opengeodeweb_back/basemap/tile",
         "route": "/tile",

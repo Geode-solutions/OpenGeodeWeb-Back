@@ -6,6 +6,82 @@ import type { AttributeInfo, AttributeName, BlockId, CRS, CollectionComponent, C
 import type { GeodeObjectType, ViewerObjectType } from "@geode/opengeodeweb-microservice/data_types";
 
 /**
+ * Download the ground heights of an area and add them to the project as a triangulated
+ * surface. Answers 400 when the CRS is unknown or cannot represent the area, 404 when no
+ * height exists in the area, and 502 when the servers give no answer.
+ */
+export interface BasemapTopographyParams {
+    bounds:    TopographyBounds; // The area to cover, in the units of the CRS.
+    crs:       CRS; // The CRS of the bounds, also the one of the surface.
+    /**
+     * Whether to also cover a margin around the area, as the basemap does. An area without a
+     * width or a height always gets it.
+     */
+    margin?:   boolean;
+    max_side?: number; // Number of heights on the longest side of the area.
+}
+
+/**
+ * The area to cover, in the units of the CRS.
+ */
+export interface TopographyBounds {
+    x_max: number; // Highest X coordinate.
+    x_min: number; // Lowest X coordinate.
+    y_max: number; // Highest Y coordinate.
+    y_min: number; // Lowest Y coordinate.
+}
+
+/**
+ * The CRS of the bounds, also the one of the surface.
+ */
+/**
+ * The created surface, and where its heights come from.
+ */
+export interface BasemapTopographyResponse {
+    attribution:            string; // Credits of the heights, as plain text. They must stay visible with the surface.
+    binary_light_viewable?: string; // Light file to draw at once in the browser, in base64.
+    crs?:                   CRS; // The CRS of the surface.
+    default_crs?:           DefaultCRS; // The coordinate system to display the surface in.
+    geode_id:               GeodeId; // Identifier of the surface in its native file.
+    geode_object_type:      GeodeObjectType; // Type of the created object: a triangulated surface.
+    height_reference:       string; // What the heights are measured from.
+    id:                     DataId; // Identifier of the created data.
+    is_viewable:            boolean; // Whether the viewer can draw the surface.
+    name:                   string; // Name of the surface, with the source of its heights.
+    native_file:            string; // Name of the native file of the surface.
+    nb_vertices?:           number; // Number of vertices of the surface.
+    source:                 TopographySource; // The server the heights come from, always a single one.
+    spacing:                number; // Distance on the ground between two heights, in metres, at the centre of the area.
+    viewable_file?:         string; // Name of the file the viewer draws.
+    viewer_object_type:     ViewerObjectType; // Kind of object the viewer draws: a mesh.
+}
+
+/**
+ * The CRS of the surface.
+ */
+/**
+ * The coordinate system to display the surface in.
+ */
+/**
+ * Identifier of the surface in its native file.
+ */
+/**
+ * Type of the created object: a triangulated surface.
+ *
+ * Type of the data, which tells whether the 2D or the 3D CRSs are listed.
+ */
+/**
+ * Identifier of the created data.
+ */
+/**
+ * The server the heights come from, always a single one.
+ */
+export type TopographySource = "ign_rge_alti" | "aws_terrain_tiles";
+
+/**
+ * Kind of object the viewer draws: a mesh.
+ */
+/**
  * Get one 256 px satellite tile of the Web Mercator tile grid, as a JPEG or PNG image.
  * Answers 404 when there is no tile, and 400 when the tile is outside the grid.
  */
@@ -86,9 +162,6 @@ export interface MeshBounds {
     y_min: number;
 }
 
-/**
- * Type of the data, which tells whether the 2D or the 3D CRSs are listed.
- */
 export interface MapElement {
     map:     string;
     sources: string[];
@@ -821,6 +894,7 @@ export type TypedSchema<Params, Response> = {
 export interface Schemas {
   readonly opengeodeweb_back: {
     readonly basemap: {
+      readonly topography: (typeof json)["opengeodeweb_back"]["basemap"]["topography"] & TypedSchema<BasemapTopographyParams, BasemapTopographyResponse>;
       readonly tile: (typeof json)["opengeodeweb_back"]["basemap"]["tile"] & TypedSchema<BasemapTileParams, Blob>;
       readonly globe: (typeof json)["opengeodeweb_back"]["basemap"]["globe"] & TypedSchema<BasemapGlobeParams, BasemapGlobeResponse>;
       readonly delete: (typeof json)["opengeodeweb_back"]["basemap"]["delete"] & TypedSchema<BasemapDeleteParams, BasemapDeleteResponse>;

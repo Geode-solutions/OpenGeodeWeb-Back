@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # Standard library imports
+import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -12,7 +13,13 @@ from opengeodeweb_microservice.schemas import ErrorResponse
 
 # Local application imports
 from opengeodeweb_back import geode_functions, utils_functions
-from opengeodeweb_back.basemap import basemap_mesh, basemap_providers, basemap_tiles
+from opengeodeweb_back.basemap import (
+    basemap_mesh,
+    basemap_providers,
+    basemap_tiles,
+    topography_mesh,
+    topography_sources,
+)
 from opengeodeweb_back.crs.crs_functions import geographic_coordinate_systems
 from opengeodeweb_back.routes.basemap import schemas
 from opengeodeweb_back.typed_route import parse_params, raw_route, typed_route
@@ -30,6 +37,9 @@ logger = logging.getLogger(__name__)
 
 MARGIN_RATIO = 0.5
 MIN_SIZE = 1_000.0  # metres, in Web Mercator
+DEFAULT_MAX_SIDE = 512
+# In the data folder: where the heights come from, exported with the project
+TOPOGRAPHY_FILE = "topography.json"
 
 Images = dict[str, dict[tuple[int, int], bytes | None]]
 
@@ -139,6 +149,55 @@ def build(params: schemas.Build) -> schemas.BuildResponse:
     response["zoom"] = tiles.z
     response["bounds"] = _mesh_bounds(mesh)
     return schemas.BuildResponse.from_dict(response)
+
+
+def _topography_area(
+    params: schemas.Topography, crs: og_geosciences.GeographicCoordinateSystemInfo
+) -> tuple[float, float, float, float]:
+    bounds = params.bounds
+    projected = basemap_mesh.bounds_to_3857(
+        (bounds.x_min, bounds.y_min, bounds.x_max, bounds.y_max), crs
+    )
+    # No surface can be made without a width and a height
+    without_size = bounds.x_min == bounds.x_max or bounds.y_min == bounds.y_max
+    with_margin = params.margin is None or params.margin
+    return padded(projected) if with_margin or without_size else projected
+
+
+def _save_topography(data_id: str, about: dict[str, Any]) -> None:
+    file = Path(geode_functions.data_file_path(data_id, TOPOGRAPHY_FILE))
+    try:
+        file.write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        # The error is answered, so the request still commits: the data must not stay behind
+        get_session().delete(geode_functions.get_data_info(data_id))
+        utils_functions.remove_data_folder(data_id, ignore_errors=True)
+        raise
+
+
+@typed_route(routes, schemas.topography_route)
+def topography(params: schemas.Topography) -> schemas.TopographyResponse:
+    crs = _crs(params.crs)
+    try:
+        grid = topography_sources.fetch_heights(
+            _topography_area(params, crs), params.max_side or DEFAULT_MAX_SIDE
+        )
+        surface = topography_mesh.build_topography(grid, crs)
+    except basemap_mesh.OutsideProjectionError as error:
+        flask.abort(400, str(error))
+    except topography_sources.NoTopographyError as error:
+        flask.abort(_not_found(str(error)))
+    except topography_sources.TopographyFailedError as error:
+        flask.abort(502, f"Topography unavailable: {error}")
+    about = {
+        "source": grid.source,
+        "attribution": grid.attribution,
+        "height_reference": grid.height_reference,
+        "spacing": grid.spacing,
+    }
+    response = utils_functions.generate_files_from_object(surface)
+    _save_topography(response["id"], about)
+    return schemas.TopographyResponse.from_dict(response | about)
 
 
 @typed_route(routes, schemas.delete_route)

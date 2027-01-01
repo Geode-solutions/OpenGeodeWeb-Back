@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+# Standard library imports
+import json
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+# Third party imports
+import numpy as np
+import opengeode_geosciences as og_geosciences
+import pytest
+from opengeodeweb_microservice.database.connection import get_session
+from opengeodeweb_microservice.database.data import Data
+
+# Local application imports
+from opengeodeweb_back import geode_functions
+from opengeodeweb_back.basemap import basemap_mesh, basemap_tiles, topography_sources
+from opengeodeweb_back.basemap.topography_mesh import build_topography
+from opengeodeweb_back.basemap.topography_sources import (
+    HeightGrid,
+    NoTopographyError,
+    TopographyFailedError,
+)
+from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, convert_xy_corners
+from opengeodeweb_back.routes.basemap import blueprint_basemap
+from tests.basemap_helpers import LAMBERT_JSON
+from tests.native_save_helpers import export
+
+if TYPE_CHECKING:
+    from flask.testing import FlaskClient
+    from werkzeug.test import TestResponse
+
+ROUTE = "/opengeodeweb_back/basemap/topography"
+LAMBERT = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "2154", "RGF93 v1 / Lambert-93")
+# Around Chamonix, in Lambert-93 then in Web Mercator
+CHAMONIX = (995_000.0, 6_538_000.0, 1_005_000.0, 6_543_000.0)
+CHAMONIX_3857 = (760_000.0, 5_765_000.0, 764_000.0, 5_768_000.0)
+CREDIT = "© IGN"
+REFERENCE = "French national levelling"
+
+
+def height_grid(heights: list[list[float]]) -> HeightGrid:
+    return HeightGrid(
+        bounds_3857=CHAMONIX_3857,
+        heights=np.array(heights),
+        source="ign_rge_alti",
+        name="IGN RGE ALTI",
+        attribution=CREDIT,
+        height_reference=REFERENCE,
+        spacing=695.5,
+    )
+
+
+SLOPE = [[1000.0, 1010.0, 1020.0, 1030.0], [800.0, 810.0, 820.0, 830.0], [-6.5, 7.25, 8.0, 9.0]]
+
+
+def test_surface_follows_the_heights() -> None:
+    surface = build_topography(height_grid(SLOPE), LAMBERT).triangulated_surface
+
+    assert surface.name() == "Topography (IGN RGE ALTI)"
+    manager = surface.main_coordinate_reference_system_manager()
+    assert manager.active_coordinate_reference_system_name() == "EPSG:2154"
+    assert surface.nb_vertices() == 12
+    assert surface.nb_polygons() == 12
+    points = surface.points_array()
+    assert sorted(points[:, 2]) == sorted(height for row in SLOPE for height in row)
+    # The vertices are at the centres of the cells of 1 km: the first row is the north one
+    x_min, y_min, x_max, y_max = CHAMONIX_3857
+    centres = (x_min + 500, y_min + 500, x_max - 500, y_max - 500)
+    corners = convert_xy_corners(centres, WEB_MERCATOR, LAMBERT)
+    for corner, height in zip(corners, (-6.5, 9.0, 1000.0, 1030.0), strict=True):
+        (point,) = points[points[:, 2] == height]
+        assert tuple(point[:2]) == pytest.approx(corner)
+
+
+def test_surface_looks_up_and_its_triangles_are_connected() -> None:
+    surface = build_topography(height_grid(SLOPE), LAMBERT).triangulated_surface
+    polygons = range(surface.nb_polygons())
+    normals = [surface.polygon_normal(polygon) for polygon in polygons]
+    assert all(normal is not None and normal.value(2) > 0 for normal in normals)
+    # 36 triangle sides, of which 10 are on the border of the 3 x 2 squares
+    borders = sum(len(surface.polygon_edges_on_border(polygon)) for polygon in polygons)
+    assert borders == 10
+
+
+def test_surface_in_web_mercator() -> None:
+    surface = build_topography(height_grid(SLOPE), WEB_MERCATOR).triangulated_surface
+    manager = surface.main_coordinate_reference_system_manager()
+    assert manager.active_coordinate_reference_system_name() == "EPSG:3857"
+    assert surface.bounding_box().min().value(0) == CHAMONIX_3857[0] + 500
+
+
+def test_surface_outside_the_project_crs() -> None:
+    utm = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "32631", "WGS 84 / UTM zone 31N")
+    half = basemap_tiles.HALF_WORLD
+    world = HeightGrid((-half, -half, half, half), np.zeros((32, 32)), "", "", "", "", 1.0)
+    with pytest.raises(basemap_mesh.OutsideProjectionError):
+        build_topography(world, utm)
+
+
+def test_missing_heights_leave_a_hole_without_isolated_vertex() -> None:
+    heights = [[10.0 * row + column for column in range(4)] for row in range(4)]
+    heights[1][1] = np.nan
+    surface = build_topography(height_grid(heights), LAMBERT).triangulated_surface
+
+    # The four squares around the missing height are left out, and the three vertices on the
+    # border that no other square uses
+    assert surface.nb_polygons() == 2 * 5
+    assert sorted(surface.points_array()[:, 2]) == [2, 3, 12, 13, 20, 21, 22, 23, 30, 31, 32, 33]
+    used = {vertex for triangle in surface.triangles_array().tolist() for vertex in triangle}
+    assert used == set(range(12))
+
+
+def test_heights_too_sparse_for_a_triangle() -> None:
+    with pytest.raises(NoTopographyError):
+        build_topography(height_grid([[1.0, np.nan], [np.nan, 2.0]]), LAMBERT)
+
+
+@dataclass
+class FakeHeights:
+    """What fetch_heights answers, or raises, and what it was asked."""
+
+    answer: HeightGrid | Exception = field(default_factory=lambda: height_grid(SLOPE))
+    asked: list[tuple[tuple[float, float, float, float], int]] = field(default_factory=list)
+
+    def fetch(self, bounds_3857: tuple[float, float, float, float], max_side: int) -> HeightGrid:
+        self.asked.append((bounds_3857, max_side))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.fixture
+def heights(monkeypatch: pytest.MonkeyPatch) -> FakeHeights:
+    fake = FakeHeights()
+    monkeypatch.setattr(topography_sources, "fetch_heights", fake.fetch)
+    return fake
+
+
+def ask(
+    client: FlaskClient,
+    area: tuple[float, float, float, float] = CHAMONIX,
+    **params: object,
+) -> TestResponse:
+    bounds = dict(zip(("x_min", "y_min", "x_max", "y_max"), area, strict=True))
+    return client.post(ROUTE, json={"bounds": bounds, "crs": LAMBERT_JSON, **params})
+
+
+def data_ids() -> set[str]:
+    with get_session() as session:
+        return {data_id for (data_id,) in session.query(Data.id)}
+
+
+def test_topography_route(client: FlaskClient, heights: FakeHeights) -> None:
+    response = ask(client)
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["name"] == "Topography (IGN RGE ALTI)"
+    assert body["geode_object_type"] == "TriangulatedSurface3D"
+    assert body["viewer_object_type"] == "mesh"
+    assert body["is_viewable"] is True
+    assert body["nb_vertices"] == 12
+    assert body["crs"] == LAMBERT_JSON
+    about = {
+        "source": "ign_rge_alti",
+        "attribution": CREDIT,
+        "height_reference": REFERENCE,
+        "spacing": 695.5,
+    }
+    assert body.items() >= about.items()
+    with client.application.app_context():
+        kept = Path(geode_functions.data_file_path(body["id"], "topography.json"))
+        assert json.loads(kept.read_text(encoding="utf-8")) == about
+        assert (kept.parent / body["viewable_file"]).is_file()
+        # It is an ordinary data, which the basemap route must not delete
+        assert not basemap_tiles.is_basemap(body["id"])
+        assert geode_functions.load_geode_object(body["id"]).identifier.name() == body["name"]
+    # The margin and 512 by default
+    area = basemap_mesh.bounds_to_3857(CHAMONIX, LAMBERT)
+    assert heights.asked == [(blueprint_basemap.padded(area), 512)]
+
+
+def test_topography_without_margin(client: FlaskClient, heights: FakeHeights) -> None:
+    assert ask(client, margin=False, max_side=128).status_code == 200
+    assert heights.asked == [(basemap_mesh.bounds_to_3857(CHAMONIX, LAMBERT), 128)]
+
+
+@pytest.mark.parametrize("margin", [True, False])
+@pytest.mark.parametrize(("width", "height"), [(0.0, 0.0), (0.0, 3.0), (3.0, 0.0)])
+def test_area_without_a_size_gets_the_margin(
+    client: FlaskClient, heights: FakeHeights, width: float, height: float, *, margin: bool
+) -> None:
+    x, y, _, _ = CHAMONIX
+    assert ask(client, (x, y, x + width, y + height), margin=margin).status_code == 200
+    (((x_min, y_min, x_max, y_max), _),) = heights.asked
+    assert x_max - x_min >= 1_000
+    assert y_max - y_min >= 1_000
+
+
+def test_small_area_gets_the_margin(client: FlaskClient, heights: FakeHeights) -> None:
+    x, y, _, _ = CHAMONIX
+    assert ask(client, (x, y, x + 4, y + 3)).status_code == 200
+    (((x_min, y_min, x_max, y_max), _),) = heights.asked
+    assert x_max - x_min >= 1_000
+    assert y_max - y_min >= 1_000
+
+
+def test_topography_is_exported_with_the_project(
+    client: FlaskClient, heights: FakeHeights, tmp_path: Path
+) -> None:
+    body = ask(client).get_json()
+    assert len(heights.asked) == 1
+    with zipfile.ZipFile(export(client, tmp_path)) as vease:
+        kept = json.loads(vease.read(f"{body['id']}/topography.json"))
+        assert f"{body['id']}/{body['native_file']}" in vease.namelist()
+    assert kept["attribution"] == CREDIT
+
+
+def test_no_topography_is_404(client: FlaskClient, heights: FakeHeights) -> None:
+    before = data_ids()
+    heights.answer = NoTopographyError("No height in this area")
+    response = ask(client)
+    assert response.status_code == 404
+    assert response.get_json()["description"] == "No height in this area"
+    assert data_ids() == before
+
+
+def test_servers_down_is_502(client: FlaskClient, heights: FakeHeights) -> None:
+    before = data_ids()
+    heights.answer = TopographyFailedError("Terrain Tiles failed (HTTP 503)")
+    response = ask(client)
+    assert response.status_code == 502
+    assert "Terrain Tiles failed (HTTP 503)" in response.get_json()["description"]
+    assert data_ids() == before
+
+
+def test_unknown_crs_is_400(client: FlaskClient, heights: FakeHeights) -> None:
+    unknown = {"authority": "FOO", "code": "1", "name": "x"}
+    assert ask(client, crs=unknown).status_code == 400
+    assert heights.asked == []
+
+
+def test_invalid_area_or_side_is_400(client: FlaskClient, heights: FakeHeights) -> None:
+    assert ask(client, max_side=100).status_code == 400
+    wgs84 = {"authority": "EPSG", "code": "4326", "name": "WGS 84"}
+    # (longitude, latitude): 86 N is beyond Web Mercator
+    assert ask(client, (0.0, 86.0, 1.0, 87.0), crs=wgs84).status_code == 400
+    assert heights.asked == []
+
+
+@pytest.mark.usefixtures("heights")
+def test_unwritten_credits_leave_no_data(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = data_ids()
+    folders: list[Path] = []
+
+    def full_disk(path: Path, *_args: object, **_kwargs: object) -> None:
+        assert path.name == "topography.json"
+        assert path.parent.is_dir()
+        folders.append(path.parent)
+        raise OSError
+
+    monkeypatch.setattr(Path, "write_text", full_disk)
+    assert ask(client).status_code == 500
+    (folder,) = folders
+    assert not folder.exists()
+    assert data_ids() == before
