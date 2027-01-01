@@ -36,8 +36,8 @@ class Topography(DataClassJsonMixin):
     """Download the ground heights of an area as an online triangulated surface: as the
     basemaps, it is left out of the exported project, until topography_add adds it. Where the
     chosen provider has no height, the surface has a hole. Answers 400 when the CRS is
-    unknown or cannot represent the area, 404 when none of the chosen providers has any
-    height in the area, and 502 when none has any and one of them gave no answer.
+    unknown or cannot represent the area, 404 when none of the chosen providers has enough
+    heights in the area for a surface, and 502 when none has and one of them gave no answer.
     """
     bounds: TopographyBounds
     """The area to cover, in the units of the CRS."""
@@ -63,12 +63,37 @@ class Topography(DataClassJsonMixin):
 
 
 @dataclass
+class TopographyAskedBounds(DataClassJsonMixin):
+    def __post_init__(self) -> None:
+        print_dataclass(self)
+
+    """The whole area asked, with its margin, in the units of the CRS. It is the same whatever
+    heights were found, while the surface may only cover a part of it.
+    """
+    x_max: float
+    """Highest X coordinate."""
+
+    x_min: float
+    """Lowest X coordinate."""
+
+    y_max: float
+    """Highest Y coordinate."""
+
+    y_min: float
+    """Lowest Y coordinate."""
+
+
+@dataclass
 class TopographyResponse(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
     """The created surface, and where its heights come from."""
 
+    asked_bounds: TopographyAskedBounds
+    """The whole area asked, with its margin, in the units of the CRS. It is the same whatever
+    heights were found, while the surface may only cover a part of it.
+    """
     attribution: str
     """Credits of the heights, as plain text. They must stay visible with the surface."""
 

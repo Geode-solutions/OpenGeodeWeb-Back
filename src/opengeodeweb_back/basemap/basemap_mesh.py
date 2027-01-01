@@ -46,6 +46,23 @@ def bounds_to_3857(
     return projected
 
 
+def bounds_from_3857(
+    bounds: tuple[float, float, float, float],
+    crs: og_geosciences.GeographicCoordinateSystemInfo,
+) -> tuple[float, float, float, float]:
+    """Bounding box in crs of the four corners of bounds, given in Web Mercator."""
+    try:
+        corners = convert_xy_corners(bounds, WEB_MERCATOR, crs)
+    except RuntimeError as error:  # PROJ rejects coordinates outside either CRS domain
+        raise OutsideProjectionError(OUTSIDE_MESSAGE) from error
+    xs = [x for x, _ in corners]
+    ys = [y for _, y in corners]
+    found = (min(xs), min(ys), max(xs), max(ys))
+    if not np.isfinite(found).all():
+        raise OutsideProjectionError(OUTSIDE_MESSAGE)
+    return found
+
+
 def convert_from_web_mercator(
     mesh: GeodeTriangulatedSurface3D, crs: og_geosciences.GeographicCoordinateSystemInfo
 ) -> None:

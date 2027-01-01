@@ -177,6 +177,19 @@ def _topography_area(
     return padded(projected) if with_margin or without_size else projected
 
 
+def _topography_surface(
+    grid: topography_sources.HeightGrid, crs: og_geosciences.GeographicCoordinateSystemInfo
+) -> GeodeTriangulatedSurface3D:
+    try:
+        return topography_mesh.build_topography(grid, crs)
+    except topography_sources.NoTopographyError as error:
+        if not grid.failed_sources:
+            raise
+        # The providers that failed may have enough heights
+        msg = f"{error}, and no answer from {', '.join(grid.failed_sources)}"
+        raise topography_sources.TopographyFailedError(msg) from error
+
+
 def _save_topography(data_id: str, about: dict[str, Any]) -> None:
     try:
         topography_about.save_online(data_id, about)
@@ -218,10 +231,12 @@ def topography_providers(
 def topography(params: schemas.Topography) -> schemas.TopographyResponse:
     crs = _crs(params.crs)
     try:
+        area = _topography_area(params, crs)
+        asked_bounds = basemap_mesh.bounds_from_3857(area, crs)
         grid = topography_sources.fetch_heights(
-            _topography_area(params, crs), params.max_side or DEFAULT_MAX_SIDE, params.sources
+            area, params.max_side or DEFAULT_MAX_SIDE, params.sources
         )
-        surface = topography_mesh.build_topography(grid, crs)
+        surface = _topography_surface(grid, crs)
     except (basemap_mesh.OutsideProjectionError, topography_mesh.HeightsChangedError) as error:
         flask.abort(400, str(error))
     except topography_sources.NoTopographyError as error:
@@ -239,9 +254,12 @@ def topography(params: schemas.Topography) -> schemas.TopographyResponse:
     }
     response = utils_functions.generate_files_from_object(surface)
     _save_topography(response["id"], about)
-    # Of this answer only: it is not kept with the surface
-    failed = {"failed_sources": list(grid.failed_sources)}
-    return schemas.TopographyResponse.from_dict(response | about | failed)
+    # Of this answer only: not kept with the surface
+    answer = {
+        "failed_sources": list(grid.failed_sources),
+        "asked_bounds": dict(zip(("x_min", "y_min", "x_max", "y_max"), asked_bounds, strict=True)),
+    }
+    return schemas.TopographyResponse.from_dict(response | about | answer)
 
 
 @typed_route(routes, schemas.topography_add_route)

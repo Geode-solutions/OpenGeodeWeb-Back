@@ -266,6 +266,32 @@ def test_topography_tells_the_sources_that_failed(
         assert "failed_sources" not in kept.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("margin", [True, False])
+def test_topography_gives_the_area_asked_and_not_the_one_received(
+    client: FlaskClient, heights: FakeHeights, *, margin: bool
+) -> None:
+    whole = ask(client, margin=margin).get_json()["asked_bounds"]
+    # Heights in one corner only, as at Basel when the main service was too late
+    corner = np.full((4, 4), np.nan)
+    corner[:2, 2:] = 300.0
+    heights.answer = height_grid(corner.tolist())
+    body = ask(client, margin=margin).get_json()
+    assert body["missing"] == 0.75
+    assert body["asked_bounds"] == whole
+    x_min, y_min, x_max, y_max = CHAMONIX
+    wider = margin * (x_max - x_min) / 2, margin * (y_max - y_min) / 2
+    # Turned by 3 degrees between the two CRS: a little wider
+    assert whole == {
+        "x_min": pytest.approx(x_min - wider[0], abs=1_000),
+        "y_min": pytest.approx(y_min - wider[1], abs=1_000),
+        "x_max": pytest.approx(x_max + wider[0], abs=1_000),
+        "y_max": pytest.approx(y_max + wider[1], abs=1_000),
+    }
+    with client.application.app_context():
+        kept = Path(geode_functions.data_file_path(body["id"], "topography.json"))
+        assert "asked_bounds" not in kept.read_text(encoding="utf-8")
+
+
 def test_topography_without_margin(client: FlaskClient, heights: FakeHeights) -> None:
     assert ask(client, margin=False, max_side=128).status_code == 200
     assert heights.asked == [(basemap_mesh.bounds_to_3857(CHAMONIX, LAMBERT), 128)]
@@ -387,6 +413,17 @@ def test_no_topography_is_404(client: FlaskClient, heights: FakeHeights) -> None
     response = ask(client)
     assert response.status_code == 404
     assert response.get_json()["description"] == "No height in this area"
+    assert data_ids() == before
+
+
+@pytest.mark.parametrize(("failed", "code"), [((), 404), (("ingv_tinitaly",), 502)])
+def test_too_few_heights_are_a_failure_when_a_provider_failed(
+    client: FlaskClient, heights: FakeHeights, failed: tuple[str, ...], code: int
+) -> None:
+    alone = height_grid([[1.0, np.nan], [np.nan, 2.0]])
+    heights.answer = dataclasses.replace(alone, failed_sources=failed)
+    before = data_ids()
+    assert ask(client).status_code == code
     assert data_ids() == before
 
 

@@ -11,6 +11,7 @@ import pytest
 
 # Local application imports
 from opengeodeweb_back.basemap import (
+    basemap_mesh,
     topography_providers,
     topography_services,
     topography_sources,
@@ -197,3 +198,20 @@ def test_the_countries_without_equivalent_protection() -> None:
         NEW_ZEALAND,
         UNITED_STATES,
     ]
+
+
+@pytest.mark.parametrize(
+    ("side", "listed"), [(28_000.0, False), (8_000.0, False), (7_000.0, True), (2_000.0, True)]
+)
+def test_switzerland_is_asked_at_basel_once_the_view_is_close(side: float, *, listed: bool) -> None:
+    table = {provider.source: provider for provider in topography_providers.NATIONAL_PROVIDERS}
+    assert table["swissalti3d"].is_offered
+    # Files of 1 km, 64 at most: 28 km is a project of 14 km with its margin
+    x, y = 389_000.0, 5_257_000.0
+    half = side / 2
+    area = basemap_mesh.bounds_to_3857(
+        (x - half, y - half, x + half, y + half), topography_providers.UTM_32
+    )
+    sources = [provider.source for provider in possible_providers(area, 512)]
+    assert ("swissalti3d" in sources) is listed
+    assert "ign_rge_alti" in sources

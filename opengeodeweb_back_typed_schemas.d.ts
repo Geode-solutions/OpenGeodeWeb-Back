@@ -110,8 +110,8 @@ export interface BasemapTopographyAddResponse {
  * Download the ground heights of an area as an online triangulated surface: as the
  * basemaps, it is left out of the exported project, until topography_add adds it. Where the
  * chosen provider has no height, the surface has a hole. Answers 400 when the CRS is
- * unknown or cannot represent the area, 404 when none of the chosen providers has any
- * height in the area, and 502 when none has any and one of them gave no answer.
+ * unknown or cannot represent the area, 404 when none of the chosen providers has enough
+ * heights in the area for a surface, and 502 when none has and one of them gave no answer.
  */
 export interface BasemapTopographyParams {
     bounds:    TopographyBounds; // The area to cover, in the units of the CRS.
@@ -153,6 +153,11 @@ export interface TopographyBounds {
  * The created surface, and where its heights come from.
  */
 export interface BasemapTopographyResponse {
+    /**
+     * The whole area asked, with its margin, in the units of the CRS. It is the same whatever
+     * heights were found, while the surface may only cover a part of it.
+     */
+    asked_bounds:           TopographyAskedBounds;
     attribution:            string; // Credits of the heights, as plain text. They must stay visible with the surface.
     binary_light_viewable?: string; // Light file to draw at once in the browser, in base64.
     crs?:                   CRS; // The CRS of the surface.
@@ -191,6 +196,17 @@ export interface BasemapTopographyResponse {
     spacing:                number;
     viewable_file?:         string; // Name of the file the viewer draws.
     viewer_object_type:     ViewerObjectType; // Kind of object the viewer draws: a mesh.
+}
+
+/**
+ * The whole area asked, with its margin, in the units of the CRS. It is the same whatever
+ * heights were found, while the surface may only cover a part of it.
+ */
+export interface TopographyAskedBounds {
+    x_max: number; // Highest X coordinate.
+    x_min: number; // Lowest X coordinate.
+    y_max: number; // Highest Y coordinate.
+    y_min: number; // Lowest Y coordinate.
 }
 
 /**

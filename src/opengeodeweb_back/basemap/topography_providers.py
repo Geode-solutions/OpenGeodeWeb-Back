@@ -344,7 +344,9 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         ),
         # Not for its licence: on 2027-01-01 it closed some connections without an answer, then left
         # all the requests of 12 and 19.5 km without any for 10 s. To offer it again once ten
-        # surfaces out of ten are complete
+        # surfaces out of ten are complete, and once an empty block, which is not sure (see
+        # doubtful_when_empty), counts as a failure of the provider: failed_sources must name it, or
+        # the missing heights would be taken for a place without ground
         status="to_check",
         exportable=True,
         areas=((14.12, 49.00, 24.15, 54.84),),
