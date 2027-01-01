@@ -198,8 +198,8 @@ def test_under_two_cells_in_the_box_skips_the_provider(
     else:
         with pytest.raises(NoTopographyError):
             fetch_heights(area, 1024, [IGN])
-    # Two columns of 1024 cells, by blocks of 256
-    assert servers.hosts == [IGN_HOST] * 4 * listed
+    # Two columns of 1024 cells, by blocks of 512
+    assert servers.hosts == [IGN_HOST] * 2 * listed
 
 
 # Areas where the grids of different sizes do not fit the boxes and the limits alike

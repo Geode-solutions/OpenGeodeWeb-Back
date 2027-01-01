@@ -59,10 +59,10 @@ type Status = Literal["verified", "to_check"]
 # when it gives them
 type Decoder = Callable[[bytes, int, int], tuple[Heights, Bounds | None]]
 
-# Pixels asked per cell in each direction, then averaged, unless the provider needs more: many
+# Rows and columns of pixels asked per cell, then averaged, unless the provider needs others: many
 # servers take the nearest height of their own grid, which is rough with a single pixel. The mean of
-# 2 x 2 does not hide the rows a server repeats: these draw steps on the slopes
-PIXELS_PER_CELL = 2
+# two rows does not hide the ones a server repeats: these draw steps on the slopes
+PIXELS_PER_CELL = (2, 2)
 # Valid pixels a cell needs, as a part of them
 MIN_VALID_PIXELS = 0.5
 # A provider asked by blocks: larger areas skip it, and it gets a few requests at once
@@ -208,8 +208,8 @@ class CellsProvider(Provider):
 
     url: Request
     decode: Decoder
-    # Asked in each direction, then averaged
-    pixels_per_cell: int = PIXELS_PER_CELL
+    # Rows, then columns
+    pixels_per_cell: tuple[int, int] = PIXELS_PER_CELL
     # Metres on the ground, None to ask the whole area at once
     largest_block: float | None = None
     # Pixels per side of one request, the ones added by border_ratio included, None without a limit
@@ -237,9 +237,9 @@ class CellsProvider(Provider):
             and len(self._blocks(cells, self.covered(cells))) <= MAX_BLOCKS
         )
 
-    def _pixels_per_cell(self, cells: Cells) -> int:
+    def _pixels_per_cell(self, cells: Cells) -> tuple[int, int]:
         above = self.single_pixel_above
-        return 1 if above is not None and cells.spacing > above else self.pixels_per_cell
+        return (1, 1) if above is not None and cells.spacing > above else self.pixels_per_cell
 
     def _margin(self, side: int) -> int:
         """The cells to ask on each side of blocks of a side."""
@@ -251,7 +251,7 @@ class CellsProvider(Provider):
         if self.largest_block is not None:
             side = min(side, max(1, math.floor(self.largest_block / cells.spacing)))
         if self.largest_pixels is not None:
-            largest = self.largest_pixels // self._pixels_per_cell(cells)
+            largest = self.largest_pixels // max(self._pixels_per_cell(cells))
             side = min(side, largest)
             while side + 2 * self._margin(side) > largest:
                 side -= 1
@@ -261,29 +261,32 @@ class CellsProvider(Provider):
             for left, right in _even_parts(covered.columns, side)
         ]
 
-    def _block_heights(self, asked: Block, bounds: Bounds, per_cell: int, body: bytes) -> Heights:
+    def _block_heights(
+        self, asked: Block, bounds: Bounds, per_cell: tuple[int, int], body: bytes
+    ) -> Heights:
         """The heights of the cells asked, each the mean of its pixels."""
         rows, columns = asked.rows, asked.columns
-        decoded, placed = self.decode(body, rows * per_cell, columns * per_cell)
+        down, across = per_cell
+        decoded, placed = self.decode(body, rows * down, columns * across)
         pixels = without_missing(decoded, self.missing)
         if placed is not None:
             pixels = _at_bounds(pixels, placed, bounds, self.border_ratio)
-        pixels = pixels.reshape(rows, per_cell, columns, per_cell)
+        pixels = pixels.reshape(rows, down, columns, across)
         valid = np.count_nonzero(~np.isnan(pixels), axis=(1, 3))
         heights: Heights = np.nansum(pixels, axis=(1, 3)) / np.maximum(valid, 1)
-        heights[valid < MIN_VALID_PIXELS * per_cell**2] = np.nan
+        heights[valid < MIN_VALID_PIXELS * down * across] = np.nan
         return heights
 
     def _heights(self, cells: Cells, covered: Block, connection: Connection) -> Heights:
         """The heights of the cells covered, asked by blocks."""
         blocks = self._blocks(cells, covered)
-        per_cell = self._pixels_per_cell(cells)
+        down, across = per_cell = self._pixels_per_cell(cells)
         margin = self._margin(max(max(block.rows, block.columns) for block in blocks))
         # Around the area, but not outside the boxes either
         limits = covered_part(self.areas, cells, margin)
         asked = [block.widened(margin).within(limits) for block in blocks]
         urls = [
-            self.url(cells.bounds_of(wide), wide.columns * per_cell, wide.rows * per_cell)
+            self.url(cells.bounds_of(wide), wide.columns * across, wide.rows * down)
             for wide in asked
         ]
         heights = np.full((covered.rows, covered.columns), np.nan)

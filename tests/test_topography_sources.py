@@ -68,8 +68,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.usefixtures("every_height_provider_offered")
 
 IGN_MISSING = -99999.0
-# Asked per cell in each direction
-IGN_PIXELS = 4
+# Asked per cell
+IGN_ROWS, IGN_COLUMNS = 4, 2
 IGN_CREDIT = "IGN - RGE ALTI, 2024, Licence Ouverte 2.0 (modified)"
 LONDON = around(-0.12, 51.5, 10_000.0, 5_000.0)
 
@@ -78,9 +78,9 @@ def with_gap(height: float, gap: tuple[slice, slice], missing: float = IGN_MISSI
     """A flat ground without heights in some rows and columns of cells of the IGN."""
 
     def ground(xs: Heights, ys: Heights) -> Heights:
-        heights = np.full((ys.size // IGN_PIXELS, xs.size // IGN_PIXELS), height)
+        heights = np.full((ys.size // IGN_ROWS, xs.size // IGN_COLUMNS), height)
         heights[gap] = missing
-        return heights.repeat(IGN_PIXELS, axis=0).repeat(IGN_PIXELS, axis=1)
+        return heights.repeat(IGN_ROWS, axis=0).repeat(IGN_COLUMNS, axis=1)
 
     return ground
 
@@ -116,7 +116,7 @@ def test_ign_heights_inside_france(servers: FakeServers) -> None:
         "LAYERS": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
         "STYLES": "normal",
         "CRS": "EPSG:3857",
-        "WIDTH": "400",
+        "WIDTH": "200",
         "HEIGHT": "200",
         "FORMAT": "image/x-bil;bits=32",
     }
@@ -132,11 +132,11 @@ def repeating_rows(xs: Heights, ys: Heights) -> Heights:
     return heights
 
 
-def ask_ign_for(monkeypatch: pytest.MonkeyPatch, pixels_per_cell: int) -> None:
-    """Only the IGN, asked for another number of pixels."""
+def ask_ign_for(monkeypatch: pytest.MonkeyPatch, rows: int, columns: int) -> None:
+    """Only the IGN, asked for other numbers of pixels per cell."""
     ign = topography_providers.NATIONAL_PROVIDERS[0]
     assert isinstance(ign, topography_services.CellsProvider)
-    changed = dataclasses.replace(ign, pixels_per_cell=pixels_per_cell)
+    changed = dataclasses.replace(ign, pixels_per_cell=(rows, columns))
     monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (changed,))
 
 
@@ -150,31 +150,45 @@ def uneven_steps(servers: FakeServers) -> float:
 
 
 def test_rows_repeated_by_the_ign_give_no_steps(servers: FakeServers) -> None:
-    pixels = repeating_rows(np.zeros(400), np.zeros(200))
+    pixels = repeating_rows(np.zeros(200), np.zeros(200))
     assert (np.diff(pixels, axis=0) == 0).all(axis=1).any()
     assert uneven_steps(servers) < 0.1
 
 
-def test_two_pixels_per_cell_would_leave_steps(
+def test_two_rows_per_cell_would_leave_steps(
     servers: FakeServers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ask_ign_for(monkeypatch, 2)
+    ask_ign_for(monkeypatch, 2, 2)
     assert uneven_steps(servers) > 0.3
 
 
-@pytest.mark.parametrize("pixels", [1, 2, 3, 4])
+@pytest.mark.parametrize(("rows", "columns"), [(1, 1), (2, 2), (4, 2), (2, 4), (3, 1)])
 def test_the_pixels_asked_follow_the_provider(
-    servers: FakeServers, monkeypatch: pytest.MonkeyPatch, pixels: int
+    servers: FakeServers, monkeypatch: pytest.MonkeyPatch, rows: int, columns: int
 ) -> None:
-    ask_ign_for(monkeypatch, pixels)
+    ask_ign_for(monkeypatch, rows, columns)
     servers.ign = sloping_from(CHAMONIX)
     grid = fetch_either(CHAMONIX, 100)
     (query,) = servers.queries
-    assert (query["WIDTH"], query["HEIGHT"]) == (str(100 * pixels), str(50 * pixels))
+    assert (query["WIDTH"], query["HEIGHT"]) == (str(100 * columns), str(50 * rows))
     assert grid.heights == pytest.approx(servers.ign(*cell_centres(grid)), rel=1e-6)
 
 
-@pytest.mark.parametrize(("max_side", "requests"), [(256, 1), (512, 4), (1024, 16)])
+def test_a_cell_of_the_ign_needs_half_of_its_pixels(servers: FakeServers) -> None:
+    def holes(xs: Heights, ys: Heights) -> Heights:
+        heights = np.full((ys.size, xs.size), 1000.0)
+        heights[80:82, 60:62] = IGN_MISSING  # 4 of the 8 pixels of a cell
+        heights[100:102, 70:72] = IGN_MISSING  # 5 of another
+        heights[102, 70] = IGN_MISSING
+        return heights
+
+    servers.ign = holes
+    heights = fetch_either(CHAMONIX, 100).heights
+    assert missing_cells(heights) == [[25, 35]]
+    assert heights[20, 30] == 1000.0
+
+
+@pytest.mark.parametrize(("max_side", "requests"), [(512, 1), (1024, 4)])
 def test_the_ign_is_asked_by_blocks_of_pixels(
     servers: FakeServers, max_side: int, requests: int
 ) -> None:
@@ -185,8 +199,8 @@ def test_the_ign_is_asked_by_blocks_of_pixels(
 
     assert servers.hosts == [IGN_HOST] * requests
     # It refuses more than 5010, and answers larger requests too late
-    side = str(IGN_PIXELS * 256)
-    assert {(query["WIDTH"], query["HEIGHT"]) for query in servers.queries} == {(side, side)}
+    sizes = {(query["WIDTH"], query["HEIGHT"]) for query in servers.queries}
+    assert sizes == {(str(512 * IGN_COLUMNS), str(512 * IGN_ROWS))}
     assert grid.heights.shape == (max_side, max_side)
     assert grid.heights == pytest.approx(servers.ign(*cell_centres(grid)), abs=1e-3)
 
