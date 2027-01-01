@@ -59,8 +59,9 @@ type Status = Literal["verified", "to_check"]
 # when it gives them
 type Decoder = Callable[[bytes, int, int], tuple[Heights, Bounds | None]]
 
-# Pixels asked per cell in each direction, then averaged: the servers take the nearest height of
-# their own grid, and the rows they repeat would draw steps on the slopes
+# Pixels asked per cell in each direction, then averaged, unless the provider needs more: many
+# servers take the nearest height of their own grid, which is rough with a single pixel. The mean of
+# 2 x 2 does not hide the rows a server repeats: these draw steps on the slopes
 PIXELS_PER_CELL = 2
 # Valid pixels a cell needs, as a part of them
 MIN_VALID_PIXELS = 0.5
@@ -207,6 +208,8 @@ class CellsProvider(Provider):
 
     url: Request
     decode: Decoder
+    # Asked in each direction, then averaged
+    pixels_per_cell: int = PIXELS_PER_CELL
     # Metres on the ground, None to ask the whole area at once
     largest_block: float | None = None
     # Pixels per side of one request, the ones added by border_ratio included, None without a limit
@@ -236,7 +239,7 @@ class CellsProvider(Provider):
 
     def _pixels_per_cell(self, cells: Cells) -> int:
         above = self.single_pixel_above
-        return 1 if above is not None and cells.spacing > above else PIXELS_PER_CELL
+        return 1 if above is not None and cells.spacing > above else self.pixels_per_cell
 
     def _margin(self, side: int) -> int:
         """The cells to ask on each side of blocks of a side."""

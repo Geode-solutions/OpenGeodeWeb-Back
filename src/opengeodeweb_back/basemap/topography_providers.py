@@ -156,6 +156,11 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "image/x-bil;bits=32",
         ),
         decode=decode_bil,
+        # Measured: it repeats rows when its pixels are coarser than its own levels, and the mean
+        # of 2 x 2 leaves them as steps on the slopes
+        pixels_per_cell=4,
+        # It refuses more than 5010, but larger requests may take over 10 s to start answering
+        largest_pixels=1_024,
     ),
     CellsProvider(
         source="kartverket_nhm",

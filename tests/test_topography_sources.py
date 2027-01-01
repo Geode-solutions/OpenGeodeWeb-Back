@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # Standard library imports
 import contextlib
+import dataclasses
 import http.client
 import io
 import logging
@@ -21,6 +22,7 @@ import pytest
 # Local application imports
 from opengeodeweb_back.basemap import (
     topography_providers,
+    topography_services,
     topography_sources,
 )
 from opengeodeweb_back.basemap.basemap_providers import USER_AGENT
@@ -66,17 +68,19 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.usefixtures("every_height_provider_offered")
 
 IGN_MISSING = -99999.0
+# Asked per cell in each direction
+IGN_PIXELS = 4
 IGN_CREDIT = "IGN - RGE ALTI, 2024, Licence Ouverte 2.0 (modified)"
 LONDON = around(-0.12, 51.5, 10_000.0, 5_000.0)
 
 
 def with_gap(height: float, gap: tuple[slice, slice], missing: float = IGN_MISSING) -> Ground:
-    """A flat ground without heights in some rows and columns of pixels."""
+    """A flat ground without heights in some rows and columns of cells of the IGN."""
 
     def ground(xs: Heights, ys: Heights) -> Heights:
-        heights = np.full((ys.size, xs.size), height)
+        heights = np.full((ys.size // IGN_PIXELS, xs.size // IGN_PIXELS), height)
         heights[gap] = missing
-        return heights
+        return heights.repeat(IGN_PIXELS, axis=0).repeat(IGN_PIXELS, axis=1)
 
     return ground
 
@@ -112,34 +116,84 @@ def test_ign_heights_inside_france(servers: FakeServers) -> None:
         "LAYERS": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
         "STYLES": "normal",
         "CRS": "EPSG:3857",
-        "WIDTH": "200",
-        "HEIGHT": "100",
+        "WIDTH": "400",
+        "HEIGHT": "200",
         "FORMAT": "image/x-bil;bits=32",
     }
 
 
-def test_rows_repeated_by_the_server_give_no_steps(servers: FakeServers) -> None:
-    def repeating(xs: Heights, ys: Heights) -> Heights:
-        # The nearest row of a coarser grid: about one row in four repeats the one above
-        source_rows = (np.arange(ys.size) * 0.73).astype(int)
-        slope: Heights = 1000.0 + 8.0 * source_rows[:, None] + np.arange(xs.size)
-        return slope
+def repeating_rows(xs: Heights, ys: Heights) -> Heights:
+    """A regular slope, as a server taking the nearest row of a coarser grid answers it.
 
-    servers.ign = repeating
+    About one row of pixels in four repeats the one above.
+    """
+    rows = (np.arange(ys.size) * 0.73).astype(int) / 0.73 / ys.size
+    heights: Heights = 1000.0 + 1000.0 * rows[:, None] + np.arange(xs.size) / xs.size
+    return heights
+
+
+def ask_ign_for(monkeypatch: pytest.MonkeyPatch, pixels_per_cell: int) -> None:
+    """Only the IGN, asked for another number of pixels."""
+    ign = topography_providers.NATIONAL_PROVIDERS[0]
+    assert isinstance(ign, topography_services.CellsProvider)
+    changed = dataclasses.replace(ign, pixels_per_cell=pixels_per_cell)
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (changed,))
+
+
+def uneven_steps(servers: FakeServers) -> float:
+    """How far a step between two rows is from the mean one, as a part of it, at the most."""
+    servers.ign = repeating_rows
     heights = fetch_either(CHAMONIX, 100).heights
-
-    pixels = repeating(np.zeros(200), np.zeros(100))
-    assert (np.diff(pixels, axis=0) == 0).all(axis=1).any()
     assert heights.shape == (50, 100)
-    assert not (np.diff(heights, axis=0) == 0).any()
-    for row, column in ((0, 0), (7, 31), (49, 99)):
-        block = pixels[2 * row : 2 * row + 2, 2 * column : 2 * column + 2]
-        assert heights[row, column] == block.mean()
+    steps = -np.diff(heights, axis=0)
+    return float(np.abs(steps / steps.mean() - 1).max())
+
+
+def test_rows_repeated_by_the_ign_give_no_steps(servers: FakeServers) -> None:
+    pixels = repeating_rows(np.zeros(400), np.zeros(200))
+    assert (np.diff(pixels, axis=0) == 0).all(axis=1).any()
+    assert uneven_steps(servers) < 0.1
+
+
+def test_two_pixels_per_cell_would_leave_steps(
+    servers: FakeServers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ask_ign_for(monkeypatch, 2)
+    assert uneven_steps(servers) > 0.3
+
+
+@pytest.mark.parametrize("pixels", [1, 2, 3, 4])
+def test_the_pixels_asked_follow_the_provider(
+    servers: FakeServers, monkeypatch: pytest.MonkeyPatch, pixels: int
+) -> None:
+    ask_ign_for(monkeypatch, pixels)
+    servers.ign = sloping_from(CHAMONIX)
+    grid = fetch_either(CHAMONIX, 100)
+    (query,) = servers.queries
+    assert (query["WIDTH"], query["HEIGHT"]) == (str(100 * pixels), str(50 * pixels))
+    assert grid.heights == pytest.approx(servers.ign(*cell_centres(grid)), rel=1e-6)
+
+
+@pytest.mark.parametrize(("max_side", "requests"), [(256, 1), (512, 4), (1024, 16)])
+def test_the_ign_is_asked_by_blocks_of_pixels(
+    servers: FakeServers, max_side: int, requests: int
+) -> None:
+    area = around(6.87, 45.92, 10_000.0, 10_000.0)
+    servers.ign = sloping_from(area)
+    assert IGN in [provider.source for provider in possible_providers(area, max_side)]
+    grid = fetch_either(area, max_side)
+
+    assert servers.hosts == [IGN_HOST] * requests
+    # It refuses more than 5010, and answers larger requests too late
+    side = str(IGN_PIXELS * 256)
+    assert {(query["WIDTH"], query["HEIGHT"]) for query in servers.queries} == {(side, side)}
+    assert grid.heights.shape == (max_side, max_side)
+    assert grid.heights == pytest.approx(servers.ign(*cell_centres(grid)), abs=1e-3)
 
 
 @pytest.mark.parametrize("missing", [IGN_MISSING, math.nan])
 def test_a_complete_second_wins_over_a_partial_first(servers: FakeServers, missing: float) -> None:
-    servers.ign = with_gap(1000.0, np.s_[:, :20], missing)
+    servers.ign = with_gap(1000.0, np.s_[:, :10], missing)
     servers.second = flat(7.0)
     grid = fetch_either(CHAMONIX, 100)
 
@@ -151,7 +205,7 @@ def test_a_complete_second_wins_over_a_partial_first(servers: FakeServers, missi
 
 
 def test_a_partial_answer_is_used_with_its_holes(servers: FakeServers) -> None:
-    servers.ign = with_gap(1000.0, np.s_[:, :20])
+    servers.ign = with_gap(1000.0, np.s_[:, :10])
     servers.second = flat(math.nan)
     grid = fetch_either(CHAMONIX, 100)
 
@@ -162,7 +216,7 @@ def test_a_partial_answer_is_used_with_its_holes(servers: FakeServers) -> None:
 
 
 @pytest.mark.parametrize(
-    ("ign_gap", "second_gap", "source"), [(40, 20, SECOND), (20, 40, IGN), (20, 20, IGN)]
+    ("ign_gap", "second_gap", "source"), [(20, 10, SECOND), (10, 20, IGN), (10, 10, IGN)]
 )
 def test_the_larger_partial_answer_is_used(
     servers: FakeServers, ign_gap: int, second_gap: int, source: str
@@ -179,7 +233,7 @@ def test_the_larger_partial_answer_is_used(
 
 @pytest.mark.parametrize("ign_fails", [True, False])
 def test_a_partial_answer_wins_over_a_failure(servers: FakeServers, *, ign_fails: bool) -> None:
-    partial = with_gap(7.0, np.s_[:, :20])
+    partial = with_gap(7.0, np.s_[:, :10])
     if ign_fails:
         servers.second = partial
     else:
@@ -268,7 +322,7 @@ def test_a_partial_answer_is_used_at_the_deadline(
     servers: FakeServers, hanging_host: list[str]
 ) -> None:
     hanging_host.append(SECOND_HOST)
-    servers.ign = with_gap(1000.0, np.s_[:, :20])
+    servers.ign = with_gap(1000.0, np.s_[:, :10])
     servers.second = flat(7.0)
     assert fetch_either(CHAMONIX, 100).source == IGN
 
@@ -461,7 +515,7 @@ def test_a_small_hole_inside_is_kept(answering: Answering) -> None:
 
 
 def test_a_small_hole_does_not_ask_the_next(servers: FakeServers) -> None:
-    servers.ign = with_gap(1000.0, np.s_[40:44, 60:62])
+    servers.ign = with_gap(1000.0, np.s_[20:22, 30:31])
     servers.second = flat(7.0)
     assert fetch_either(CHAMONIX, 100).source == IGN
     assert servers.hosts == [IGN_HOST]
@@ -471,8 +525,7 @@ def test_a_small_hole_does_not_ask_the_next(servers: FakeServers) -> None:
 def test_a_missing_cell_on_the_edge_moves_to_the_next(
     servers: FakeServers, row: int, column: int
 ) -> None:
-    gap = np.s_[2 * row : 2 * row + 2, 2 * column : 2 * column + 2]
-    servers.ign = with_gap(1000.0, gap)
+    servers.ign = with_gap(1000.0, np.s_[row : row + 1, column : column + 1])
     servers.second = flat(7.0)
     assert fetch_either(CHAMONIX, 100).source == SECOND
 
@@ -482,7 +535,7 @@ def test_more_than_a_hundredth_missing_moves_to_the_next(
     servers: FakeServers, cells: int, source: str
 ) -> None:
     # Of 5000 cells
-    servers.ign = with_gap(1000.0, np.s_[20:22, 10 : 10 + 2 * cells])
+    servers.ign = with_gap(1000.0, np.s_[10:11, 5 : 5 + cells])
     servers.second = flat(7.0)
     assert fetch_either(CHAMONIX, 100).source == source
 
