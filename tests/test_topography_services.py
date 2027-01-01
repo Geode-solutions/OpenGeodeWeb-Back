@@ -44,7 +44,6 @@ from tests.topography_helpers import (
     Heights,
     OwnGrid,
     Service,
-    arcgrid,
     around,
     cell_centres,
     flat,
@@ -59,6 +58,7 @@ from tests.topography_helpers import (
     missing_cells,
     place_of,
     placed,
+    placed_arcgrid,
     seen,
     slope,
     sloping_from,
@@ -74,7 +74,7 @@ def test_each_provider_builds_its_request(service: Service, answering: Answering
     def answer(url: str) -> bytes:
         heights = slope(*grid_asked(url)[1:])
         if service.query.get("FORMAT") == "ArcGrid":
-            return arcgrid(heights)
+            return placed_arcgrid(url, heights)
         return placed(url, geotiff(heights))
 
     asked = answering(answer)
@@ -204,13 +204,46 @@ def test_no_data_values_are_gaps(
         border = x_min + (x_max - x_min) * 20 / 50
         heights[:, : round((border - left) / (right - left) * columns)] = value
         if source == "ign_es_mdt":
-            return arcgrid(heights, nodata="" if nodata is None else f"NODATA_value {nodata}\n")
+            return placed_arcgrid(
+                url, heights, "" if nodata is None else f"NODATA_value {nodata}\n"
+            )
         return placed(url, geotiff(heights, nodata=nodata))
 
     answering(across_a_border)
     missing = np.isnan(fetch_heights(place_of(source), 50, [source]).heights)
     assert missing[:, :20].all()
     assert not missing[:, 20:].any()
+
+
+@pytest.mark.parametrize("moved", [(1.0, 0.0), (0.0, -1.0), (0.3, 0.0), (1_000.0, 0.0)])
+def test_an_arcgrid_placed_elsewhere_is_a_failure(
+    answering: Answering, moved: tuple[float, float]
+) -> None:
+    answering(lambda url: placed_arcgrid(url, slope(*grid_asked(url)[1:]), moved=moved))
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(place_of("ign_es_mdt"), 50, ["ign_es_mdt"])
+
+
+@pytest.mark.parametrize(
+    "service",
+    [service for service in SERVICES if service.source != "ign_es_mdt"],
+    ids=lambda service: service.source,
+)
+def test_heights_above_any_ground_are_gaps(answering: Answering, service: Service) -> None:
+    def answer(url: str) -> bytes:
+        bounds, rows, columns = grid_asked(url)
+        heights = np.full((rows, columns), 8_849.0)
+        # A wall a little above the highest summit, and a common value for no data
+        xs = bounds[0] + (np.arange(columns) + 0.5) * (bounds[2] - bounds[0]) / columns
+        x_min, _, x_max, _ = place_of(service.source)
+        heights[:, xs < x_min + (x_max - x_min) * 0.2] = 9_001.0
+        heights[:, xs < x_min + (x_max - x_min) * 0.1] = 32_768.0
+        return placed(url, geotiff(heights))
+
+    answering(answer)
+    heights = fetch_heights(place_of(service.source), 50, [service.source]).heights
+    assert np.isnan(heights[:, :10]).all()
+    assert np.all(heights[:, 10:] == 8_849.0)
 
 
 def test_the_sea_at_zero_is_a_height(answering: Answering) -> None:

@@ -31,6 +31,7 @@ from tests.topography_helpers import (
     Answering,
     Bounds,
     FakeServers,
+    Ground,
     around,
     cell_centres,
     fetch_either,
@@ -89,6 +90,10 @@ ENGLAND = (-5.72, 49.95, 1.77, 55.82)
 SAINT_PIERRE = (-56.6, 46.7, -56.0, 47.2)
 
 
+def lower(ground: Ground, times: float) -> Ground:
+    return lambda xs, ys: ground(xs, ys) / times
+
+
 @pytest.mark.parametrize(
     ("area", "box"),
     [
@@ -103,15 +108,15 @@ SAINT_PIERRE = (-56.6, 46.7, -56.0, 47.2)
 def test_only_the_cells_of_the_box_are_asked(
     servers: FakeServers, area: Bounds, box: Bounds
 ) -> None:
-    servers.ign = sloping_from(area)
+    # The largest area is over 200 km: lower than the highest ground
+    ground = lower(sloping_from(area), 10)
+    servers.ign = ground
     grid = fetch_heights(area, 100, [IGN])
 
     covered = inside(grid, box)
     assert 0 < covered.sum() < covered.size
     assert np.array_equal(~np.isnan(grid.heights), covered)
-    assert grid.heights[covered] == pytest.approx(
-        sloping_from(area)(*cell_centres(grid))[covered], rel=1e-5
-    )
+    assert grid.heights[covered] == pytest.approx(ground(*cell_centres(grid))[covered], rel=1e-5)
     assert grid.missing == pytest.approx(1 - covered.mean())
     (query,) = servers.queries
     left, bottom, right, top = map(float, query["BBOX"].split(","))

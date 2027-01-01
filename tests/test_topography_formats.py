@@ -58,6 +58,33 @@ def test_each_body_format_is_decoded(body: bytes) -> None:
 
 
 @pytest.mark.parametrize(
+    ("corner", "size"),
+    [
+        ("xllcorner 100.0\nyllcorner -20.0", "dx 10.0\ndy 9.5"),
+        ("xllcenter 105.0\nyllcenter -15.25", "dx 10.0\ndy 9.5"),
+        ("XLLCORNER 100.0\nYLLCORNER -20.0", "DX 10.0\nDY 9.5"),
+    ],
+)
+def test_an_arcgrid_says_where_it_is(corner: str, size: str) -> None:
+    body = arcgrid(slope(70, 90), size, corner=corner)
+    bounds = topography_formats.decode_arcgrid(body, 70, 90)[1]
+    assert bounds == pytest.approx((100.0, -20.0, 1_000.0, 645.0))
+
+
+@pytest.mark.parametrize(
+    ("corner", "size"),
+    [
+        ("xllcorner 100.0", "cellsize 10.0"),
+        ("xllcorner 100.0\nyllcorner here", "cellsize 10.0"),
+        ("xllcorner 100.0\nyllcorner -20.0", "dx 10.0"),
+    ],
+)
+def test_an_arcgrid_without_its_place_is_refused(corner: str, size: str) -> None:
+    with pytest.raises(topography_formats.NotHeightsError):
+        topography_formats.decode_arcgrid(arcgrid(slope(70, 90), size, corner=corner), 70, 90)
+
+
+@pytest.mark.parametrize(
     "body", [geotiff(slope(4, 4)), geotiff(slope(100, 100))[:5_000], XML_ERROR]
 )
 def test_reading_a_tiff_leaves_no_file(

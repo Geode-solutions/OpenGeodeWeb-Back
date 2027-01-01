@@ -187,11 +187,26 @@ def placed(url: str, body: bytes) -> bytes:
     return located(body, (left, top), ((right - left) / columns, (top - bottom) / rows))
 
 
-def arcgrid(heights: Heights, size: str = "cellsize 10.0", nodata: str = "") -> bytes:
+def arcgrid(
+    heights: Heights,
+    size: str = "cellsize 10.0",
+    nodata: str = "",
+    corner: str = "xllcorner 1.5\nyllcorner -2.0",
+) -> bytes:
     rows, columns = heights.shape
-    header = f"ncols {columns}\nnrows {rows}\nxllcorner 1.5\nyllcorner -2.0\n{size}\n{nodata}"
+    header = f"ncols {columns}\nnrows {rows}\n{corner}\n{size}\n{nodata}"
     lines = (" ".join(f"{height:.3f}" for height in row) for row in heights)
     return (header + "\n".join(lines) + "\n").encode()
+
+
+def placed_arcgrid(
+    url: str, heights: Heights, nodata: str = "", moved: tuple[float, float] = (0.0, 0.0)
+) -> bytes:
+    """An ArcGrid placed where the request asks, or some pixels away."""
+    (left, bottom, right, top), rows, columns = grid_asked(url)
+    width, height = (right - left) / columns, (top - bottom) / rows
+    corner = f"xllcorner {left + moved[0] * width!r}\nyllcorner {bottom + moved[1] * height!r}"
+    return arcgrid(heights, f"dx {width!r}\ndy {height!r}", nodata, corner)
 
 
 XML_ERROR = (

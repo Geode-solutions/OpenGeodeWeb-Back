@@ -164,8 +164,16 @@ def decode_gsi_png(body: bytes) -> Heights:
     return heights
 
 
-def decode_arcgrid(body: bytes, rows: int, columns: int) -> tuple[Heights, None]:
-    """The heights of an ArcGrid text, NaN where it has no data."""
+def _arcgrid_axis(header: dict[str, str], axis: str, count: int) -> tuple[float, float]:
+    """Where the pixels start and end along x or y."""
+    pixel = float(header.get(f"d{axis}") or header["cellsize"])
+    corner = header.get(f"{axis}llcorner")
+    start = float(header[f"{axis}llcenter"]) - pixel / 2 if corner is None else float(corner)
+    return start, start + count * pixel
+
+
+def decode_arcgrid(body: bytes, rows: int, columns: int) -> tuple[Heights, Bounds]:
+    """The heights of an ArcGrid text, NaN where it has no data, and where they are."""
     header: dict[str, str] = {}
     start = 0
     for line in io.BytesIO(body):
@@ -178,9 +186,11 @@ def decode_arcgrid(body: bytes, rows: int, columns: int) -> tuple[Heights, None]
         size = (int(header["nrows"]), int(header["ncols"]))
         no_data = float(header.get(ARCGRID_NO_DATA, "nan"))
         heights = np.array(body[start:].split(), dtype=np.float64)
+        x_min, x_max = _arcgrid_axis(header, "x", columns)
+        y_min, y_max = _arcgrid_axis(header, "y", rows)
     except (KeyError, ValueError) as error:
         raise NotHeightsError from error
     if size != (rows, columns) or heights.size != rows * columns:
         raise NotHeightsError
     heights[heights == no_data] = np.nan
-    return heights.reshape(rows, columns), None
+    return heights.reshape(rows, columns), (x_min, y_min, x_max, y_max)

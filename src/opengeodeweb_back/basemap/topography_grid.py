@@ -14,10 +14,10 @@ from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS
 if TYPE_CHECKING:
     from opengeodeweb_back.basemap.topography_formats import Bounds, Heights
 
-# Lower than the shore of the Dead Sea (-430 m), or higher than any ground: the servers write such
-# values where they have no height
+# Lower than the shore of the Dead Sea (-430 m), or higher than Mount Everest (8849 m): the
+# servers write such values where they have no height
 LOWEST_GROUND = -500.0
-HIGHEST_HEIGHT = 1e30
+HIGHEST_HEIGHT = 9_000.0
 # Cells on each side of a grid, and of the part of it a provider covers
 MIN_SIDE = 2
 # Part of a cell
