@@ -444,6 +444,16 @@ def test_unwritten_credits_leave_no_data(
 
 
 @pytest.mark.usefixtures("heights")
+def test_the_credits_have_the_rights_of_any_file(client: FlaskClient) -> None:
+    data_id = ask(client).get_json()["id"]
+    with client.application.app_context():
+        file = Path(geode_functions.data_file_path(data_id, "topography.json"))
+    written = file.with_name("written")
+    written.write_text("as usual")
+    assert file.stat().st_mode == written.stat().st_mode
+
+
+@pytest.mark.usefixtures("heights")
 def test_credits_that_cannot_be_changed_stay_whole(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
