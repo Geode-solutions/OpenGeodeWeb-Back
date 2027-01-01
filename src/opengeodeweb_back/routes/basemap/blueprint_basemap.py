@@ -195,7 +195,9 @@ def topography_providers(
 ) -> schemas.TopographyProvidersResponse:
     crs = _crs(params.crs)
     try:
-        providers = topography_sources.possible_providers(_topography_area(params, crs))
+        providers = topography_sources.possible_providers(
+            _topography_area(params, crs), params.max_side
+        )
     except basemap_mesh.OutsideProjectionError as error:
         flask.abort(400, str(error))
     listed = [

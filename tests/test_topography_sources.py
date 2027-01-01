@@ -1006,9 +1006,9 @@ def test_too_large_area_skips_the_provider(answering: Answering, source: str) ->
     with pytest.raises(NoTopographyError):
         fetch_heights(large, 128, [source])
     assert asked == []
-    assert source not in [provider.source for provider in possible_providers(large)]
+    assert source not in [provider.source for provider in possible_providers(large, 128)]
     assert fetch_heights(small, 128, [source]).source == source
-    assert source in [provider.source for provider in possible_providers(small)]
+    assert source in [provider.source for provider in possible_providers(small, 128)]
 
 
 def seen(ground: Ground, url: str) -> Heights:
@@ -1150,7 +1150,7 @@ def test_the_limits_apply_to_the_cells_asked(answering: Answering) -> None:
     side = 30_000.0 / math.cos(math.radians(51.5))
     area = around(9.47, 51.5, side, side / 2)
     asked = answering(lambda url: geotiff(slope(*grid_asked(url)[1:])))
-    assert "nrw_dgm" in [provider.source for provider in possible_providers(area)]
+    assert "nrw_dgm" in [provider.source for provider in possible_providers(area, 100)]
     assert fetch_heights(area, 100, ["nrw_dgm"]).source == "nrw_dgm"
     assert len(asked) == 1
 
@@ -1164,13 +1164,133 @@ def test_under_two_cells_in_the_box_skips_the_provider(
     x, y, _, _ = around(-5.5, 47.0, 0.0, 0.0)
     east = x + cells * 10.0
     area = (east - 10_240.0, y, east, y + 10_240.0)
-    assert (IGN in [provider.source for provider in possible_providers(area)]) is listed
+    assert (IGN in [provider.source for provider in possible_providers(area, 1024)]) is listed
     if listed:
         assert np.count_nonzero(~np.isnan(fetch_heights(area, 1024, [IGN]).heights)) == 2 * 1024
     else:
         with pytest.raises(NoTopographyError):
             fetch_heights(area, 1024, [IGN])
     assert servers.hosts == [IGN_HOST] * listed
+
+
+def ground_side(latitude: float, side: float) -> float:
+    """The Web Mercator size of metres on the ground."""
+    return side / math.cos(math.radians(latitude))
+
+
+# Areas where the grids of different sizes do not fit the boxes and the limits alike
+EDGE_AREAS = [
+    pytest.param(around(-5.5, 47.0, 300_000.0, 150_000.0), id="half in the box of France"),
+    *(
+        pytest.param(
+            (
+                EARTH_RADIUS * math.radians(-5.5) - 100_000.0,
+                6_000_000.0,
+                EARTH_RADIUS * math.radians(-5.5) + inside_the_box,
+                6_050_000.0,
+            ),
+            id=f"{inside_the_box:.0f} m in the box of France",
+        )
+        for inside_the_box in (150.0, 300.0, 900.0, 1_700.0)
+    ),
+    *(
+        pytest.param(
+            around(8.3, 51.5, ground_side(51.5, side), ground_side(51.5, side)),
+            id=f"{side:.0f} m in North Rhine-Westphalia",
+        )
+        for side in (19_900.0, 20_000.0, 20_100.0)
+    ),
+    *(
+        pytest.param(
+            around(20.0, 52.0, ground_side(52.0, width), ground_side(52.0, height)),
+            id=f"{width:.0f} x {height:.0f} m in Poland",
+        )
+        for width, height in ((17_000.0, 17_000.0), (19_900.0, 19_900.0), (70_000.0, 5_000.0))
+    ),
+    pytest.param(
+        around(20.0, 49.0, ground_side(49.0, 30_000.0), ground_side(49.0, 30_000.0)),
+        id="half in the box of Poland",
+    ),
+]
+
+
+@pytest.mark.parametrize("max_side", [128, 256, 512, 1024])
+@pytest.mark.parametrize("area", EDGE_AREAS)
+def test_every_listed_provider_is_contacted_and_no_other(
+    monkeypatch: pytest.MonkeyPatch, area: Bounds, max_side: int
+) -> None:
+    contacted: list[str] = []
+
+    def failing(url: str) -> bytes:
+        contacted.append(urllib.parse.urlsplit(url).netloc)
+        raise http_error(503)
+
+    monkeypatch.setattr(topography_sources, "download", failing)
+    listed = possible_providers(area, max_side)
+    with contextlib.suppress(NoTopographyError, TopographyFailedError):
+        everyone = [provider.source for provider in topography_providers.NATIONAL_PROVIDERS]
+        fetch_heights(area, max_side, everyone)
+    # One provider may be asked several blocks
+    assert list(dict.fromkeys(contacted)) == [
+        topography_sources.host(provider) for provider in listed
+    ]
+
+
+def test_the_grid_asked_decides_which_providers_are_listed() -> None:
+    # A strip of 300 m in the box of France: two cells of the finest grid, less than one of 128
+    strip = (-715_000.0, 6_000_000.0, EARTH_RADIUS * math.radians(-5.5) + 300.0, 6_050_000.0)
+    listed = [
+        IGN in [provider.source for provider in possible_providers(strip, side)]
+        for side in (128, 1024)
+    ]
+    assert listed == [False, True]
+
+
+@pytest.fixture
+def england() -> topography_providers.Provider:
+    """A provider asked around the area."""
+    providers = topography_providers.NATIONAL_PROVIDERS
+    return next(provider for provider in providers if provider.source == "ea_lidar_dtm")
+
+
+def test_the_margin_reaches_no_other_box(
+    monkeypatch: pytest.MonkeyPatch, answering: Answering, england: topography_providers.Provider
+) -> None:
+    # The area is 100 m from the eastern side of its box; another box starts 200 m further
+    x, y, _, _ = around(0.0, 52.0, 0.0, 0.0)
+    area = (x, y, x + 5_000.0, y + 5_000.0)
+    degrees = 1 / EARTH_RADIUS / math.radians(1)
+    west_box = (-1.0, 51.0, 5_100.0 * degrees, 53.0)
+    east_box = (5_300.0 * degrees, 51.0, 1.0, 53.0)
+    changed = dataclasses.replace(england, areas=(west_box, east_box))
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (changed,))
+    asked = answering(lambda url: geotiff(slope(*grid_asked(url)[1:])))
+    fetch_heights(area, 100, ["ea_lidar_dtm"])
+
+    ((left, _, right, _), _, _) = grid_asked(asked[0])
+    assert left < area[0]
+    # Two cells of 50 m reach the side of the box
+    assert right == pytest.approx(area[2] + 100.0)
+
+
+@pytest.mark.parametrize("max_side", [50, 79, 80, 81, 100, 200])
+def test_the_largest_request_counts_its_margin(
+    monkeypatch: pytest.MonkeyPatch,
+    answering: Answering,
+    england: topography_providers.Provider,
+    max_side: int,
+) -> None:
+    changed = dataclasses.replace(england, largest_pixels=200)
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (changed,))
+    bounds = place_of("ea_lidar_dtm")
+    ground = sloping_from(bounds)
+    asked = answering(lambda url: geotiff(seen(ground, url)))
+    grid = fetch_heights(bounds, max_side, ["ea_lidar_dtm"])
+
+    assert max(max(grid_asked(url)[1:]) for url in asked) <= 200
+    # 80 cells and 10 more on each side, by 2 pixels: not cut more than needed
+    assert len(asked) == math.ceil(max_side / 80) ** 2
+    assert grid.heights == pytest.approx(ground(*cell_centres(grid)), abs=1e-2)
 
 
 def test_poland_is_asked_by_blocks(answering: Answering) -> None:
@@ -1235,7 +1355,7 @@ def test_only_agreed_sources_are_contacted(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(topography_sources, "download", failing)
     # In the boxes of France, the Netherlands, Flanders and North Rhine-Westphalia
     limburg = around(5.9, 50.85, 4_000.0, 4_000.0)
-    possible = [provider.source for provider in possible_providers(limburg)]
+    possible = [provider.source for provider in possible_providers(limburg, 10)]
     assert possible == [IGN, "ahn_dtm", "dhmv_dtm", "nrw_dgm"]
     for source, host in ((IGN, IGN_HOST), ("ahn_dtm", "service.pdok.nl")):
         hosts.clear()
@@ -1291,7 +1411,7 @@ def test_an_area_across_two_boxes_of_a_provider(
     source: str, longitude: float, latitude: float
 ) -> None:
     area = around(longitude, latitude, 20_000.0, 20_000.0)
-    assert source in [provider.source for provider in possible_providers(area)]
+    assert source in [provider.source for provider in possible_providers(area, 512)]
 
 
 @pytest.mark.parametrize(
@@ -1320,7 +1440,7 @@ def test_only_verified_and_exportable_providers_are_offered(
         raise http_error(503)
 
     monkeypatch.setattr(topography_sources, "download", failing)
-    assert bool(possible_providers(CHAMONIX)) is offered
+    assert bool(possible_providers(CHAMONIX, 10)) is offered
     # Even when named
     with pytest.raises(TopographyFailedError if offered else NoTopographyError):
         fetch_heights(CHAMONIX, 10, ["new"])

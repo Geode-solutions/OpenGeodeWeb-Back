@@ -46,8 +46,6 @@ HIGHEST_HEIGHT = 1e30
 MIN_SIDE = 2
 # Part of a cell
 ROUNDING = 1e-6
-# The finest grid that can be asked, in cells on the longest side
-FINEST_SIDE = 1024
 
 # Pixels asked per cell in each direction, then averaged: the servers take the nearest height of
 # their own grid, and the rows they repeat would draw steps on the slopes
@@ -110,6 +108,10 @@ class _Block:
         bottom = min(self.top + self.rows, limits.top + limits.rows)
         right = min(self.left + self.columns, limits.left + limits.columns)
         return _Block(top, left, bottom - top, right - left)
+
+    @property
+    def is_empty(self) -> bool:
+        return min(self.rows, self.columns) <= 0
 
 
 @dataclass(frozen=True)
@@ -215,25 +217,42 @@ def _even_parts(length: int, largest: int) -> list[tuple[int, int]]:
     return list(itertools.pairwise(length * index // count for index in range(count + 1)))
 
 
-def _covered(provider: Provider, cells: _Cells, block: _Block) -> _Block:
-    """The rectangle around the cells of a block wholly in a box of the provider, maybe empty."""
+def _boxes(provider: Provider, cells: _Cells) -> list[_Block]:
+    """The cells wholly in each box of the provider, the ones outside the area included."""
     x_min, _, _, y_max = cells.bounds_3857
-    parts = []
+    boxes = []
     for west, south, east, north in provider.areas:
         # A cell on the side of the box may be just outside by rounding
         left = math.ceil((_mercator_x(west) - x_min) / cells.size - ROUNDING)
         right = math.floor((_mercator_x(east) - x_min) / cells.size + ROUNDING)
         top = math.ceil((y_max - _mercator_y(north)) / cells.size - ROUNDING)
         bottom = math.floor((y_max - _mercator_y(south)) / cells.size + ROUNDING)
-        left, right = max(left, block.left), min(right, block.left + block.columns)
-        top, bottom = max(top, block.top), min(bottom, block.top + block.rows)
-        if left < right and top < bottom:
-            parts.append((top, left, bottom, right))
+        boxes.append(_Block(top, left, bottom - top, right - left))
+    return boxes
+
+
+def _covered(provider: Provider, cells: _Cells, margin: int = 0) -> _Block:
+    """The rectangle around the cells in the boxes the area touches, maybe empty.
+
+    With a margin, also around the cells these boxes have that far from the area.
+    """
+    wanted = cells.whole.widened(margin)
+    parts = [
+        box.within(wanted)
+        for box in _boxes(provider, cells)
+        if not box.within(cells.whole).is_empty
+    ]
     if not parts:
         return _Block(0, 0, 0, 0)
-    tops, lefts, bottoms, rights = zip(*parts, strict=True)
-    top, left = min(tops), min(lefts)
-    return _Block(top, left, max(bottoms) - top, max(rights) - left)
+    top, left = min(part.top for part in parts), min(part.left for part in parts)
+    bottom = max(part.top + part.rows for part in parts)
+    right = max(part.left + part.columns for part in parts)
+    return _Block(top, left, bottom - top, right - left)
+
+
+def _margin(provider: Provider, side: int) -> int:
+    """The cells to ask on each side of blocks of a side."""
+    return math.ceil(side * provider.border_ratio)
 
 
 def _blocks(provider: Provider, cells: _Cells, covered: _Block) -> list[_Block]:
@@ -242,7 +261,10 @@ def _blocks(provider: Provider, cells: _Cells, covered: _Block) -> list[_Block]:
     if provider.largest_block is not None:
         side = min(side, max(1, math.floor(provider.largest_block / cells.spacing)))
     if provider.largest_pixels is not None:
-        side = min(side, provider.largest_pixels // _pixels_per_cell(provider, cells))
+        largest = provider.largest_pixels // _pixels_per_cell(provider, cells)
+        side = min(side, largest)
+        while side + 2 * _margin(provider, side) > largest:
+            side -= 1
     return [
         _Block(covered.top + top, covered.left + left, bottom - top, right - left)
         for top, bottom in _even_parts(covered.rows, side)
@@ -252,7 +274,7 @@ def _blocks(provider: Provider, cells: _Cells, covered: _Block) -> list[_Block]:
 
 def _can_answer(provider: Provider, cells: _Cells) -> bool:
     """Whether the provider is offered, and covers enough cells but not too many for it."""
-    covered = _covered(provider, cells, cells.whole)
+    covered = _covered(provider, cells)
     extent = max(covered.rows, covered.columns) * cells.spacing
     return (
         provider.is_offered
@@ -266,10 +288,9 @@ def _providers_of(cells: _Cells) -> list[Provider]:
     return [provider for provider in NATIONAL_PROVIDERS if _can_answer(provider, cells)]
 
 
-def possible_providers(bounds_3857: Bounds) -> list[Provider]:
-    """The providers fetch_heights may contact for an area, the preferred first."""
-    # The finest grid is cut in the fewest blocks by largest_block, and in few by largest_pixels
-    return _providers_of(_cells(bounds_3857, FINEST_SIDE))
+def possible_providers(bounds_3857: Bounds, max_side: int) -> list[Provider]:
+    """The providers fetch_heights may contact for the same grid, the preferred first."""
+    return _providers_of(_cells(bounds_3857, max_side))
 
 
 def host(provider: Provider) -> str:
@@ -300,13 +321,12 @@ def _provider_heights(provider: Provider, cells: _Cells, deadline: float) -> Hei
 
     Raises TopographyFailedError when it fails, even for one block.
     """
-    blocks = _blocks(provider, cells, _covered(provider, cells, cells.whole))
+    blocks = _blocks(provider, cells, _covered(provider, cells))
     per_cell = _pixels_per_cell(provider, cells)
-    largest = max(max(block.rows, block.columns) for block in blocks)
-    border = math.ceil(largest * provider.border_ratio)
+    margin = _margin(provider, max(max(block.rows, block.columns) for block in blocks))
     # Around the area, but not outside the boxes either
-    limits = _covered(provider, cells, cells.whole.widened(border))
-    asked = [block.widened(border).within(limits) for block in blocks]
+    limits = _covered(provider, cells, margin)
+    asked = [block.widened(margin).within(limits) for block in blocks]
     urls = [
         provider.url(cells.bounds_of(wide), wide.columns * per_cell, wide.rows * per_cell)
         for wide in asked

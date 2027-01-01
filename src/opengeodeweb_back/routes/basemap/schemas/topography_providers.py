@@ -32,8 +32,8 @@ class TopographyProviders(DataClassJsonMixin):
         print_dataclass(self)
 
     """List the providers the topography route may contact for an area, to ask the user before.
-    Makes no outside request. Answers 400 when the CRS is unknown or cannot represent the
-    area.
+    Makes no outside request. Given the same area, margin and number of heights, both routes
+    agree. Answers 400 when the CRS is unknown or cannot represent the area.
     """
     bounds: TopographyProvidersBounds
     """The area to cover, in the units of the CRS."""
@@ -41,6 +41,10 @@ class TopographyProviders(DataClassJsonMixin):
     crs: CRS
     """The CRS of the bounds."""
 
+    max_side: int
+    """Number of heights on the longest side of the area, as it will be given to the topography
+    route: the providers depend on it.
+    """
     margin: bool | None = None
     """Whether to also cover a margin around the area, as the basemap does. An area without a
     width or a height always gets it.

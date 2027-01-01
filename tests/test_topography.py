@@ -376,7 +376,8 @@ def ask_providers(
     **params: object,
 ) -> TestResponse:
     bounds = dict(zip(("x_min", "y_min", "x_max", "y_max"), area, strict=True))
-    return client.post(f"{ROUTE}_providers", json={"bounds": bounds, "crs": crs, **params})
+    about = {"bounds": bounds, "crs": crs, "max_side": 512}
+    return client.post(f"{ROUTE}_providers", json=about | params)
 
 
 @pytest.mark.usefixtures("every_height_provider_offered")
@@ -440,3 +441,29 @@ def test_providers_of_an_invalid_area_are_400(client: FlaskClient) -> None:
     assert ask_providers(client, area, geocentric).status_code == 400
     # Beyond Web Mercator
     assert ask_providers(client, (0.0, 86.0, 1.0, 87.0)).status_code == 400
+
+
+@pytest.mark.parametrize("max_side", [128, 256, 512, 1024])
+def test_providers_of_the_chosen_side(
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch, max_side: int
+) -> None:
+    asked: list[int] = []
+
+    def listed(_bounds: object, side: int) -> list[object]:
+        asked.append(side)
+        return []
+
+    monkeypatch.setattr(topography_sources, "possible_providers", listed)
+    assert ask_providers(client, (2.0, 47.0, 2.1, 47.1), max_side=max_side).status_code == 200
+    assert asked == [max_side]
+
+
+@pytest.mark.parametrize("max_side", [None, 100, "512"])
+def test_providers_need_a_side_of_the_list(client: FlaskClient, max_side: object) -> None:
+    assert ask_providers(client, (2.0, 47.0, 2.1, 47.1), max_side=max_side).status_code == 400
+
+
+def test_providers_need_a_side(client: FlaskClient) -> None:
+    bounds = {"x_min": 2.0, "y_min": 47.0, "x_max": 2.1, "y_max": 47.1}
+    response = client.post(f"{ROUTE}_providers", json={"bounds": bounds, "crs": WGS84_JSON})
+    assert response.status_code == 400

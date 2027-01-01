@@ -56,7 +56,7 @@ class Provider:
     largest_extent: float | None = None
     # Metres on the ground, None to ask the whole area at once
     largest_block: float | None = None
-    # Pixels per side of one request, without the ones added by border_ratio, None without a limit
+    # Pixels per side of one request, the ones added by border_ratio included, None without a limit
     largest_pixels: int | None = None
     # Metres on the ground: larger cells get a single pixel, for a server too slow to average more.
     # Not below the spacing of its data, as rows would be repeated. None to always average
