@@ -236,6 +236,25 @@ def test_each_provider_has_its_own_finest_spacing(coarse_second: FakeServers) ->
 
 
 @pytest.mark.parametrize(
+    ("sources", "ign_part", "source"),
+    [
+        ([IGN, SECOND], 1.0, IGN),
+        ([SECOND, IGN], 1.0, SECOND),
+        # The closer heights of the first one do not hide its holes
+        ([IGN, SECOND], 0.9, SECOND),
+    ],
+)
+def test_the_providers_are_asked_in_the_order_of_the_request(
+    coarse_second: FakeServers, sources: list[str], ign_part: float, source: str
+) -> None:
+    area = square(CHAMONIX, 300.0)
+    limit = area[0] + ign_part * (area[2] - area[0]) + 100.0 * (ign_part == 1.0)
+    coarse_second.ign = lambda xs, ys: np.where(xs < limit, 5.0, math.nan) + np.zeros((ys.size, 1))
+    coarse_second.second = flat(2.0)
+    assert fetch_heights(area, 512, sources).source == source
+
+
+@pytest.mark.parametrize(
     ("ign_part", "second_part", "source"), [(0.5, 0.7, SECOND), (0.7, 0.5, IGN), (0.5, 0.5, IGN)]
 )
 def test_the_largest_part_wins_whatever_the_number_of_heights(

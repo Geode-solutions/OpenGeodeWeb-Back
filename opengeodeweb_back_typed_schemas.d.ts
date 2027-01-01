@@ -129,8 +129,9 @@ export interface BasemapTopographyParams {
      */
     max_side?: number;
     /**
-     * The providers the user agreed to send the area to: no other one is contacted. Their order
-     * has no effect.
+     * The providers the user agreed to send the area to: no other one is contacted. They are
+     * tried in this order, until one has nearly all the heights: topography_providers gives the
+     * preferred first. When none has, the heights of the one with the most are taken.
      */
     sources:   string[];
 }

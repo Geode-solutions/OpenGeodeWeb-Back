@@ -46,8 +46,9 @@ class Topography(DataClassJsonMixin):
     """The CRS of the bounds, also the one of the surface."""
 
     sources: list[str]
-    """The providers the user agreed to send the area to: no other one is contacted. Their order
-    has no effect.
+    """The providers the user agreed to send the area to: no other one is contacted. They are
+    tried in this order, until one has nearly all the heights: topography_providers gives the
+    preferred first. When none has, the heights of the one with the most are taken.
     """
     margin: bool | None = None
     """Whether to also cover a margin around the area, as the basemap does. An area without a

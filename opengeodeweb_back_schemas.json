@@ -286,7 +286,7 @@
               "type": "string",
               "description": "The id of a provider, as given by topography_providers."
             },
-            "description": "The providers the user agreed to send the area to: no other one is contacted. Their order has no effect."
+            "description": "The providers the user agreed to send the area to: no other one is contacted. They are tried in this order, until one has nearly all the heights: topography_providers gives the preferred first. When none has, the heights of the one with the most are taken."
           }
         },
         "required": [

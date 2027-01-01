@@ -32,7 +32,7 @@ from opengeodeweb_back.basemap.topography_services import Connection
 from opengeodeweb_back.basemap.topography_store import Found, kept_heights, today
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator, Sequence
     from http.client import HTTPMessage
     from typing import IO
 
@@ -249,12 +249,12 @@ def _provider_heights(provider: Provider, cells: Cells, connection: Connection) 
     return Found(heights, best[1].downloaded)
 
 
-def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) -> HeightGrid:
+def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Sequence[str]) -> HeightGrid:
     """The ground heights of an area, about max_side cells on its longest side.
 
     Fewer where the provider has no heights that close to each other: none are made up between them.
     The area needs a width and a height. Only the offered providers named in sources are
-    contacted, for the heights not kept on the computer yet.
+    contacted, in that order, for the heights not kept on the computer yet.
     From the first provider having them, except in small holes, else from the one having the
     most, NaN where it has none. Sources are never mixed.
     Raises TopographyFailedError when a provider failed and no other has heights, and
@@ -262,11 +262,12 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) 
     """
     deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
     connection = Connection(download, download_range, deadline)
+    asked = [found for found in _providers_of(bounds_3857, max_side) if found[0].source in sources]
+    asked.sort(key=lambda found: sources.index(found[0].source))
     best = _best_answer(
         (
             ((provider, cells), functools.partial(_provider_heights, provider, cells, connection))
-            for provider, cells in _providers_of(bounds_3857, max_side)
-            if provider.source in sources
+            for provider, cells in asked
         ),
         deadline,
     )
