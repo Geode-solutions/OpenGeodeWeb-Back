@@ -13,6 +13,8 @@ from opengeodeweb_back.basemap.basemap_providers import TILE_SIZE
 from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS, HALF_WORLD
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import numpy.typing as npt
 
     from opengeodeweb_back.basemap.topography_formats import Bounds, Heights
@@ -157,14 +159,31 @@ def cells_around(bounds_3857: Bounds, max_side: int, smallest: float = 0.0) -> C
 
     Smaller ones than a size, in metres of Web Mercator, are not needed: the largest ones not above
     it are then given. The area gets fewer of them, two on each side at least.
-    The surface through their centres covers the area, and goes past it by less than a cell.
+    """
+    return next(cells_from(bounds_3857, max_side, smallest))
+
+
+def cells_from(bounds_3857: Bounds, max_side: int, smallest: float) -> Iterator[Cells]:
+    """The cells of an area as cells_around gives them, then smaller and smaller ones.
+
+    Down to the ones of max_side.
     """
     x_min, y_min, x_max, y_max = bounds_3857
     wanted = max(x_max - x_min, y_max - y_min) / max_side
-    step = round(STEPS_PER_ZOOM * math.log2(LARGEST_CELL / wanted))
+    first = last = round(STEPS_PER_ZOOM * math.log2(LARGEST_CELL / wanted))
     if smallest:
-        last = math.ceil(STEPS_PER_ZOOM * math.log2(LARGEST_CELL / smallest) - ROUNDING)
-        step = min(step, last)
+        needed = math.ceil(STEPS_PER_ZOOM * math.log2(LARGEST_CELL / smallest) - ROUNDING)
+        first = min(last, needed)
+    for step in range(first, last + 1):
+        yield _cells_of(bounds_3857, step)
+
+
+def _cells_of(bounds_3857: Bounds, step: int) -> Cells:
+    """The cells of an area at a step of the grid.
+
+    The surface through their centres covers the area, and goes past it by less than a cell.
+    """
+    x_min, y_min, x_max, y_max = bounds_3857
     size = _size_of(step)
     left, right = math.floor(x_min / size - 0.5), math.ceil(x_max / size - 0.5)
     top, bottom = math.floor(-y_max / size - 0.5), math.ceil(-y_min / size - 0.5)

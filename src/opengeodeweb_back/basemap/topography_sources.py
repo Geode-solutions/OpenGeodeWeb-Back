@@ -26,7 +26,7 @@ from opengeodeweb_back.basemap.basemap_tiles import (
     SSL_CONTEXT,
 )
 from opengeodeweb_back.basemap.topography_formats import NotHeightsError
-from opengeodeweb_back.basemap.topography_grid import cells_around, stretch_of
+from opengeodeweb_back.basemap.topography_grid import cells_from, stretch_of
 from opengeodeweb_back.basemap.topography_providers import NATIONAL_PROVIDERS
 from opengeodeweb_back.basemap.topography_services import Connection
 from opengeodeweb_back.basemap.topography_store import Found, kept_heights, today
@@ -145,16 +145,13 @@ def download_range(url: str, start: int, length: int) -> bytes:
 def cells_for(provider: Provider, bounds_3857: Bounds, max_side: int) -> Cells | None:
     """The cells to ask a provider for an area, None when it cannot answer.
 
-    Not finer than its heights. On the side of its boxes, these larger cells may be too few inside
-    for a surface: the ones of max_side are then asked, rather than nothing.
+    Not finer than its heights. On the side of its boxes, these cells may be too few inside for a
+    surface: the largest ones of which there are enough are then asked, rather than nothing.
     """
     stretch = stretch_of(bounds_3857)
     finest = provider.finest_spacing_at(stretch) * stretch
-    for smallest in (finest, 0.0):
-        cells = cells_around(bounds_3857, max_side, smallest)
-        if provider.can_answer(cells):
-            return cells
-    return None
+    possible = cells_from(bounds_3857, max_side, finest)
+    return next(filter(provider.can_answer, possible), None)
 
 
 def _providers_of(bounds_3857: Bounds, max_side: int) -> list[tuple[Provider, Cells]]:

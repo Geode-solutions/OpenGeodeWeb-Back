@@ -16,7 +16,7 @@ import pytest
 # Local application imports
 from opengeodeweb_back.basemap import topography_providers, topography_sources
 from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS, HALF_WORLD
-from opengeodeweb_back.basemap.topography_grid import cells_around
+from opengeodeweb_back.basemap.topography_grid import LARGEST_CELL, cells_around
 from opengeodeweb_back.basemap.topography_mesh import build_topography
 from opengeodeweb_back.basemap.topography_services import (
     FilesProvider,
@@ -268,6 +268,24 @@ def test_no_provider_is_lost_on_the_side_of_its_box(answering: Answering, metres
     assert ITALY in [provider.source for provider in possible_providers(strip(metres), 128)]
     assert np.count_nonzero(~np.isnan(grid.heights)) > 0
     assert len(asked) == 1
+
+
+@pytest.mark.parametrize("max_side", [128, 1024])
+@pytest.mark.parametrize("metres", [2.0, 5.0, 11.0, 19.0, 31.0])
+def test_the_cells_on_the_side_of_a_box_are_the_largest_that_can_be_answered(
+    metres: float, max_side: int
+) -> None:
+    area = strip(metres)
+    (italy,) = (found for found in possible_providers(area, max_side) if found.source == ITALY)
+    cells = topography_sources.cells_for(italy, area, max_side)
+    assert cells is not None
+    assert italy.can_answer(cells)
+    finest = cells_around(area, max_side, italy.finest_spacing * cells.stretch)
+    # Larger ones, down from the finest spacing, have too few cells inside the box
+    for step in range(finest.step, cells.step):
+        larger = cells_around(area, max_side, LARGEST_CELL / 2 ** (step / 2))
+        assert larger.step == step
+        assert not italy.can_answer(larger)
 
 
 @pytest.mark.parametrize("max_side", [128, 1024])
