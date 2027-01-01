@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import http.client
+import io
 import logging
 import re
 import time
@@ -12,7 +13,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
 # Third party imports
 import numpy as np
@@ -32,7 +33,8 @@ from opengeodeweb_back.basemap.topography_services import Connection
 from opengeodeweb_back.basemap.topography_store import Found, kept_heights, today
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    import socket
+    from collections.abc import Buffer, Callable, Iterable, Iterator, Sequence
     from http.client import HTTPMessage
     from typing import IO
 
@@ -97,36 +99,117 @@ class _SameHostRedirects(urllib.request.HTTPRedirectHandler):
         # The scheme too: a request must not go on without encryption
         if urllib.parse.urlsplit(newurl)[:2] != urllib.parse.urlsplit(req.full_url)[:2]:
             return None  # raised as an HTTPError
+        # Else its body would be read, whatever its size
+        fp.close()
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _opener(*headers: tuple[str, str]) -> urllib.request.OpenerDirector:
+def _time_left(deadline: float) -> float:
+    """The seconds to wait for a server at most. Raises TimeoutError past the deadline."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError
+    return min(FETCH_TIMEOUT_SECONDS, left)
+
+
+class _Received(io.RawIOBase):
+    """What a server sends, until a deadline of time.monotonic.
+
+    The timeout of a connection is for each reading: a server sending a byte now and then would
+    never reach it.
+    """
+
+    def __init__(self, connection: socket.socket, deadline: float) -> None:
+        super().__init__()
+        self._connection = connection
+        self._deadline = deadline
+        self._raw = connection.makefile("rb", buffering=0)
+
+    @override
+    def readable(self) -> bool:
+        return True
+
+    @override
+    def readinto(self, buffer: Buffer) -> int | None:
+        self._connection.settimeout(_time_left(self._deadline))
+        return self._raw.readinto(buffer)
+
+    @override
+    def close(self) -> None:
+        self._raw.close()
+        super().close()
+
+
+class _InTime(urllib.request.HTTPSHandler, urllib.request.HTTPHandler):
+    """Opens connections whose whole answer, the headers included, comes before a deadline."""
+
+    def __init__(self, deadline: float) -> None:
+        super().__init__(context=SSL_CONTEXT)
+        self._deadline = deadline
+
+    @override
+    def do_open(
+        self,
+        http_class: Callable[..., http.client.HTTPConnection],
+        req: urllib.request.Request,
+        **http_conn_args: Any,
+    ) -> http.client.HTTPResponse:
+        deadline = self._deadline
+
+        class Response(http.client.HTTPResponse):
+            def __init__(
+                self,
+                sock: socket.socket,
+                debuglevel: int = 0,
+                method: str | None = None,
+                url: str | None = None,
+            ) -> None:
+                super().__init__(sock, debuglevel, method, url)
+                self.fp.close()
+                self.fp = io.BufferedReader(_Received(sock, deadline))
+
+        def connection(host: str, **options: object) -> http.client.HTTPConnection:
+            opened = http_class(host, **options)
+            opened.response_class = Response
+            return opened
+
+        return super().do_open(connection, req, **http_conn_args)
+
+
+def _open(url: str, deadline: float, *headers: tuple[str, str]) -> http.client.HTTPResponse:
     """Like urlopen, with the certificates and the name of the application on every request."""
-    opener = urllib.request.build_opener(
-        urllib.request.HTTPSHandler(context=SSL_CONTEXT), _SameHostRedirects
-    )
+    opener = urllib.request.build_opener(_InTime(deadline), _SameHostRedirects)
     opener.addheaders = [("User-Agent", USER_AGENT), *headers]
-    return opener
+    response: http.client.HTTPResponse = opener.open(url, timeout=_time_left(deadline))
+    return response
 
 
-_OPENER = _opener()
+def download(url: str, most: int, deadline: float) -> bytes:
+    """The body of an address, which must be whole at the deadline, of time.monotonic.
 
-
-def download(url: str) -> bytes:
-    with _OPENER.open(url, timeout=FETCH_TIMEOUT_SECONDS) as response:
-        content: bytes = response.read()
+    Raises NotHeightsError when it is larger than most bytes, without reading the rest.
+    """
+    with _open(url, deadline) as response:
+        if response.length is None:
+            content = response.read(most + 1)
+        elif response.length <= most:
+            # Without a size, as it then raises IncompleteRead when the body is cut short
+            content = response.read()
+        else:
+            raise NotHeightsError
+    if len(content) > most:
+        raise NotHeightsError
     return content
 
 
-def download_range(url: str, start: int, length: int) -> bytes:
-    """Some bytes of a file, fewer at its end.
+def download_range(url: str, start: int, length: int, deadline: float) -> bytes:
+    """Some bytes of a file, fewer at its end, as download.
 
     Raises NotHeightsError, without reading the answer, when it is not that part of the file, and
     IncompleteRead when the answer is cut short.
     """
     last = start + length - 1
-    opener = _opener(("Range", f"bytes={start}-{last}"))
-    with opener.open(url, timeout=FETCH_TIMEOUT_SECONDS) as response:
+    with _open(url, deadline, ("Range", f"bytes={start}-{last}")) as response:
         part = CONTENT_RANGE.fullmatch(response.headers.get("Content-Range", ""))
         if response.status != HTTPStatus.PARTIAL_CONTENT or part is None:
             raise NotHeightsError
@@ -136,7 +219,7 @@ def download_range(url: str, start: int, length: int) -> bytes:
         if int(part[1]) != start or not whole:
             raise NotHeightsError
         expected = end - start + 1
-        content: bytes = response.read(expected + 1)
+        content = response.read(expected + 1)
     if len(content) > expected:
         raise NotHeightsError
     if len(content) < expected:
@@ -269,7 +352,11 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Sequence[str]) ->
     NoTopographyError when none has any.
     """
     deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
-    connection = Connection(download, download_range, deadline)
+    connection = Connection(
+        functools.partial(download, deadline=deadline),
+        functools.partial(download_range, deadline=deadline),
+        deadline,
+    )
     asked = [found for found in _providers_of(bounds_3857, max_side) if found[0].source in sources]
     asked.sort(key=lambda found: sources.index(found[0].source))
     best, failed = _best_answer(

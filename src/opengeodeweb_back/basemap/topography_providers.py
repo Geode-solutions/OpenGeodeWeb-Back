@@ -11,7 +11,13 @@ import opengeode_geosciences as og_geosciences
 # Local application imports
 from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS
 from opengeodeweb_back.basemap.topography_cog import Copies
-from opengeodeweb_back.basemap.topography_formats import decode_arcgrid, decode_bil, decode_tiff
+from opengeodeweb_back.basemap.topography_formats import (
+    ARCGRID_PIXEL_BYTES,
+    BIL_DTYPE,
+    decode_arcgrid,
+    decode_bil,
+    decode_tiff,
+)
 from opengeodeweb_back.basemap.topography_requests import (
     image_server,
     stac_items,
@@ -162,6 +168,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "image/x-bil;bits=32",
         ),
         decode=decode_bil,
+        pixel_bytes=BIL_DTYPE.itemsize,
         # Measured: it repeats rows, but not columns. The mean of two rows leaves them as steps on
         # the slopes
         pixels_per_cell=(4, 2),
@@ -217,6 +224,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         # Its TIFF is rounded to the metre
         url=wcs("https://servicios.idee.es/wcs-inspire/mdt", "Elevacion4258_5", "ArcGrid"),
         decode=decode_arcgrid,
+        pixel_bytes=ARCGRID_PIXEL_BYTES,
         # Measured: the same zeros over Portugal as over the sea
         missing=(0.0,),
     ),

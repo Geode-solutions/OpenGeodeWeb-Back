@@ -49,10 +49,21 @@ GSI_TILE_PIXELS = 256
 GSI_MISSING = 1 << 23
 GSI_RANGE = 1 << 24
 GSI_RESOLUTION = 0.01
+# Of an answer, for each of its pixels: a compression may make a float64 larger, never that much
+PIXEL_BYTES = 16
+# Twenty digits, the most written, with a sign, a point and a space
+ARCGRID_PIXEL_BYTES = 24
+# And for all the rest: whole tiles around a few pixels, and what describes the file
+EXTRA_BYTES = 1 << 24
 
 
 class NotHeightsError(Exception):
     """The body is not a height grid of the size asked."""
+
+
+def most_bytes(rows: int, columns: int, pixel_bytes: int = PIXEL_BYTES) -> int:
+    """More than any answer with these pixels takes."""
+    return rows * columns * pixel_bytes + EXTRA_BYTES
 
 
 def decode_bil(body: bytes, rows: int, columns: int) -> tuple[Heights, None]:

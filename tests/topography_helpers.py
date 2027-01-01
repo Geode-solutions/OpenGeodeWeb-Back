@@ -78,6 +78,26 @@ def cells_of(area: Bounds, max_side: int) -> Bounds:
     return (area[0] - border, area[1] - border, area[2] + border, area[3] + border)
 
 
+def downloading(get: Callable[[str], bytes]) -> Callable[..., bytes]:
+    """A download answered by a function, whose true answers must all be allowed."""
+
+    def download(url: str, most: int, **_: float) -> bytes:
+        body = get(url)
+        assert len(body) <= most
+        return body
+
+    return download
+
+
+def reading(get_range: Callable[[str, int, int], bytes]) -> Callable[..., bytes]:
+    """A download of the parts of files answered by a function."""
+
+    def download_range(url: str, start: int, length: int, **_: float) -> bytes:
+        return get_range(url, start, length)
+
+    return download_range
+
+
 def forget_heights() -> None:
     """Removes the heights kept on the computer: they are asked again."""
     shutil.rmtree(cache_folder(), ignore_errors=True)

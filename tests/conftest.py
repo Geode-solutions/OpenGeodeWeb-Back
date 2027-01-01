@@ -53,7 +53,7 @@ from tests.routes_helpers import (
     PHYSICAL_PROPERTIES_FILE,
     write_physical_properties_brep,
 )
-from tests.topography_helpers import FakeServers, second_provider
+from tests.topography_helpers import FakeServers, downloading, reading, second_provider
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -432,7 +432,7 @@ def every_height_provider_offered(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError(msg)
 
     # Replaced by the tests reading files by parts
-    monkeypatch.setattr(topography_sources, "download_range", unexpected)
+    monkeypatch.setattr(topography_sources, "download_range", reading(unexpected))
 
 
 @pytest.fixture
@@ -441,7 +441,7 @@ def servers(monkeypatch: pytest.MonkeyPatch) -> FakeServers:
     providers = (*topography_providers.NATIONAL_PROVIDERS, second_provider())
     monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", providers)
     fake = FakeServers()
-    monkeypatch.setattr(topography_sources, "download", fake.get)
+    monkeypatch.setattr(topography_sources, "download", downloading(fake.get))
     return fake
 
 
@@ -456,7 +456,7 @@ def answering(monkeypatch: pytest.MonkeyPatch) -> Callable[[Callable[[str], byte
             asked.append(url)
             return body(url)
 
-        monkeypatch.setattr(topography_sources, "download", get)
+        monkeypatch.setattr(topography_sources, "download", downloading(get))
         return asked
 
     return install

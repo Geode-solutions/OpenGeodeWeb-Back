@@ -53,6 +53,7 @@ from tests.topography_helpers import (
     around,
     cell_centres,
     converted,
+    downloading,
     flat,
     ground_side,
     http_error,
@@ -60,6 +61,7 @@ from tests.topography_helpers import (
     own_area,
     plane_at,
     plane_of,
+    reading,
 )
 
 if TYPE_CHECKING:
@@ -83,8 +85,8 @@ def serving(monkeypatch: pytest.MonkeyPatch) -> Serving:
 
     def install(service: OwnGrid, ground: Ground) -> FileServer:
         server = FileServer(service, ground)
-        monkeypatch.setattr(topography_sources, "download", server.get)
-        monkeypatch.setattr(topography_sources, "download_range", server.get_range)
+        monkeypatch.setattr(topography_sources, "download", downloading(server.get))
+        monkeypatch.setattr(topography_sources, "download_range", reading(server.get_range))
         return server
 
     return install
@@ -475,7 +477,7 @@ def test_a_damaged_swiss_list_is_a_failure(
         asked.append(url)
         return body
 
-    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "download", downloading(get))
     with pytest.raises(TopographyFailedError, match="not a height grid"):
         fetch_heights(own_area(service), 64, [SWITZERLAND])
     assert len(asked) == 1
@@ -494,7 +496,7 @@ def test_an_endless_swiss_list_is_a_failure(
         address = f"{url.split('?', maxsplit=1)[0]}?page={len(asked)}"
         return json.dumps({"features": [], "links": [{"rel": "next", "href": address}]}).encode()
 
-    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "download", downloading(get))
     with pytest.raises(TopographyFailedError, match="not a height grid"):
         fetch_heights(own_area(service), 64, [SWITZERLAND])
     assert len(asked) <= 10
@@ -804,7 +806,7 @@ def test_a_host_is_left_alone_once_it_refuses(
             raise http_error(code)
         return body
 
-    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    monkeypatch.setattr(topography_sources, "download_range", reading(get_range))
     with pytest.raises(TopographyFailedError, match=f"HTTP {code}"):
         fetch_heights(own_area(service), 512, [SWITZERLAND])
     # The ones already started, out of 50 or more
@@ -828,7 +830,7 @@ def test_a_failed_connection_is_tried_again_once(
             raise error
         return server.get_range(url, start, length)
 
-    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    monkeypatch.setattr(topography_sources, "download_range", reading(get_range))
     grid = fetch_heights(own_area(service), 64, [SWITZERLAND])
     assert np.all(grid.heights == 500.0)
     assert set(tried.values()) == {2}
@@ -845,7 +847,7 @@ def test_a_connection_failing_twice_is_a_failure(
         asked.append(start)
         raise ConnectionResetError
 
-    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    monkeypatch.setattr(topography_sources, "download_range", reading(get_range))
     with pytest.raises(TopographyFailedError, match="ConnectionResetError"):
         fetch_heights(own_area(service), 64, [WALES])
     assert asked == [0, 0]
@@ -863,7 +865,7 @@ def test_an_answer_of_the_server_is_not_asked_again(
         asked.append(start)
         raise http_error(code)
 
-    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    monkeypatch.setattr(topography_sources, "download_range", reading(get_range))
     with pytest.raises(TopographyFailedError):
         fetch_heights(own_area(service), 64, [WALES])
     assert asked == [0]
@@ -889,7 +891,7 @@ def test_a_refusal_forbids_the_second_try(
         time.sleep(0.2)
         raise ConnectionResetError
 
-    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    monkeypatch.setattr(topography_sources, "download_range", reading(get_range))
     with pytest.raises(TopographyFailedError):
         fetch_heights(own_area(service), 64, [SWITZERLAND])
     time.sleep(0.4)
@@ -906,7 +908,7 @@ def test_no_second_try_past_the_deadline(serving: Serving, monkeypatch: pytest.M
         time.sleep(0.3)
         raise ConnectionResetError
 
-    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    monkeypatch.setattr(topography_sources, "download_range", reading(get_range))
     monkeypatch.setattr(topography_sources, "FETCH_DEADLINE_SECONDS", 0.2)
     with pytest.raises(TopographyFailedError):
         fetch_heights(own_area(service), 64, [WALES])
@@ -922,7 +924,7 @@ def test_no_request_follows_the_deadline(serving: Serving, monkeypatch: pytest.M
         time.sleep(0.25)
         return server.get_range(url, start, length)
 
-    monkeypatch.setattr(topography_sources, "download_range", slow)
+    monkeypatch.setattr(topography_sources, "download_range", reading(slow))
     monkeypatch.setattr(topography_sources, "FETCH_DEADLINE_SECONDS", 0.3)
     with pytest.raises(TopographyFailedError, match="TimeoutError"):
         fetch_heights(own_area(service), 64, [AUSTRIA])
@@ -941,7 +943,7 @@ def test_a_file_failing_midway_is_a_failure(
             raise http_error(404)
         return server.get_range(url, start, length)
 
-    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    monkeypatch.setattr(topography_sources, "download_range", reading(get_range))
     with pytest.raises(TopographyFailedError):
         fetch_heights(own_area(service), 64, [AUSTRIA])
 

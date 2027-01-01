@@ -7,6 +7,7 @@ import http.client
 import io
 import logging
 import math
+import socket
 import threading
 import time
 import urllib.error
@@ -51,6 +52,7 @@ from tests.topography_helpers import (
     cell_centres,
     cell_size,
     cells_of,
+    downloading,
     fetch_either,
     flat,
     geotiff,
@@ -66,7 +68,7 @@ from tests.topography_helpers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from opengeodeweb_back.basemap.topography_grid import Cells
     from opengeodeweb_back.basemap.topography_services import Connection, Provider
@@ -79,6 +81,8 @@ IGN_MISSING = -99999.0
 # Asked per cell
 IGN_ROWS, IGN_COLUMNS = 4, 2
 IGN_CREDIT = "IGN - RGE ALTI, 2024, Licence Ouverte 2.0 (modified)"
+# No deadline
+IN_TIME = math.inf
 LONDON = around(-0.12, 51.5, 10_000.0, 5_000.0)
 
 
@@ -308,7 +312,7 @@ def hanging_host(servers: FakeServers, monkeypatch: pytest.MonkeyPatch) -> Itera
             released.wait(5)
         return servers.get(url)
 
-    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "download", downloading(get))
     monkeypatch.setattr(topography_sources, "FETCH_DEADLINE_SECONDS", 1)
     yield hosts
     released.set()
@@ -336,7 +340,7 @@ def test_a_late_provider_leaves_the_rest_of_the_time(
             raise TimeoutError
         return servers.get(url)
 
-    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "download", downloading(get))
     monkeypatch.setattr(topography_sources, "FETCH_DEADLINE_SECONDS", 2)
     servers.second = flat(7.0)
     assert fetch_either(CHAMONIX, 100).source == SECOND
@@ -450,7 +454,7 @@ def local_server(
 def test_a_request_only_names_the_application() -> None:
     received: list[Message] = []
     with local_server(received) as address:
-        assert download(f"{address}/") == b"body"
+        assert download(f"{address}/", 4, IN_TIME) == b"body"
 
     (headers,) = received
     assert headers["User-Agent"] == USER_AGENT
@@ -501,7 +505,7 @@ def test_a_part_of_a_file_is_asked() -> None:
     received: list[Message] = []
     headers = {"Content-Range": "bytes 100-103/9000"}
     with range_server(received, 206, headers, b"body") as address:
-        assert download_range(address, 100, 4) == b"body"
+        assert download_range(address, 100, 4, IN_TIME) == b"body"
     (asked,) = received
     assert asked["Range"] == "bytes=100-103"
     assert asked["User-Agent"] == USER_AGENT
@@ -510,7 +514,7 @@ def test_a_part_of_a_file_is_asked() -> None:
 def test_the_end_of_a_file_is_shorter() -> None:
     headers = {"Content-Range": "bytes 100-103/104"}
     with range_server([], 206, headers, b"body") as address:
-        assert download_range(address, 100, 50) == b"body"
+        assert download_range(address, 100, 50, IN_TIME) == b"body"
 
 
 @pytest.mark.parametrize("body", [b"", b"bod"])
@@ -520,7 +524,7 @@ def test_a_part_cut_short_is_a_failed_connection(body: bytes) -> None:
         range_server([], 206, headers, body) as address,
         pytest.raises(http.client.IncompleteRead),
     ):
-        download_range(address, 100, 4)
+        download_range(address, 100, 4, IN_TIME)
 
 
 @pytest.mark.parametrize(
@@ -542,7 +546,114 @@ def test_another_part_than_asked_is_refused_without_reading_it(
         range_server([], status, headers, bytes(1 << 26)) as address,
         pytest.raises(NotHeightsError),
     ):
-        download_range(address, 100, 4)
+        download_range(address, 100, 4, IN_TIME)
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Length": str(1 << 26)}])
+def test_a_body_larger_than_any_true_one_is_not_read(headers: dict[str, str]) -> None:
+    with (
+        range_server([], 200, headers, bytes(1 << 26)) as address,
+        pytest.raises(NotHeightsError),
+    ):
+        download(address, 1 << 16, IN_TIME)
+
+
+@pytest.mark.parametrize("has_length", [True, False])
+def test_a_body_as_large_as_allowed_is_read(*, has_length: bool) -> None:
+    body = bytes(1 << 20)
+    headers = {"Content-Length": str(len(body))} if has_length else {}
+    with range_server([], 200, headers, body) as address:
+        assert download(address, len(body), IN_TIME) == body
+        with pytest.raises(NotHeightsError):
+            download(address, len(body) - 1, IN_TIME)
+
+
+def test_a_body_cut_short_is_a_failed_connection() -> None:
+    with (
+        range_server([], 200, {"Content-Length": "5"}, b"body") as address,
+        pytest.raises(http.client.IncompleteRead),
+    ):
+        download(address, 100, IN_TIME)
+
+
+def test_the_body_of_a_redirect_is_not_read() -> None:
+    received: list[Message] = []
+    headers = {"Location": "/file.tif"}
+    with range_server(received, 302, headers, bytes(1 << 26)) as address:
+        # Always the same one
+        with pytest.raises(urllib.error.HTTPError) as raised:
+            download(address, 4, IN_TIME)
+        raised.value.close()
+    assert len(received) > 1
+
+
+@contextlib.contextmanager
+def late_server(clock: list[float], before: bytes) -> Iterator[str]:
+    """The address of a server whose answer ends past the time 10 of a clock."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.wfile.write(before)
+            clock[0] = 11.0
+            rest = b"HTTP/1.0 206 \r\nContent-Range: bytes 0-3/4\r\n\r\nbody"[len(before) :]
+            with contextlib.suppress(OSError):
+                self.wfile.write(rest)
+
+        @override
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/file.tif"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.mark.parametrize(
+    "get",
+    [
+        pytest.param(lambda url: download(url, 100, 10.0), id="body"),
+        pytest.param(lambda url: download_range(url, 0, 4, 10.0), id="part"),
+    ],
+)
+@pytest.mark.parametrize(
+    "before",
+    [
+        b"HTTP/1.0 206 \r\nContent-Range: bytes 0-3/4\r\n\r\nbo",
+        b"HTTP/1.0 206 \r\nContent-R",
+        b"HTTP",
+    ],
+    ids=["in the body", "in the headers", "in the status"],
+)
+def test_an_answer_still_coming_at_the_deadline_is_left(
+    monkeypatch: pytest.MonkeyPatch, get: Callable[[str], bytes], before: bytes
+) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    with late_server(clock, before) as address, pytest.raises(TimeoutError):
+        get(address)
+
+
+@pytest.mark.parametrize(("left", "longest"), [(3.0, 3.0), (25.0, 10.0)])
+def test_a_silent_server_is_not_waited_for_past_the_deadline(
+    monkeypatch: pytest.MonkeyPatch, left: float, longest: float
+) -> None:
+    waits: list[float | None] = []
+    settimeout = socket.socket.settimeout
+
+    def noted(self: socket.socket, value: float | None) -> None:
+        waits.append(value)
+        settimeout(self, value)
+
+    monkeypatch.setattr(time, "monotonic", lambda: 0.0)
+    monkeypatch.setattr(socket.socket, "settimeout", noted)
+    with range_server([], 200, {}, b"body") as address:
+        assert download(address, 4, left) == b"body"
+    assert {wait for wait in waits if wait is not None} == {longest}
 
 
 def test_a_redirect_to_another_host_is_refused() -> None:
@@ -553,7 +664,7 @@ def test_a_redirect_to_another_host_is_refused() -> None:
         local_server(received, "/area", f"{other}/area") as address,
         pytest.raises(urllib.error.HTTPError) as raised,
     ):
-        download(f"{address}/area")
+        download(f"{address}/area", 4, IN_TIME)
     raised.value.close()
 
     assert raised.value.code == 302
@@ -564,7 +675,7 @@ def test_a_redirect_to_another_host_is_refused() -> None:
 def test_a_redirect_within_the_host_is_followed() -> None:
     received: list[Message] = []
     with local_server(received, "/area", "/moved") as address:
-        assert download(f"{address}/area") == b"body"
+        assert download(f"{address}/area", 4, IN_TIME) == b"body"
     assert len(received) == 2
 
 
@@ -636,7 +747,7 @@ def test_a_tiff_of_two_bands_moves_to_the_next(
             return servers.get(url)
         return placed(url, geotiff(slope(*grid_asked(url)[1:]), bands=[32, 32]))
 
-    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "download", downloading(get))
     assert fetch_heights(place_of("ahn_dtm"), 50, ["ahn_dtm", SECOND]).source == SECOND
 
 
@@ -647,7 +758,7 @@ def test_only_agreed_sources_are_contacted(monkeypatch: pytest.MonkeyPatch) -> N
         hosts.append(urllib.parse.urlsplit(url).hostname)
         raise http_error(503)
 
-    monkeypatch.setattr(topography_sources, "download", failing)
+    monkeypatch.setattr(topography_sources, "download", downloading(failing))
     # In the boxes of France, the Netherlands, Flanders and North Rhine-Westphalia
     limburg = around(5.9, 50.85, 4_000.0, 4_000.0)
     possible = [provider.source for provider in possible_providers(limburg, 10)]
@@ -675,6 +786,6 @@ def test_a_failure_is_not_taken_for_an_area_without_heights(
             raise TimeoutError
         return placed(url, geotiff(np.full(grid_asked(url)[1:], -9999.0)))
 
-    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "download", downloading(get))
     with pytest.raises(TopographyFailedError, match="AHN"):
         fetch_heights(around(5.0, 51.3, 4_000.0, 4_000.0), 10, ["ahn_dtm", "dhmv_dtm"])

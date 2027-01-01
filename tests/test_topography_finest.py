@@ -37,6 +37,7 @@ from tests.topography_helpers import (
     Heights,
     around,
     cell_centres,
+    downloading,
     flat,
     forget_heights,
     geotiff,
@@ -44,6 +45,7 @@ from tests.topography_helpers import (
     ground_side,
     http_error,
     placed,
+    reading,
     second_provider,
     seen,
     sloping_from,
@@ -175,7 +177,7 @@ def test_a_grid_in_degrees_is_finer_near_the_poles(
     monkeypatch: pytest.MonkeyPatch, place: tuple[float, float], narrowed: float
 ) -> None:
     server = FileServer(cog_service(UNITED_STATES), flat(300.0))
-    monkeypatch.setattr(topography_sources, "download_range", server.get_range)
+    monkeypatch.setattr(topography_sources, "download_range", reading(server.get_range))
     grid = fetch_heights(square(place, 500.0), 512, [UNITED_STATES])
     check_finest(grid, THIRD_OF_A_SECOND * narrowed)
     assert np.all(grid.heights == 300.0)
@@ -327,8 +329,8 @@ def test_the_listed_providers_of_a_small_area_are_the_ones_contacted(
         contacted.append(urllib.parse.urlsplit(url).netloc)
         raise http_error(503)
 
-    monkeypatch.setattr(topography_sources, "download", failing)
-    monkeypatch.setattr(topography_sources, "download_range", failing)
+    monkeypatch.setattr(topography_sources, "download", downloading(failing))
+    monkeypatch.setattr(topography_sources, "download_range", reading(failing))
     listed = possible_providers(area, max_side)
     assert listed
     with pytest.raises(topography_sources.TopographyFailedError):

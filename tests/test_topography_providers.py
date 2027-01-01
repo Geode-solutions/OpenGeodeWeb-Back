@@ -33,6 +33,7 @@ from tests.topography_helpers import (
     Answering,
     FakeServers,
     around,
+    downloading,
     fetch_either,
     flat,
     geotiff,
@@ -113,7 +114,7 @@ def test_only_verified_and_exportable_providers_are_offered(
         asked.append(url)
         raise http_error(503)
 
-    monkeypatch.setattr(topography_sources, "download", failing)
+    monkeypatch.setattr(topography_sources, "download", downloading(failing))
     assert bool(possible_providers(CHAMONIX, 10)) is offered
     # Even when named
     with pytest.raises(TopographyFailedError if offered else NoTopographyError):

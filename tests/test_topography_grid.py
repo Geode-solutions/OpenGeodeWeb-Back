@@ -36,6 +36,7 @@ from tests.topography_helpers import (
     cell_centres,
     cell_size,
     cells_of,
+    downloading,
     fetch_either,
     flat,
     geotiff,
@@ -267,7 +268,7 @@ def test_every_listed_provider_is_contacted_and_no_other(
         contacted.append(urllib.parse.urlsplit(url).netloc)
         raise http_error(503)
 
-    monkeypatch.setattr(topography_sources, "download", failing)
+    monkeypatch.setattr(topography_sources, "download", downloading(failing))
     listed = possible_providers(area, max_side)
     with contextlib.suppress(NoTopographyError, TopographyFailedError):
         everyone = [provider.source for provider in topography_providers.NATIONAL_PROVIDERS]

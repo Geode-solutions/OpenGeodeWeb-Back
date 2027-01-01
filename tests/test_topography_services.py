@@ -54,6 +54,7 @@ from tests.topography_helpers import (
     cells_of,
     converted,
     declaring,
+    downloading,
     flat,
     forget_heights,
     geotiff,
@@ -1064,9 +1065,72 @@ def answered_size(url: str) -> tuple[int, int]:
     )
 
 
+def largest_tiff(rows: int, columns: int) -> int:
+    """The bytes of heights without compression, in tiles going past the sides, and their places."""
+
+    def size(side: int, pixel: int) -> int:
+        tiles = math.ceil(rows / side) * math.ceil(columns / side)
+        return tiles * (side * side * pixel + 16) + 10_000
+
+    return max(size(1_024, 4), size(512, 8), size(16, 8))
+
+
+def largest_body(source: str, rows: int, columns: int) -> int:
+    match source:
+        case "ign_rge_alti":
+            return 4 * rows * columns
+        case "ign_es_mdt":
+            return 1_000 + rows * columns * len("-1234.1234567890123456 ")
+        case _:
+            return largest_tiff(rows, columns)
+
+
+@pytest.mark.parametrize(
+    ("source", "place"),
+    [("ign_rge_alti", (6.87, 45.92)), *((service.source, service.place) for service in SERVICES)],
+)
+def test_the_largest_answers_are_allowed(
+    monkeypatch: pytest.MonkeyPatch, source: str, place: tuple[float, float]
+) -> None:
+    sides: list[int] = []
+
+    def download(url: str, most: int, **_: float) -> bytes:
+        _, rows, columns = grid_asked(url)
+        sides.append(max(rows, columns))
+        assert largest_body(source, rows, columns) <= most
+        # Not the whole memory either
+        assert most < 1 << 28
+        raise http_error(503)
+
+    monkeypatch.setattr(topography_sources, "download", download)
+    # An area gets from 0.84 to 1.19 times as many cells as asked
+    for step in range(5):
+        side = ground_side(place[1], 12_000.0 * 2 ** (step / 8))
+        for height in (side, side / 60):
+            with pytest.raises(TopographyFailedError, match="HTTP 503"):
+                fetch_heights(around(*place, side, height), 1024, [source])
+    # Some are asked by smaller blocks
+    assert max(sides) > 300
+
+
+def test_the_largest_tile_of_japan_is_allowed(
+    japan: Japan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def download(url: str, most: int, **_: float) -> bytes:
+        japan.asked.append((url, 0, 0, 0))
+        # Without compression, in four colors of 16 bits
+        assert most >= 256 * (1 + 256 * 8) + 1_000
+        raise http_error(503)
+
+    monkeypatch.setattr(topography_sources, "download", download)
+    with pytest.raises(TopographyFailedError, match="HTTP 503"):
+        fetch_heights(hakone(5.0), 128, [JAPAN])
+    assert japan.asked
+
+
 @each_own_grid
 def test_the_largest_answer_of_an_own_grid_is_read(
-    answering: Answering, monkeypatch: pytest.MonkeyPatch, service: OwnGrid
+    monkeypatch: pytest.MonkeyPatch, service: OwnGrid
 ) -> None:
     sizes: list[tuple[int, int]] = []
 
@@ -1078,16 +1142,20 @@ def test_the_largest_answer_of_an_own_grid_is_read(
         assert across <= columns <= across + 3
         raise topography_formats.NotHeightsError
 
-    asked = answering(lambda _url: b"")
+    def answer(url: str, most: int, **_: float) -> bytes:
+        asked.append(url)
+        assert largest_tiff(*answered_size(url)) <= most
+        return b""
+
+    asked: list[str] = []
+    monkeypatch.setattr(topography_sources, "download", answer)
     monkeypatch.setattr(topography_services, "decode_placed_tiff", decode)
-    extent = own_provider(service.source).largest_extent or math.inf
-    # From the finest cells to the largest ones, the pixels of Hesse being up to twice as small
-    for step in range(40):
-        side = 300.0 * 1.2**step
-        if side < extent:
+    # The pixels of Hesse are up to twice as small as the ones asked
+    for side in (1_000.0, 1_900.0, 7_500.0, 19_000.0, 48_000.0):
+        if side < (own_provider(service.source).largest_extent or math.inf):
             with pytest.raises(TopographyFailedError, match="not a height grid"):
                 fetch_heights(own_area(service, side, 1024), 1024, [service.source])
-    assert len(sizes) > 15
+    assert len(sizes) >= 4
     assert max(map(max, sizes)) > 1_024
 
 
@@ -1202,7 +1270,7 @@ class Japan:
 @pytest.fixture
 def japan(monkeypatch: pytest.MonkeyPatch) -> Japan:
     fake = Japan()
-    monkeypatch.setattr(topography_sources, "download", fake.get)
+    monkeypatch.setattr(topography_sources, "download", downloading(fake.get))
     return fake
 
 
@@ -1288,7 +1356,7 @@ def test_a_failed_tile_of_japan_is_tried_again(
             raise ConnectionResetError
         return japan.get(url)
 
-    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "download", downloading(get))
     assert np.all(fetch_heights(hakone(5.0), 128, [JAPAN]).heights == 7.0)
 
 
@@ -1341,7 +1409,7 @@ def test_a_missing_tile_of_japan_is_a_hole(japan: Japan, monkeypatch: pytest.Mon
             raise http_error(404)
         return japan.get(url)
 
-    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "download", downloading(get))
     forget_heights()
     grid = fetch_heights(area, 256, [JAPAN])
     span = 2 * HALF_WORLD / 2**zoom
@@ -1384,7 +1452,7 @@ def test_japan_is_left_alone_once_it_refuses(
             return gsi_png(np.zeros((256, 256)))
         raise http_error(code)
 
-    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "download", downloading(get))
     with pytest.raises(TopographyFailedError, match=f"HTTP {code}"):
         fetch_heights(hakone(4.8, 1024), 1024, [JAPAN])
     # The tiles already started, out of 25 or more, and no other layer

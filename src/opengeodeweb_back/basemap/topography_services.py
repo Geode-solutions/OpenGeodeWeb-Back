@@ -27,10 +27,12 @@ from opengeodeweb_back.basemap.basemap_tiles import (
 from opengeodeweb_back.basemap.topography_cog import Cog, Copies, Part
 from opengeodeweb_back.basemap.topography_formats import (
     GSI_TILE_PIXELS,
+    PIXEL_BYTES,
     NotHeightsError,
     decode_gsi_png,
     decode_placed_tiff,
     decode_stac_items,
+    most_bytes,
 )
 from opengeodeweb_back.basemap.topography_grid import (
     MIN_SIDE,
@@ -109,6 +111,8 @@ MAX_PARTS = 400
 MAX_PARTS_BYTES = 100_000_000
 # Of a list of files. The real ones have a few surveys of each: up to three for now
 MAX_PAGES = 5
+# Of one page: its hundred items take some kilobytes each
+MAX_PAGE_BYTES = 1 << 22
 # The server is asked too much
 REFUSALS = (HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE)
 
@@ -117,7 +121,7 @@ REFUSALS = (HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE)
 class Connection:
     """The servers, as they may be asked for one surface."""
 
-    get: Callable[[str], bytes]  # the body of an address
+    get: Callable[[str, int], bytes]  # the body of an address, up to a number of bytes
     get_range: Callable[[str, int, int], bytes]  # from a place, up to a number of bytes
     deadline: float  # of time.monotonic
 
@@ -325,6 +329,8 @@ class CellsProvider(Provider):
 
     url: Request
     decode: Decoder
+    # The most its format takes for a pixel
+    pixel_bytes: int = PIXEL_BYTES
     # Rows, then columns
     pixels_per_cell: tuple[int, int] = PIXELS_PER_CELL
     # Metres on the ground, None to ask the whole area at once. Up to a fifth more is asked, rather
@@ -449,18 +455,17 @@ class CellsProvider(Provider):
         # Around the area, but not outside the boxes either
         limits = covered_part(self.areas, cells, margin)
         wider = [part.widened(margin).within(limits) for part in parts]
+
+        def body_of(wide: Block) -> bytes:
+            rows, columns = wide.rows * down, wide.columns * across
+            return connection.get(
+                self.url(cells.bounds_of(wide), columns, rows),
+                most_bytes(rows, columns, self.pixel_bytes),
+            )
+
         failure: Exception | None = None
         with download_pool(min(len(parts), BLOCK_WORKERS)) as pool:
-            answers = [
-                pool.submit(
-                    server.ask,
-                    partial(
-                        connection.get,
-                        self.url(cells.bounds_of(wide), wide.columns * across, wide.rows * down),
-                    ),
-                )
-                for wide in wider
-            ]
+            answers = [pool.submit(server.ask, partial(body_of, wide)) for wide in wider]
             for part, wide, answer in zip(parts, wider, answers, strict=True):
                 try:
                     left = max(0.0, connection.deadline - time.monotonic())
@@ -624,9 +629,11 @@ class GridProvider(Provider):
         (x_min, y_min), (x_max, y_max) = (first * sizes).tolist(), (last * sizes).tolist()
         columns, rows = (last - first).astype(int).tolist()
         asked = (x_min, y_min, x_max, y_max)
-        (body,) = connection.all(connection.get, [self.url(asked, columns, rows)], 1)
+        largest = self._largest_answer(asked, columns, rows)
+        get = partial(connection.get, self.url(asked, columns, rows))
+        (body,) = connection.all(get, [most_bytes(*largest)], 1)
         # The server may have moved the bounds to its own grid
-        decoded, placed = decode_placed_tiff(body, *self._largest_answer(asked, columns, rows))
+        decoded, placed = decode_placed_tiff(body, *largest)
         _check_grid(decoded, placed, asked, pixel)
         pixels = without_missing(decoded, self.missing)
         heights = sampled(pixels, placed, centres[:, 0], centres[:, 1])
@@ -757,7 +764,7 @@ class TileProvider(Provider):
         places = tiles.tiles()
 
         def tile(url: str) -> Heights | None:
-            body = server.ask(partial(connection.get, url))
+            body = server.ask(partial(connection.get, url, most_bytes(side, side)))
             return None if body is None else decode_gsi_png(body)
 
         urls = [self.url(layer, tiles.z, x, y) for x, y in places]
@@ -1044,7 +1051,7 @@ class ListedFilesProvider(FilesProvider):
         address = url.partition("?")[0]
         for _ in range(MAX_PAGES):
             # By the pool, as the list may hang too
-            (body,) = connection.all(server.ask, [partial(connection.get, url)], 1)
+            (body,) = connection.all(server.ask, [partial(connection.get, url, MAX_PAGE_BYTES)], 1)
             if body is None:
                 raise NotHeightsError
             names, following = decode_stac_items(body)

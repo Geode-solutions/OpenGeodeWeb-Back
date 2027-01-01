@@ -40,6 +40,7 @@ from tests.topography_helpers import (
     Heights,
     around,
     cell_centres,
+    downloading,
     fetch_either,
     flat,
     http_error,
@@ -309,7 +310,7 @@ def test_a_strip_received_before_a_failure_is_kept(
             raise TimeoutError
         return servers.get(url)
 
-    monkeypatch.setattr(topography_sources, "download", second_fails)
+    monkeypatch.setattr(topography_sources, "download", downloading(second_fails))
     diagonal = moved(AREA, 2_500.0, 2_500.0)
     with pytest.raises(TopographyFailedError):
         fetch_heights(diagonal, 128, [IGN])
@@ -371,7 +372,7 @@ def test_two_requests_at_once(
         together.wait()
         return body
 
-    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "download", downloading(get))
     with ThreadPoolExecutor(len(areas)) as pool:
         grids = list(pool.map(lambda area: fetch_either(area, 128), areas))
     for grid in grids:
