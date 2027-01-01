@@ -182,7 +182,8 @@ def _even_parts(length: int, largest: int) -> list[tuple[int, int]]:
 def _at_bounds(pixels: Heights, placed: Bounds, asked: Bounds, border_ratio: float) -> Heights:
     """The pixels of the bounds asked, from the ones of the bounds of an answer.
 
-    Raises NotHeightsError when these are others, or wider by more than border_ratio.
+    Raises NotHeightsError when these are others, or wider on a side by more than border_ratio of
+    the longest side asked.
     """
     rows, columns = pixels.shape
     width, height = (asked[2] - asked[0]) / columns, (asked[3] - asked[1]) / rows
@@ -195,7 +196,13 @@ def _at_bounds(pixels: Heights, placed: Bounds, asked: Bounds, border_ratio: flo
     )
     if max(map(abs, wider)) <= MAX_SHIFT:
         return pixels
-    if min(wider) < -MAX_SHIFT or max(wider) > border_ratio * max(rows, columns):
+    # In pixels too, whose width and height may differ
+    border = border_ratio * max(asked[2] - asked[0], asked[3] - asked[1])
+    beside, above = border / width, border / height
+    allowed = (beside, above, beside, above)
+    if min(wider) < -MAX_SHIFT or any(
+        side > most for side, most in zip(wider, allowed, strict=True)
+    ):
         raise NotHeightsError
     xs = asked[0] + (np.arange(columns) + 0.5) * width
     ys = asked[3] - (np.arange(rows) + 0.5) * height
@@ -344,8 +351,8 @@ class GridProvider(Provider):
     crs: og_geosciences.GeographicCoordinateSystemInfo
     # Metres on the ground between its heights: smaller pixels would repeat them
     data_spacing: float
-    # Asked in each direction
-    pixels_per_cell: int = 2
+    # Asked along a side of a cell, at most
+    pixels_per_side: int = 2
     # The side of its sheets, from the origin of its CRS and in its units, for a server leaving
     # empty the pixels across two of them: no pixel is. None when it does not
     sheet_side: float | None = None
@@ -363,10 +370,10 @@ class GridProvider(Provider):
 
     def _pixel_sizes(self, cells: Cells, covered: Block) -> list[float]:
         """The width and the height of the pixels to ask, in the CRS of the provider."""
-        pixels_per_cell = min(self.pixels_per_cell, cells.spacing / self.data_spacing)
+        pixels_per_side = min(self.pixels_per_side, cells.spacing / self.data_spacing)
         sizes = []
         for side in _cell_sides(cells, covered, self.crs):
-            size = side / pixels_per_cell
+            size = side / pixels_per_side
             if self.sheet_side is not None:
                 size = self.sheet_side / math.ceil(self.sheet_side / size)
             sizes.append(size)

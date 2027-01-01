@@ -159,7 +159,8 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         # Measured: it repeats rows, but not columns. The mean of two rows leaves them as steps on
         # the slopes
         pixels_per_cell=(4, 2),
-        # It refuses more than 5010, and may take over 10 s to start answering as many as 4096
+        # It refuses more than 5010. A request of 2048 x 2048 already took over 10 s to start
+        # answering once. The ones of 1024 x 2048, the most asked here, started within 5 s
         largest_pixels=2_048,
     ),
     CellsProvider(
@@ -465,7 +466,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         crs=UTM_32,
         data_spacing=1.0,
         # A copy between half a cell and a cell
-        pixels_per_cell=1,
+        pixels_per_side=1,
         extent=(411_000.0, 5_471_000.0, 587_000.0, 5_724_000.0),
         # The size of the coarsest copy grows with the area
         largest_extent=50_000.0,
@@ -489,7 +490,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         crs=UTM_32,
         data_spacing=1.0,
         # It does not answer 2000 pixels a side in a minute
-        pixels_per_cell=1,
+        pixels_per_side=1,
         # Measured: lines of zeros at N 5 300 000, 5 360 000 and 5 400 000
         sheet_side=20_000.0,
         extent=(387_999.5, 5_263_999.5, 611_000.5, 5_520_000.5),

@@ -149,6 +149,38 @@ def test_the_heights_of_a_turned_grid_are_at_their_place(
     assert grid.heights == pytest.approx(ground(*cell_centres(grid)), abs=5e-3)
 
 
+@pytest.mark.parametrize(("wider", "refused"), [(0.1, False), (0.2, True)])
+def test_the_width_allowed_is_the_same_with_more_rows_than_columns(
+    monkeypatch: pytest.MonkeyPatch,
+    answering: Answering,
+    england: topography_services.CellsProvider,
+    wider: float,
+    *,
+    refused: bool,
+) -> None:
+    changed = dataclasses.replace(england, pixels_per_cell=(4, 2))
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (changed,))
+    area = place_of("ea_lidar_dtm")
+    ground = sloping_from(area)
+
+    def answer(url: str) -> bytes:
+        # Wider than asked to the west and to the east, by a part of the side: up to an eighth
+        (left, bottom, right, top), rows, columns = grid_asked(url)
+        left, right = left - wider * (right - left), right + wider * (right - left)
+        pixel = ((right - left) / columns, (top - bottom) / rows)
+        xs = left + (np.arange(columns) + 0.5) * pixel[0]
+        ys = top - (np.arange(rows) + 0.5) * pixel[1]
+        return located(geotiff(ground(xs, ys)), (left, top), pixel)
+
+    answering(answer)
+    if refused:
+        with pytest.raises(TopographyFailedError, match="not a height grid"):
+            fetch_heights(area, 50, ["ea_lidar_dtm"])
+    else:
+        grid = fetch_heights(area, 50, ["ea_lidar_dtm"])
+        assert grid.heights == pytest.approx(ground(*cell_centres(grid)), abs=5e-3)
+
+
 TIFF_SOURCES = [service.source for service in SERVICES if service.query.get("FORMAT") != "ArcGrid"]
 
 
