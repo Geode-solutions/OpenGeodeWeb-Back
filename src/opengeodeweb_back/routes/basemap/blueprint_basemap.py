@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 # Standard library imports
-import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -17,6 +16,7 @@ from opengeodeweb_back.basemap import (
     basemap_mesh,
     basemap_providers,
     basemap_tiles,
+    topography_about,
     topography_mesh,
     topography_sources,
 )
@@ -43,8 +43,6 @@ MIN_SIZE = 1_000.0  # metres, in Web Mercator
 DEFAULT_MAX_SIDE = 512
 # Metres, in Web Mercator: shorter sides are lost in the rounding of the coordinates
 MIN_SIDE = 1e-3
-# In the data folder: where the heights come from, exported with the project
-TOPOGRAPHY_FILE = "topography.json"
 
 Images = dict[str, dict[tuple[int, int], bytes | None]]
 
@@ -179,9 +177,8 @@ def _topography_area(
 
 
 def _save_topography(data_id: str, about: dict[str, Any]) -> None:
-    file = Path(geode_functions.data_file_path(data_id, TOPOGRAPHY_FILE))
     try:
-        file.write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
+        topography_about.save_online(data_id, about)
     except OSError:
         # The error is answered, so the request still commits: the data must not stay behind
         get_session().delete(geode_functions.get_data_info(data_id))
@@ -243,12 +240,22 @@ def topography(params: schemas.Topography) -> schemas.TopographyResponse:
     return schemas.TopographyResponse.from_dict(response | about)
 
 
+@typed_route(routes, schemas.topography_add_route)
+def topography_add(params: schemas.TopographyAdd) -> schemas.TopographyAddResponse:
+    # Answers 404 when there is no such data
+    geode_functions.get_data_info(params.id)
+    if not topography_about.is_online(params.id):
+        flask.abort(400, f"Data {params.id} is not an online topography")
+    topography_about.add_to_project(params.id)
+    return schemas.TopographyAddResponse(id=params.id)
+
+
 @typed_route(routes, schemas.delete_route)
 def delete(params: schemas.Delete) -> schemas.DeleteResponse:
     data = geode_functions.get_data_info(params.id)
     # No other data can be deleted here
-    if not basemap_tiles.is_basemap(params.id):
-        flask.abort(400, f"Data {params.id} is not a basemap")
+    if not (basemap_tiles.is_basemap(params.id) or topography_about.is_online(params.id)):
+        flask.abort(400, f"Data {params.id} is not online data")
     get_session().delete(data)
     utils_functions.remove_data_folder(params.id)
     return schemas.DeleteResponse(id=params.id)

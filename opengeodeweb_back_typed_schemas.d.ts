@@ -75,11 +75,38 @@ export interface TopographyProvider {
 }
 
 /**
- * Download the ground heights of an area and add them to the project as a triangulated
- * surface. Where the chosen provider has no height, the surface has a hole. Answers 400
- * when the CRS is unknown or cannot represent the area, 404 when none of the chosen
- * providers has any height in the area, and 502 when none has any and one of them gave no
- * answer.
+ * Add an online topography to the project, as it is: from then on it is exported as any
+ * other data, and the delete route of the basemaps refuses it. Answers 400 when the data is
+ * not an online topography, or was already added, and 404 when there is no such data.
+ */
+export interface BasemapTopographyAddParams {
+    id: DataId; // Identifier of the online topography.
+}
+
+/**
+ * Identifier of the online topography.
+ *
+ * Identifier of the surface, the one of the online topography.
+ *
+ * Identifier of the created data.
+ *
+ * Identifier of the data to delete.
+ *
+ * Identifier of the deleted data.
+ */
+/**
+ * The surface added to the project.
+ */
+export interface BasemapTopographyAddResponse {
+    id: DataId; // Identifier of the surface, the one of the online topography.
+}
+
+/**
+ * Download the ground heights of an area as an online triangulated surface: as the
+ * basemaps, it is left out of the exported project, until topography_add adds it. Where the
+ * chosen provider has no height, the surface has a hole. Answers 400 when the CRS is
+ * unknown or cannot represent the area, 404 when none of the chosen providers has any
+ * height in the area, and 502 when none has any and one of them gave no answer.
  */
 export interface BasemapTopographyParams {
     bounds:    TopographyBounds; // The area to cover, in the units of the CRS.
@@ -153,9 +180,6 @@ export interface BasemapTopographyResponse {
  * Type of the data, which tells whether the 2D or the 3D CRSs are listed.
  */
 /**
- * Identifier of the created data.
- */
-/**
  * Kind of object the viewer draws: a mesh.
  */
 /**
@@ -184,12 +208,19 @@ export interface BasemapGlobeResponse {
     max_zoom:    number; // Deepest zoom level the imagery has tiles for, in the Web Mercator tile grid.
 }
 
+/**
+ * Delete a basemap or an online topography. Answers 400 for any other data, a topography
+ * added to the project included, and 404 when there is no such data.
+ */
 export interface BasemapDeleteParams {
-    id: DataId;
+    id: DataId; // Identifier of the data to delete.
 }
 
+/**
+ * The deleted data.
+ */
 export interface BasemapDeleteResponse {
-    id: DataId;
+    id: DataId; // Identifier of the deleted data.
 }
 
 export interface BasemapBuildParams {
@@ -972,6 +1003,7 @@ export interface Schemas {
   readonly opengeodeweb_back: {
     readonly basemap: {
       readonly topography_providers: (typeof json)["opengeodeweb_back"]["basemap"]["topography_providers"] & TypedSchema<BasemapTopographyProvidersParams, BasemapTopographyProvidersResponse>;
+      readonly topography_add: (typeof json)["opengeodeweb_back"]["basemap"]["topography_add"] & TypedSchema<BasemapTopographyAddParams, BasemapTopographyAddResponse>;
       readonly topography: (typeof json)["opengeodeweb_back"]["basemap"]["topography"] & TypedSchema<BasemapTopographyParams, BasemapTopographyResponse>;
       readonly tile: (typeof json)["opengeodeweb_back"]["basemap"]["tile"] & TypedSchema<BasemapTileParams, Blob>;
       readonly globe: (typeof json)["opengeodeweb_back"]["basemap"]["globe"] & TypedSchema<BasemapGlobeParams, BasemapGlobeResponse>;

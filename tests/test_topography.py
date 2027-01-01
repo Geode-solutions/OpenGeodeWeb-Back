@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 # Standard library imports
+import contextlib
 import dataclasses
 import json
+import sqlite3
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +14,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import opengeode_geosciences as og_geosciences
 import pytest
+from opengeodeweb_microservice.database import connection
 from opengeodeweb_microservice.database.connection import get_session
 from opengeodeweb_microservice.database.data import Data
 
@@ -36,7 +39,7 @@ from opengeodeweb_back.crs.crs_functions import (
 )
 from opengeodeweb_back.routes.basemap import blueprint_basemap
 from tests.basemap_helpers import LAMBERT_JSON
-from tests.native_save_helpers import export
+from tests.native_save_helpers import IMPORT_ROUTE, export
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -45,6 +48,8 @@ if TYPE_CHECKING:
     from werkzeug.test import TestResponse
 
 ROUTE = "/opengeodeweb_back/basemap/topography"
+ADD_ROUTE = "/opengeodeweb_back/basemap/topography_add"
+DELETE_ROUTE = "/opengeodeweb_back/basemap/delete"
 LAMBERT = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "2154", "RGF93 v1 / Lambert-93")
 # Around Chamonix, in Lambert-93 then in Web Mercator
 CHAMONIX = (995_000.0, 6_538_000.0, 1_005_000.0, 6_543_000.0)
@@ -194,6 +199,17 @@ def data_ids() -> set[str]:
         return {data_id for (data_id,) in session.query(Data.id)}
 
 
+def exported_ids(vease_path: Path, tmp_path: Path) -> set[str]:
+    """The data of an exported project: the ones with a row, which are the ones with a folder."""
+    with zipfile.ZipFile(vease_path) as vease:
+        folders = {name.split("/")[0] for name in vease.namelist() if "/" in name}
+        database = vease.extract("project.db", tmp_path / "exported")
+    with contextlib.closing(sqlite3.connect(database)) as project:
+        rows = {data_id for (data_id,) in project.execute("SELECT id FROM datas")}
+    assert folders <= rows
+    return rows
+
+
 def test_topography_route(client: FlaskClient, heights: FakeHeights) -> None:
     response = ask(client)
     assert response.status_code == 200
@@ -215,9 +231,8 @@ def test_topography_route(client: FlaskClient, heights: FakeHeights) -> None:
     assert body.items() >= about.items()
     with client.application.app_context():
         kept = Path(geode_functions.data_file_path(body["id"], "topography.json"))
-        assert json.loads(kept.read_text(encoding="utf-8")) == about
+        assert json.loads(kept.read_text(encoding="utf-8")) == about | {"in_project": False}
         assert (kept.parent / body["viewable_file"]).is_file()
-        # It is an ordinary data, which the basemap route must not delete
         assert not basemap_tiles.is_basemap(body["id"])
         assert geode_functions.load_geode_object(body["id"]).identifier.name() == body["name"]
     # The margin and 512 by default
@@ -265,15 +280,89 @@ def test_small_area_gets_the_margin(client: FlaskClient, heights: FakeHeights) -
     assert y_max - y_min >= 1_000
 
 
-def test_topography_is_exported_with_the_project(
+@pytest.mark.usefixtures("heights")
+def test_online_topography_is_not_exported(client: FlaskClient, tmp_path: Path) -> None:
+    data_id = ask(client).get_json()["id"]
+    assert data_id not in exported_ids(export(client, tmp_path), tmp_path)
+    # It is still there for the viewer
+    assert data_id in data_ids()
+
+
+def test_added_topography_is_exported_with_the_project(
     client: FlaskClient, heights: FakeHeights, tmp_path: Path
 ) -> None:
     body = ask(client).get_json()
-    assert len(heights.asked) == 1
-    with zipfile.ZipFile(export(client, tmp_path)) as vease:
+    online = ask(client).get_json()
+    response = client.post(ADD_ROUTE, json={"id": body["id"]})
+    assert response.status_code == 200
+    assert response.get_json() == {"id": body["id"]}
+    # The same data: no other download, no copy
+    assert len(heights.asked) == 2
+    vease_path = export(client, tmp_path)
+    ids = exported_ids(vease_path, tmp_path)
+    assert body["id"] in ids
+    assert online["id"] not in ids
+    with zipfile.ZipFile(vease_path) as vease:
         kept = json.loads(vease.read(f"{body['id']}/topography.json"))
         assert f"{body['id']}/{body['native_file']}" in vease.namelist()
     assert kept["attribution"] == CREDIT
+
+
+@pytest.mark.usefixtures("heights")
+def test_added_topography_stays_in_the_project_once_imported(
+    client: FlaskClient, tmp_path: Path, project_folder: Path
+) -> None:
+    # A project of its own: the import replaces everything in the data folder
+    project_folder.mkdir()
+    connection.close_database()
+    connection.init_database(project_folder / "project.db", create_tables=True)
+    data_id = ask(client).get_json()["id"]
+    assert client.post(ADD_ROUTE, json={"id": data_id}).status_code == 200
+    vease_path = export(client, tmp_path)
+    with vease_path.open("rb") as file:
+        response = client.post(
+            IMPORT_ROUTE,
+            data={"file": (file, vease_path.name)},
+            content_type="multipart/form-data",
+        )
+    assert response.status_code == 200, response.get_json()
+    assert data_id in exported_ids(export(client, tmp_path), tmp_path)
+    assert client.post(DELETE_ROUTE, json={"id": data_id}).status_code == 400
+
+
+@pytest.mark.usefixtures("heights")
+def test_topography_without_the_key_is_in_the_project(client: FlaskClient, tmp_path: Path) -> None:
+    data_id = ask(client).get_json()["id"]
+    with client.application.app_context():
+        file = Path(geode_functions.data_file_path(data_id, "topography.json"))
+    about = json.loads(file.read_text(encoding="utf-8"))
+    del about["in_project"]
+    file.write_text(json.dumps(about), encoding="utf-8")
+    assert data_id in exported_ids(export(client, tmp_path), tmp_path)
+
+
+@pytest.mark.usefixtures("heights")
+def test_only_an_online_topography_is_deleted(client: FlaskClient) -> None:
+    online, added = (ask(client).get_json()["id"] for _ in range(2))
+    client.post(ADD_ROUTE, json={"id": added})
+    with client.application.app_context():
+        folder = Path(geode_functions.data_file_path(online))
+    assert folder.is_dir()
+    assert client.post(DELETE_ROUTE, json={"id": online}).status_code == 200
+    assert not folder.exists()
+    response = client.post(DELETE_ROUTE, json={"id": added})
+    assert response.status_code == 400
+    assert "not online data" in response.get_json()["description"]
+    assert online not in data_ids()
+    assert added in data_ids()
+
+
+@pytest.mark.usefixtures("heights")
+def test_topography_is_added_once(client: FlaskClient) -> None:
+    data_id = ask(client).get_json()["id"]
+    assert client.post(ADD_ROUTE, json={"id": data_id}).status_code == 200
+    assert client.post(ADD_ROUTE, json={"id": data_id}).status_code == 400
+    assert client.post(ADD_ROUTE, json={"id": "0" * 32}).status_code == 404
 
 
 def test_no_topography_is_404(client: FlaskClient, heights: FakeHeights) -> None:

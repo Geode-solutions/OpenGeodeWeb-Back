@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 
 # Local application imports
 from opengeodeweb_back import background_save, geode_functions, utils_functions
-from opengeodeweb_back.basemap import basemap_tiles
+from opengeodeweb_back.basemap import basemap_tiles, topography_about
 from opengeodeweb_back.geode_objects import geode_objects
 from opengeodeweb_back.geode_objects.geode_brep import GeodeBRep
 from opengeodeweb_back.geode_objects.geode_graph import GeodeGraph
@@ -1004,10 +1004,14 @@ def export_project() -> flask.Response:
             # One snapshot: data committed after the copy is not exported, and the saves waited
             # for are the ones of the copy
             data_ids, tasks = _copy_database(database_root_path, exported_database)
-        # Basemaps are rebuilt from the project style: neither their rows nor their tiles
-        # are exported
-        basemap_ids = {data_id for data_id in data_ids if basemap_tiles.is_basemap(data_id)}
-        exported_ids = [data_id for data_id in data_ids if data_id not in basemap_ids]
+        # Basemaps and online topographies are downloaded again from the project style: neither
+        # their rows nor their files are exported
+        online_ids = {
+            data_id
+            for data_id in data_ids
+            if basemap_tiles.is_basemap(data_id) or topography_about.is_online(data_id)
+        }
+        exported_ids = [data_id for data_id in data_ids if data_id not in online_ids]
         # The native files and the light viewables are in the data folders: exported once saved
         for kind in get_args(BackgroundTaskKind):
             background_save.wait_saves_of(
@@ -1022,7 +1026,7 @@ def export_project() -> flask.Response:
 
         with zipfile.ZipFile(export_vease_path, "w", compression=zipfile.ZIP_DEFLATED) as zip_file:
             if exported_database.is_file():
-                _remove_from_database_copy(exported_database, basemap_ids)
+                _remove_from_database_copy(exported_database, online_ids)
                 zip_file.write(exported_database, "project.db")
 
             for data_id in exported_ids:

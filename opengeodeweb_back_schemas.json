@@ -153,13 +153,52 @@
           "additionalProperties": false
         }
       },
+      "topography_add": {
+        "$id": "opengeodeweb_back/basemap/topography_add",
+        "route": "/topography_add",
+        "methods": [
+          "POST"
+        ],
+        "description": "Add an online topography to the project, as it is: from then on it is exported as any other data, and the delete route of the basemaps refuses it. Answers 400 when the data is not an online topography, or was already added, and 404 when there is no such data.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "title": "DataId",
+            "description": "Identifier of the online topography.",
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "description": "The surface added to the project.",
+          "properties": {
+            "id": {
+              "title": "DataId",
+              "description": "Identifier of the surface, the one of the online topography.",
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 32
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      },
       "topography": {
         "$id": "opengeodeweb_back/basemap/topography",
         "route": "/topography",
         "methods": [
           "POST"
         ],
-        "description": "Download the ground heights of an area and add them to the project as a triangulated surface. Where the chosen provider has no height, the surface has a hole. Answers 400 when the CRS is unknown or cannot represent the area, 404 when none of the chosen providers has any height in the area, and 502 when none has any and one of them gave no answer.",
+        "description": "Download the ground heights of an area as an online triangulated surface: as the basemaps, it is left out of the exported project, until topography_add adds it. Where the chosen provider has no height, the surface has a hole. Answers 400 when the CRS is unknown or cannot represent the area, 404 when none of the chosen providers has any height in the area, and 502 when none has any and one of them gave no answer.",
         "type": "object",
         "properties": {
           "bounds": {
@@ -502,10 +541,12 @@
         "methods": [
           "POST"
         ],
+        "description": "Delete a basemap or an online topography. Answers 400 for any other data, a topography added to the project included, and 404 when there is no such data.",
         "type": "object",
         "properties": {
           "id": {
             "title": "DataId",
+            "description": "Identifier of the data to delete.",
             "type": "string",
             "minLength": 32,
             "maxLength": 32
@@ -517,9 +558,11 @@
         "additionalProperties": false,
         "response": {
           "type": "object",
+          "description": "The deleted data.",
           "properties": {
             "id": {
               "title": "DataId",
+              "description": "Identifier of the deleted data.",
               "type": "string",
               "minLength": 32,
               "maxLength": 32

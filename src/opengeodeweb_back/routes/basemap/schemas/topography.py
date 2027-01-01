@@ -33,11 +33,11 @@ class Topography(DataClassJsonMixin):
     def __post_init__(self) -> None:
         print_dataclass(self)
 
-    """Download the ground heights of an area and add them to the project as a triangulated
-    surface. Where the chosen provider has no height, the surface has a hole. Answers 400
-    when the CRS is unknown or cannot represent the area, 404 when none of the chosen
-    providers has any height in the area, and 502 when none has any and one of them gave no
-    answer.
+    """Download the ground heights of an area as an online triangulated surface: as the
+    basemaps, it is left out of the exported project, until topography_add adds it. Where the
+    chosen provider has no height, the surface has a hole. Answers 400 when the CRS is
+    unknown or cannot represent the area, 404 when none of the chosen providers has any
+    height in the area, and 502 when none has any and one of them gave no answer.
     """
     bounds: TopographyBounds
     """The area to cover, in the units of the CRS."""
