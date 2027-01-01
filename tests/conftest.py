@@ -53,7 +53,7 @@ from tests.routes_helpers import (
     PHYSICAL_PROPERTIES_FILE,
     write_physical_properties_brep,
 )
-from tests.topography_helpers import IGN_HOST, SECOND, SECOND_HOST, FakeServers
+from tests.topography_helpers import FakeServers, second_provider
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -438,19 +438,8 @@ def every_height_provider_offered(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def servers(monkeypatch: pytest.MonkeyPatch) -> FakeServers:
     """The second provider covers the world, and comes after all the others."""
-    providers = topography_providers.NATIONAL_PROVIDERS
-    ign = providers[0]
-    assert isinstance(ign, topography_services.CellsProvider)
-    second = dataclasses.replace(
-        ign,
-        source=SECOND,
-        name="Second",
-        areas=((-180.0, -90.0, 180.0, 90.0),),
-        attribution="Second credit",
-        height_reference="Second reference",
-        url=lambda *asked: ign.url(*asked).replace(IGN_HOST, SECOND_HOST),
-    )
-    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (*providers, second))
+    providers = (*topography_providers.NATIONAL_PROVIDERS, second_provider())
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", providers)
     fake = FakeServers()
     monkeypatch.setattr(topography_sources, "download", fake.get)
     return fake

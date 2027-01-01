@@ -189,6 +189,12 @@ class Provider(ABC):
     # for it, it says that the heights are modified: they are resampled
     attribution: str
     height_reference: str
+    # Metres on the ground between its heights, the closest ones where it varies: no others are
+    # asked
+    finest_spacing: float
+    # Whether they are on a grid in degrees or in Web Mercator, closer to each other near the poles:
+    # finest_spacing is then the one at the equator
+    narrows: bool = False
     # Heights meaning that there is none, besides the ones no ground can have
     missing: tuple[float, ...] = ()
     # Metres on the ground, None without a limit: larger areas skip the provider. Up to a
@@ -216,6 +222,10 @@ class Provider(ABC):
     @abstractmethod
     def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
         """The heights to choose from, never to mix, the preferred first."""
+
+    def finest_spacing_at(self, stretch: float) -> float:
+        """Metres on the ground between its heights, where Web Mercator is stretched that much."""
+        return self.finest_spacing / stretch if self.narrows else self.finest_spacing
 
     def covered(self, cells: Cells) -> Block:
         """The cells it is asked for."""
@@ -521,8 +531,6 @@ class GridProvider(Provider):
 
     url: Request  # the bounds in its CRS
     crs: og_geosciences.GeographicCoordinateSystemInfo
-    # Metres on the ground between its heights: smaller pixels would repeat them
-    data_spacing: float
     # Asked along a side of a cell, at most
     pixels_per_side: int = 2
     # The side of its sheets, from the origin of its CRS and in its units, for a server leaving
@@ -564,7 +572,8 @@ class GridProvider(Provider):
 
     def _pixel_sizes(self, cells: Cells, covered: Block) -> list[float]:
         """The width and the height of the pixels to ask, in the CRS of the provider."""
-        pixels_per_side = min(self.pixels_per_side, cells.spacing / self.data_spacing)
+        # Smaller pixels would repeat its heights
+        pixels_per_side = min(self.pixels_per_side, cells.spacing / self.finest_spacing)
         sizes = []
         for side in _cell_sides(cells, covered, self.crs):
             size = side / pixels_per_side
@@ -607,14 +616,15 @@ class TileLayer:
     largest_zoom: int
 
 
-def _tile_pixel(zoom: int) -> float:
+def tile_pixel(zoom: int) -> float:
+    """The side of the pixels of a zoom, in metres of Web Mercator."""
     return 2 * HALF_WORLD / (GSI_TILE_PIXELS << zoom)
 
 
 def _tiles_of(cells: Cells, covered: Block, zoom: int) -> TileRange:
     """The tiles with the pixels around the centres of the cells."""
     xs, ys = cells.centres_of(covered)
-    pixel, last = _tile_pixel(zoom), (1 << zoom) - 1
+    pixel, last = tile_pixel(zoom), (1 << zoom) - 1
 
     def tile(pixels: float) -> int:
         return min(last, max(0, math.floor(pixels) // GSI_TILE_PIXELS))
@@ -691,7 +701,7 @@ class TileProvider(Provider):
     def _layer_zooms(self, cells: Cells, covered: Block) -> list[tuple[str, int]]:
         """The layers to ask, in order, each with its zoom."""
         # The coarsest zoom not coarser than the cells
-        wanted = max(0, math.ceil(math.log2(_tile_pixel(0) / cells.size) - ROUNDING))
+        wanted = max(0, math.ceil(math.log2(tile_pixel(0) / cells.size) - ROUNDING))
         # Only the layers whose finest heights are useful: the last one has enough detail otherwise
         useful = [layer for layer in self.layers if layer.largest_zoom <= wanted]
         asked = []
@@ -734,8 +744,8 @@ class TileProvider(Provider):
                 )
         xs, ys = cells.centres_of(covered)
         # In pixels from the north-west corner of the mosaic, whole numbers at their centres
-        columns = (xs + HALF_WORLD) / _tile_pixel(tiles.z) - 0.5 - tiles.x_min * side
-        rows = (HALF_WORLD - ys) / _tile_pixel(tiles.z) - 0.5 - tiles.y_min * side
+        columns = (xs + HALF_WORLD) / tile_pixel(tiles.z) - 0.5 - tiles.x_min * side
+        rows = (HALF_WORLD - ys) / tile_pixel(tiles.z) - 0.5 - tiles.y_min * side
         return bilinear(mosaic, *np.meshgrid(rows, columns, indexing="ij"))
 
 

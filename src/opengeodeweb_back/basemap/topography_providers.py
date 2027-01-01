@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 # Standard library imports
+import math
 import re
 from typing import TYPE_CHECKING
 
 # Third party imports
 import opengeode_geosciences as og_geosciences
 
-from opengeodeweb_back.basemap.topography_cog import Copies
-
 # Local application imports
+from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS
+from opengeodeweb_back.basemap.topography_cog import Copies
 from opengeodeweb_back.basemap.topography_formats import decode_arcgrid, decode_bil, decode_tiff
 from opengeodeweb_back.basemap.topography_requests import (
     image_server,
@@ -27,6 +28,7 @@ from opengeodeweb_back.basemap.topography_services import (
     NamedFilesProvider,
     TileLayer,
     TileProvider,
+    tile_pixel,
 )
 
 if TYPE_CHECKING:
@@ -152,6 +154,8 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         height_reference=(
             "French national levelling (NGF-IGN69 in mainland France, local system elsewhere)"
         ),
+        # Every 5 m in some areas: its documentation (DC_RGEALTI 2.0, 2.1.2) gives both
+        finest_spacing=1.0,
         url=wms(
             "https://data.geopf.fr/wms-r",
             "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
@@ -184,6 +188,8 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         ),
         attribution="©Kartverket, https://www.kartverket.no, CC BY 4.0 (modified)",
         height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        # The pixels of the service, of 1 m where the surveys allow it
+        finest_spacing=1.0,
         # Not its WCS, which was down on the day of the tests
         url=image_server("https://hoydedata.no/arcgis/rest/services/NHM_DTM_25833/ImageServer"),
         decode=decode_tiff,
@@ -206,6 +212,8 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         ),
         attribution="Obra derivada de MDT05-cob1 2008-2015 CC-BY 4.0 scne.es",
         height_reference="Orthometric heights, EGM08 geoid",
+        # The model MDT05: the service answers it on a grid of 0.00004505 degrees, made from it
+        finest_spacing=5.0,
         # Its TIFF is rounded to the metre
         url=wcs("https://servicios.idee.es/wcs-inspire/mdt", "Elevacion4258_5", "ArcGrid"),
         decode=decode_arcgrid,
@@ -224,6 +232,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         areas=((3.35, 50.75, 7.23, 53.56),),
         attribution="Rijkswaterstaat - AHN, CC0 1.0",
         height_reference="Amsterdam Ordnance Datum (NAP)",
+        finest_spacing=0.5,
         url=wcs("https://service.pdok.nl/rws/ahn/wcs/v1_0", "dtm_05m"),
         decode=decode_tiff,
     ),
@@ -246,6 +255,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "© Environment Agency copyright and/or database right 2022. All rights reserved."
         ),
         height_reference="Ordnance Survey Newlyn",
+        finest_spacing=1.0,
         url=wcs(
             "https://environment.data.gov.uk/spatialdata/"
             "lidar-composite-digital-terrain-model-dtm-1m/wcs",
@@ -271,6 +281,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         areas=((2.54, 50.68, 5.92, 51.51),),
         attribution="Bron: Digitaal Vlaanderen",
         height_reference="Belgian national levelling (TAW)",
+        finest_spacing=1.0,
         url=wcs("https://geo.api.vlaanderen.be/DHMV/wcs", "DHMVII_DTM_1m", "GeoTIFF"),
         decode=decode_tiff,
     ),
@@ -296,6 +307,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "Podminky-poskytovani-sitovych-sluzeb-CUZK.aspx (modified)"
         ),
         height_reference="Baltic Vertical Datum after adjustment (Bpv)",
+        finest_spacing=2.0,
         url=image_server("https://ags.cuzk.cz/arcgis2/rest/services/dmr5g/ImageServer"),
         decode=decode_tiff,
     ),
@@ -314,6 +326,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "Development Board, https://geoportaal.maaruum.ee/opendata-licence"
         ),
         height_reference="Estonian height system (EH2000)",
+        finest_spacing=1.0,
         url=wcs("https://teenus.maaamet.ee/ows/wcs-dtm", "dtm-1"),
         decode=decode_tiff,
         # Measured: the same zeros over Latvia as over the sea
@@ -337,6 +350,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         areas=((14.12, 49.00, 24.15, 54.84),),
         attribution="GUGiK - Numeryczny Model Terenu, www.geoportal.gov.pl",
         height_reference="PL-KRON86-NH",
+        finest_spacing=1.0,
         url=wcs(
             "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/"
             "DigitalTerrainModelFormatTIFF",
@@ -364,6 +378,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         areas=((5.86, 50.32, 9.47, 52.54),),
         attribution="Geobasis NRW - DGM1, dl-de/zero-2-0",
         height_reference=_GERMAN_HEIGHTS,
+        finest_spacing=1.0,
         url=wcs("https://www.wcs.nrw.de/geobasis/wcs_nw_dgm", "nw_dgm"),
         decode=decode_tiff,
         largest_extent=20_000.0,
@@ -385,6 +400,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "© Geoportal Berlin, dl-de/by-2-0 (Daten geändert)"
         ),
         height_reference=_GERMAN_HEIGHTS,
+        finest_spacing=1.0,
         url=wcs("https://inspire.brandenburg.de/services/el_dgm1_wcs", "el_elevationgridcoverage"),
         decode=decode_tiff,
         largest_extent=20_000.0,
@@ -401,6 +417,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         areas=((10.59, 53.11, 14.42, 54.69),),
         attribution="© GeoBasis-DE/M-V {downloaded:%Y}, CC BY 4.0 (modified)",
         height_reference=_GERMAN_HEIGHTS,
+        finest_spacing=1.0,
         url=wcs("https://www.geodaten-mv.de/dienste/dgm_wcs", "mv_dgm"),
         decode=decode_tiff,
         missing=(0.0,),
@@ -428,6 +445,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "https://doi.org/10.13127/tinitaly/1.1, CC BY 4.0 (modified)"
         ),
         height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        finest_spacing=10.0,
         url=wcs(
             "https://tinitaly.pi.ingv.it/TINItaly_1_1/wcs",
             "TINItaly_1_1:tinitaly_dem",
@@ -452,6 +470,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "Contains information licensed under the Open Government Licence \u2013 Canada."
         ),
         height_reference="Canadian Geodetic Vertical Datum of 2013 (CGVD2013)",
+        finest_spacing=1.0,
         url=wcs_1_1("https://datacube.services.geo.ca/ows/elevation", "dtm"),
         decode=decode_tiff,
         missing=(-32767.0,),
@@ -470,10 +489,10 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         areas=((7.77, 49.39, 10.24, 51.66),),
         attribution="HVBG - DGM1, dl-de/zero-2-0 (modified)",
         height_reference=_GERMAN_HEIGHTS,
+        finest_spacing=1.0,
         url=wcs_copies("https://inspire-hessen.de/raster/dgm1/ows", "he_dgm1", _HESSIAN_COPIES),
         copies=_HESSIAN_COPIES,
         crs=UTM_32,
-        data_spacing=1.0,
         # A copy between half a cell and a cell
         pixels_per_side=1,
         extent=(411_000.0, 5_471_000.0, 587_000.0, 5_724_000.0),
@@ -494,12 +513,12 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0 ({downloaded:%Y}, Daten geändert)"
         ),
         height_reference=_GERMAN_HEIGHTS,
+        finest_spacing=1.0,
         url=wcs_scaled(
             "https://owsproxy.lgl-bw.de/owsproxy/wcs/WCS_INSP_BW_Hoehe_Coverage_DGM1",
             "EL.ElevationGridCoverage",
         ),
         crs=UTM_32,
-        data_spacing=1.0,
         # It does not answer 2000 pixels a side in a minute
         pixels_per_side=1,
         # Measured: lines of zeros at N 5 300 000, 5 360 000 and 5 400 000
@@ -523,6 +542,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "© Commonwealth of Australia (Geoscience Australia) 2015, CC BY 4.0 (modified)"
         ),
         height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        finest_spacing=5.0,
         url=wcs(
             "https://services.ga.gov.au/gis/services/DEM_LiDAR_5m_2025/MapServer/WCSServer",
             "1",
@@ -530,7 +550,6 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             GDA94.authority_code(),
         ),
         crs=GDA94,
-        data_spacing=5.0,
         # Measured: the same zeros over the land without survey as over the sea
         missing=(0.0,),
     ),
@@ -559,6 +578,9 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "https://maps.gsi.go.jp/development/ichiran.html"
         ),
         height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        # The pixels of its best layer, about 1 m in Japan. The others have a height every 5 or 10 m
+        finest_spacing=tile_pixel(17),
+        narrows=True,
         url="https://cyberjapandata.gsi.go.jp/xyz/{}/{}/{}/{}.png".format,
         # Only the elevation tiles: asking the ones of the basic survey needs an application
         layers=(
@@ -584,6 +606,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "CC BY 4.0 (modified)"
         ),
         height_reference="EVRF2000 Austria height (EPSG:9274)",
+        finest_spacing=1.0,
         url=_austrian_file,
         files=_AUSTRIAN_FILES,
         crs=ETRS89_LAEA,
@@ -609,6 +632,8 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         areas=((5.95, 45.81, 10.50, 47.81),),
         attribution="©swisstopo",
         height_reference="Swiss national levelling (LN02)",
+        # The files read: there are others every 0.5 m
+        finest_spacing=2.0,
         items=stac_items(
             "https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swissalti3d/items"
         ),
@@ -639,6 +664,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "Right. All rights Reserved."
         ),
         height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        finest_spacing=1.0,
         url=lambda _column, _row: (
             "https://dmwproductionblob.blob.core.windows.net/cogs/lidar/wales_dtm_32bit_cog.tif"
         ),
@@ -661,6 +687,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         areas=((5.73, 49.44, 6.53, 50.19),),
         attribution=("Administration du cadastre et de la topographie - BD-L-Lidar 2024, CC0 1.0"),
         height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        finest_spacing=0.5,
         url=lambda _column, _row: (
             "https://download.data.public.lu/resources/"
             "bd-l-lidar2024-releve-3d-du-territoire-luxembourgeois/20241223-093912/"
@@ -688,6 +715,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "Creative Commons Attribution 4.0 International licence (modified)"
         ),
         height_reference="New Zealand Vertical Datum 2016 (NZVD2016)",
+        finest_spacing=1.0,
         url=_new_zealand_file,
         files=_NEW_ZEALAND_FILES,
         witness=_new_zealand_file(31, _NEW_ZEALAND_ROWS.index("BQ")),  # Wellington
@@ -720,6 +748,8 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "Program. (modified: resampled)"
         ),
         height_reference="NAVD 88 in the 48 contiguous states, varies in other areas",
+        finest_spacing=math.radians(1 / 10_800) * EARTH_RADIUS,
+        narrows=True,
         url=_american_file,
         witness=_american_file(-106, 39),  # Denver
         crs=NAD83,

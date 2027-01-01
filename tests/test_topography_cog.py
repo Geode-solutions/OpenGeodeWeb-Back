@@ -109,6 +109,8 @@ def test_the_heights_of_the_files_are_at_their_place(
     serving: Serving, service: OwnGrid, side: float
 ) -> None:
     server = serving(service, plane_of(service))
+    # Not finer than the heights of the United States
+    side = max(side, 600.0) if service.source == UNITED_STATES else side
     grid = fetch_heights(own_area(service, side), 50, [service.source])
 
     assert grid.source == service.source
@@ -130,8 +132,8 @@ def test_the_heights_of_the_files_are_at_their_place(
         pytest.param(service, cell, id=f"{service.source}-{cell}")
         for service in COG_SERVICES
         for cell in (5.0, 33.0, 140.0, 520.0, 1_100.0)
-        # Larger areas need more Swiss files than allowed
-        if service.source != SWITZERLAND or cell <= 33.0
+        # Larger areas need more Swiss files than allowed, and the American heights are every 8 m
+        if {SWITZERLAND: cell <= 33.0, UNITED_STATES: cell > 5.0}.get(service.source, True)
     ],
 )
 def test_the_smaller_copies_are_at_their_place(

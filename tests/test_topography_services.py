@@ -386,11 +386,11 @@ def test_canada_is_asked_by_blocks_of_pixels(answering: Answering) -> None:
     assert grid.heights == pytest.approx(ground(*cell_centres(grid)), abs=1e-3)
 
 
-@pytest.mark.parametrize(("side", "pixels"), [(200.0, 100), (50.0, 200)])
+@pytest.mark.parametrize(("side", "pixels"), [(200.0, 100), (78.0, 200)])
 def test_poland_gets_one_pixel_per_cell_larger_than_its_data(
     answering: Answering, side: float, pixels: int
 ) -> None:
-    # 100 cells of 2 m, then of 0.5 m, for heights every metre
+    # 100 cells of 2 m, then of 0.8 m, for heights every metre
     asked = answering(lambda url: placed(url, geotiff(slope(*grid_asked(url)[1:]))))
     fetch_heights(place_of("gugik_nmt", side, 100), 100, ["gugik_nmt"])
     assert [grid_asked(url)[1:] for url in asked] == [(pixels, pixels)]
@@ -719,6 +719,8 @@ def test_a_slope_of_another_crs_stays_linear(
 ) -> None:
     plane = plane_of(service)
     asked = answering(lambda url: own_grid_answer(url, plane))
+    # Not finer than the heights of Australia
+    side = max(side, 300.0) if service.source == AUSTRALIA else side
     grid = fetch_heights(own_area(service, side), 50, [service.source])
 
     assert len(asked) == 1
@@ -830,7 +832,9 @@ def test_hesse_answers_the_coarsest_copy_not_coarser_than_the_cells(
     grid = fetch_heights(own_area(service, 128 * cell, 128), 128, [HESSE])
     (url,) = asked
     assert dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))["COVERAGEID"] == coverage
-    assert grid.heights[5, 120] == pytest.approx(plane_at(service, grid, 5, 120), abs=1e-2)
+    # Fewer cells than asked when they would be smaller than the ones of Hesse
+    column = grid.heights.shape[1] - 8
+    assert grid.heights[5, column] == pytest.approx(plane_at(service, grid, 5, column), abs=1e-2)
 
 
 @pytest.mark.parametrize(("source", "spacing"), [(WURTTEMBERG, 1.0), (AUSTRALIA, 5.0)])

@@ -82,6 +82,13 @@ class Block:
         return min(self.rows, self.columns) <= 0
 
 
+def stretch_of(bounds_3857: Bounds) -> float:
+    """How many times longer than the ground Web Mercator is, at the centre of some bounds."""
+    _, y_min, _, y_max = bounds_3857
+    # The inverse of the cosine of the latitude
+    return math.cosh((y_min + y_max) / 2 / EARTH_RADIUS)
+
+
 def _size_of(step: int) -> float:
     return float(LARGEST_CELL / 2 ** (step / STEPS_PER_ZOOM))
 
@@ -106,10 +113,13 @@ class Cells:
         return self.bounds_of(self.whole)
 
     @property
+    def stretch(self) -> float:
+        return stretch_of(self.bounds_3857)
+
+    @property
     def spacing(self) -> float:
-        # Web Mercator stretches the ground by 1 / cos(latitude) = cosh(y / R)
-        centre_y = -(self.whole.top + self.whole.rows / 2) * self.size
-        return self.size / math.cosh(centre_y / EARTH_RADIUS)
+        """In metres on the ground."""
+        return self.size / self.stretch
 
     def widest(self, block: Block) -> float:
         """The largest ground metres between the centres of the cells of a block."""
@@ -142,14 +152,19 @@ def _mercator_y(latitude: float) -> float:
     return EARTH_RADIUS * math.asinh(math.tan(math.radians(latitude)))
 
 
-def cells_around(bounds_3857: Bounds, max_side: int) -> Cells:
+def cells_around(bounds_3857: Bounds, max_side: int, smallest: float = 0.0) -> Cells:
     """The cells of an area, about max_side on its longest side, of the nearest size there is.
 
+    Smaller ones than a size, in metres of Web Mercator, are not needed: the largest ones not above
+    it are then given. The area gets fewer of them, two on each side at least.
     The surface through their centres covers the area, and goes past it by less than a cell.
     """
     x_min, y_min, x_max, y_max = bounds_3857
     wanted = max(x_max - x_min, y_max - y_min) / max_side
     step = round(STEPS_PER_ZOOM * math.log2(LARGEST_CELL / wanted))
+    if smallest:
+        last = math.ceil(STEPS_PER_ZOOM * math.log2(LARGEST_CELL / smallest) - ROUNDING)
+        step = min(step, last)
     size = _size_of(step)
     left, right = math.floor(x_min / size - 0.5), math.ceil(x_max / size - 0.5)
     top, bottom = math.floor(-y_max / size - 0.5), math.ceil(-y_min / size - 0.5)

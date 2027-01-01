@@ -26,7 +26,7 @@ from opengeodeweb_back.basemap.basemap_tiles import (
     SSL_CONTEXT,
 )
 from opengeodeweb_back.basemap.topography_formats import NotHeightsError
-from opengeodeweb_back.basemap.topography_grid import cells_around
+from opengeodeweb_back.basemap.topography_grid import cells_around, stretch_of
 from opengeodeweb_back.basemap.topography_providers import NATIONAL_PROVIDERS
 from opengeodeweb_back.basemap.topography_services import Connection
 from opengeodeweb_back.basemap.topography_store import Found, kept_heights, today
@@ -71,6 +71,7 @@ class HeightGrid:
     height_reference: str
     licence: str  # its name, then its address
     spacing: float  # ground metres between points, at the centre latitude
+    finest_spacing: float  # the closest ones of the provider there
 
     @property
     def missing(self) -> float:
@@ -141,13 +142,29 @@ def download_range(url: str, start: int, length: int) -> bytes:
     return content
 
 
-def _providers_of(cells: Cells) -> list[Provider]:
-    return [provider for provider in NATIONAL_PROVIDERS if provider.can_answer(cells)]
+def cells_for(provider: Provider, bounds_3857: Bounds, max_side: int) -> Cells | None:
+    """The cells to ask a provider for an area, None when it cannot answer.
+
+    Not finer than its heights. On the side of its boxes, these larger cells may be too few inside
+    for a surface: the ones of max_side are then asked, rather than nothing.
+    """
+    stretch = stretch_of(bounds_3857)
+    finest = provider.finest_spacing_at(stretch) * stretch
+    for smallest in (finest, 0.0):
+        cells = cells_around(bounds_3857, max_side, smallest)
+        if provider.can_answer(cells):
+            return cells
+    return None
+
+
+def _providers_of(bounds_3857: Bounds, max_side: int) -> list[tuple[Provider, Cells]]:
+    asked = ((entry, cells_for(entry, bounds_3857, max_side)) for entry in NATIONAL_PROVIDERS)
+    return [(provider, cells) for provider, cells in asked if cells is not None]
 
 
 def possible_providers(bounds_3857: Bounds, max_side: int) -> list[Provider]:
-    """The providers fetch_heights may contact for the same grid, the preferred first."""
-    return _providers_of(cells_around(bounds_3857, max_side))
+    """The providers fetch_heights may contact for the same area, the preferred first."""
+    return [provider for provider, _ in _providers_of(bounds_3857, max_side)]
 
 
 def _is_complete(heights: Heights) -> bool:
@@ -177,14 +194,16 @@ def _failure_of(name: str) -> Iterator[None]:
 def _best_answer[Source](
     answers: Iterable[tuple[Source, Callable[[], Found]]], deadline: float
 ) -> tuple[Source, Found] | None:
-    """The first complete answer, else the one with the most heights, never a mix.
+    """The first complete answer, else the one with the largest part of its heights, never a mix.
+
+    A part and not a number: the providers do not all have the same cells.
 
     None when all answered without any height. Raises TopographyFailedError when none has any and
     one failed.
     """
     failure: TopographyFailedError | None = None
     best: tuple[Source, Found] | None = None
-    most = 0
+    most = 0.0
     for source, ask in answers:
         if time.monotonic() >= deadline:
             failure = failure or TopographyFailedError("The services are too slow")
@@ -196,7 +215,7 @@ def _best_answer[Source](
             continue
         if _is_complete(answered.heights):
             return source, answered
-        found = int(np.count_nonzero(~np.isnan(answered.heights)))
+        found = float(np.mean(~np.isnan(answered.heights)))
         if found > most:
             best, most = (source, answered), found
     if best is None and failure is not None:
@@ -236,6 +255,7 @@ def _provider_heights(provider: Provider, cells: Cells, connection: Connection) 
 def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) -> HeightGrid:
     """The ground heights of an area, about max_side cells on its longest side.
 
+    Fewer where the provider has no heights that close to each other: none are made up between them.
     The area needs a width and a height. Only the offered providers named in sources are
     contacted, for the heights not kept on the computer yet.
     From the first provider having them, except in small holes, else from the one having the
@@ -243,13 +263,12 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) 
     Raises TopographyFailedError when a provider failed and no other has heights, and
     NoTopographyError when none has any.
     """
-    cells = cells_around(bounds_3857, max_side)
     deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
     connection = Connection(download, download_range, deadline)
     best = _best_answer(
         (
-            (provider, functools.partial(_provider_heights, provider, cells, connection))
-            for provider in _providers_of(cells)
+            ((provider, cells), functools.partial(_provider_heights, provider, cells, connection))
+            for provider, cells in _providers_of(bounds_3857, max_side)
             if provider.source in sources
         ),
         deadline,
@@ -257,7 +276,7 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) 
     if best is None:
         msg = "No height in this area from the chosen sources"
         raise NoTopographyError(msg)
-    provider, found = best
+    (provider, cells), found = best
     return HeightGrid(
         bounds_3857=cells.bounds_3857,
         heights=found.heights,
@@ -267,4 +286,5 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) 
         height_reference=provider.height_reference,
         licence=provider.licence,
         spacing=cells.spacing,
+        finest_spacing=provider.finest_spacing_at(cells.stretch),
     )

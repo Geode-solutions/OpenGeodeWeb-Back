@@ -17,6 +17,7 @@ from opengeodeweb_back.basemap import (
     basemap_providers,
     basemap_tiles,
     topography_about,
+    topography_grid,
     topography_mesh,
     topography_sources,
 )
@@ -192,11 +193,10 @@ def topography_providers(
 ) -> schemas.TopographyProvidersResponse:
     crs = _crs(params.crs)
     try:
-        providers = topography_sources.possible_providers(
-            _topography_area(params, crs), params.max_side
-        )
+        area = _topography_area(params, crs)
     except basemap_mesh.OutsideProjectionError as error:
         flask.abort(400, str(error))
+    stretch = topography_grid.stretch_of(area)
     listed = [
         {
             "id": provider.source,
@@ -207,8 +207,9 @@ def topography_providers(
             "licence": provider.licence,
             "exportable": provider.exportable,
             "equivalent_protection": provider.equivalent_protection,
+            "finest_spacing": provider.finest_spacing_at(stretch),
         }
-        for provider in providers
+        for provider in topography_sources.possible_providers(area, params.max_side)
     ]
     return schemas.TopographyProvidersResponse.from_dict({"providers": listed})
 
@@ -234,6 +235,7 @@ def topography(params: schemas.Topography) -> schemas.TopographyResponse:
         "missing": grid.missing,
         "height_reference": grid.height_reference,
         "spacing": grid.spacing,
+        "finest_spacing": grid.finest_spacing,
     }
     response = utils_functions.generate_files_from_object(surface)
     _save_topography(response["id"], about)

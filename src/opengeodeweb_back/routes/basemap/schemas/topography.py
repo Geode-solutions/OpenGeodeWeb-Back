@@ -55,7 +55,9 @@ class Topography(DataClassJsonMixin):
     """
     max_side: int | None = None
     """About the number of heights on the longest side of the area, give or take about a fifth:
-    the heights are on a fixed grid, whose nearest spacing is taken.
+    the heights are on a fixed grid, whose nearest spacing is taken. A small area gets fewer
+    of them, down to two on each side: none are asked closer to each other than
+    finest_spacing, as the provider has no others.
     """
 
 
@@ -69,6 +71,11 @@ class TopographyResponse(DataClassJsonMixin):
     attribution: str
     """Credits of the heights, as plain text. They must stay visible with the surface."""
 
+    finest_spacing: float
+    """Distance on the ground between the closest heights this provider has, in metres, at the
+    centre of the area. Once spacing is not above it, this provider has nothing finer for a
+    part of the area.
+    """
     geode_id: GeodeId
     """Identifier of the surface in its native file."""
 

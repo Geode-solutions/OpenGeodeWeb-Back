@@ -70,6 +70,10 @@ class TopographyProvider(DataClassJsonMixin):
     """Whether the licence allows the heights in a saved, shared or exported project and in
     screenshots, with the credit.
     """
+    finest_spacing: float
+    """Distance on the ground between the closest heights it has, in metres, at the centre of
+    the area. None are asked closer to each other.
+    """
     host: str
     """Server asked for the heights, which may not belong to the provider."""
 

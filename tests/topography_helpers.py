@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # Standard library imports
+import dataclasses
 import math
 import shutil
 import struct
@@ -18,6 +19,7 @@ import numpy.typing as npt
 # Local application imports
 from opengeodeweb_back.basemap import (
     topography_providers,
+    topography_services,
     topography_sources,
 )
 from opengeodeweb_back.basemap.basemap_files import cache_folder
@@ -108,6 +110,21 @@ def cell_centres(grid: topography_sources.HeightGrid) -> tuple[Heights, Heights]
     xs = x_min + (np.arange(columns) + 0.5) * (x_max - x_min) / columns
     ys = y_max - (np.arange(rows) + 0.5) * (y_max - y_min) / rows
     return xs, ys
+
+
+def second_provider() -> topography_services.CellsProvider:
+    """Asked as the IGN, anywhere in the world."""
+    ign = topography_providers.NATIONAL_PROVIDERS[0]
+    assert isinstance(ign, topography_services.CellsProvider)
+    return dataclasses.replace(
+        ign,
+        source=SECOND,
+        name="Second",
+        areas=((-180.0, -90.0, 180.0, 90.0),),
+        attribution="Second credit",
+        height_reference="Second reference",
+        url=lambda *asked: ign.url(*asked).replace(IGN_HOST, SECOND_HOST),
+    )
 
 
 @dataclass

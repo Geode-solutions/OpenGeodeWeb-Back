@@ -131,6 +131,11 @@
                   "equivalent_protection": {
                     "type": "boolean",
                     "description": "Whether personal data is protected there as in the European Union: a country of the EU or the EEA, or an adequacy decision covering this provider."
+                  },
+                  "finest_spacing": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "Distance on the ground between the closest heights it has, in metres, at the centre of the area. None are asked closer to each other."
                   }
                 },
                 "required": [
@@ -141,7 +146,8 @@
                   "host",
                   "licence",
                   "exportable",
-                  "equivalent_protection"
+                  "equivalent_protection",
+                  "finest_spacing"
                 ],
                 "additionalProperties": false
               }
@@ -270,7 +276,7 @@
               1024
             ],
             "default": 512,
-            "description": "About the number of heights on the longest side of the area, give or take about a fifth: the heights are on a fixed grid, whose nearest spacing is taken."
+            "description": "About the number of heights on the longest side of the area, give or take about a fifth: the heights are on a fixed grid, whose nearest spacing is taken. A small area gets fewer of them, down to two on each side: none are asked closer to each other than finest_spacing, as the provider has no others."
           },
           "sources": {
             "type": "array",
@@ -448,6 +454,11 @@
             "spacing": {
               "type": "number",
               "description": "Distance on the ground between two heights of the surface, in metres, at the centre of the area."
+            },
+            "finest_spacing": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Distance on the ground between the closest heights this provider has, in metres, at the centre of the area. Once spacing is not above it, this provider has nothing finer for a part of the area."
             }
           },
           "required": [
@@ -463,7 +474,8 @@
             "licence",
             "missing",
             "height_reference",
-            "spacing"
+            "spacing",
+            "finest_spacing"
           ],
           "additionalProperties": false
         }

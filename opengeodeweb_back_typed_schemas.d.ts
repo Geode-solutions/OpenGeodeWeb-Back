@@ -67,6 +67,11 @@ export interface TopographyProvider {
      * screenshots, with the credit.
      */
     exportable:            boolean;
+    /**
+     * Distance on the ground between the closest heights it has, in metres, at the centre of
+     * the area. None are asked closer to each other.
+     */
+    finest_spacing:        number;
     host:                  string; // Server asked for the heights, which may not belong to the provider.
     id:                    string; // Identifier to give in the sources of the topography route.
     licence:               string; // Name of the licence of the heights, then the address of its text.
@@ -118,7 +123,9 @@ export interface BasemapTopographyParams {
     margin?:   boolean;
     /**
      * About the number of heights on the longest side of the area, give or take about a fifth:
-     * the heights are on a fixed grid, whose nearest spacing is taken.
+     * the heights are on a fixed grid, whose nearest spacing is taken. A small area gets fewer
+     * of them, down to two on each side: none are asked closer to each other than
+     * finest_spacing, as the provider has no others.
      */
     max_side?: number;
     /**
@@ -149,6 +156,12 @@ export interface BasemapTopographyResponse {
     binary_light_viewable?: string; // Light file to draw at once in the browser, in base64.
     crs?:                   CRS; // The CRS of the surface.
     default_crs?:           DefaultCRS; // The coordinate system to display the surface in.
+    /**
+     * Distance on the ground between the closest heights this provider has, in metres, at the
+     * centre of the area. Once spacing is not above it, this provider has nothing finer for a
+     * part of the area.
+     */
+    finest_spacing:         number;
     geode_id:               GeodeId; // Identifier of the surface in its native file.
     geode_object_type:      GeodeObjectType; // Type of the created object: a triangulated surface.
     height_reference:       string; // What the heights are measured from.

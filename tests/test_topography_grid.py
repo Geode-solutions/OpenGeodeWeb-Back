@@ -64,8 +64,8 @@ pytestmark = pytest.mark.usefixtures("every_height_provider_offered")
         # Lower than a cell
         (10_000.0, 1.0),
         (10_000.0, 3_340.0),
-        # A few metres
-        (4.0, 3.0),
+        # Cells a little larger than the finest heights
+        (2_000.0, 1_500.0),
     ],
 )
 def test_grid_covers_the_area(

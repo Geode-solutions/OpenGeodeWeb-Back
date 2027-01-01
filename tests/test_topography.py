@@ -70,6 +70,7 @@ def height_grid(heights: list[list[float]]) -> HeightGrid:
         licence=LICENCE,
         height_reference=REFERENCE,
         spacing=695.5,
+        finest_spacing=1.0,
     )
 
 
@@ -133,7 +134,7 @@ def test_surface_in_web_mercator() -> None:
 def test_surface_outside_the_project_crs() -> None:
     utm = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "32631", "WGS 84 / UTM zone 31N")
     half = basemap_tiles.HALF_WORLD
-    world = HeightGrid((-half, -half, half, half), np.zeros((32, 32)), "", "", "", "", "", 1.0)
+    world = HeightGrid((-half, -half, half, half), np.zeros((32, 32)), "", "", "", "", "", 1.0, 1.0)
     with pytest.raises(basemap_mesh.OutsideProjectionError):
         build_topography(world, utm)
 
@@ -227,6 +228,7 @@ def test_topography_route(client: FlaskClient, heights: FakeHeights) -> None:
         "missing": 0.0,
         "height_reference": REFERENCE,
         "spacing": 695.5,
+        "finest_spacing": 1.0,
     }
     assert body.items() >= about.items()
     with client.application.app_context():
@@ -525,6 +527,20 @@ def test_providers_route_lists_them_in_order_without_any_request(
         ("IGN (Géoplateforme)", "data.geopf.fr"),
         ("Rijkswaterstaat, through PDOK", "service.pdok.nl"),
     ]
+    assert [provider["finest_spacing"] for provider in providers] == [1.0, 0.5, 1.0, 1.0]
+
+
+@pytest.mark.parametrize(
+    ("south", "expected"),
+    [pytest.param(25.0, 9.33, id="Florida"), pytest.param(64.0, 4.48, id="Alaska")],
+)
+def test_the_finest_spacing_of_a_grid_in_degrees_is_the_one_of_the_area(
+    client: FlaskClient, south: float, expected: float
+) -> None:
+    west = -81.0 if south < 50 else -150.0
+    response = ask_providers(client, (west, south, west + 0.1, south + 0.3), margin=False)
+    (american,) = response.get_json()["providers"]
+    assert american["finest_spacing"] == pytest.approx(expected, abs=0.02)
 
 
 @pytest.mark.usefixtures("every_height_provider_offered")
