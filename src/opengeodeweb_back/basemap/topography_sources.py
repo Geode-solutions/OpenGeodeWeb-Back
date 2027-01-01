@@ -258,7 +258,7 @@ def _is_complete(heights: Heights) -> bool:
 
 @contextlib.contextmanager
 def _failure_of(name: str) -> Iterator[None]:
-    """Raises TopographyFailedError, naming who failed, for any failed download."""
+    """Raises TopographyFailedError, naming who failed, for any failed download or wrong answer."""
     try:
         yield
     except urllib.error.HTTPError as error:
@@ -269,6 +269,11 @@ def _failure_of(name: str) -> Iterator[None]:
         msg = f"{name} failed (not a height grid)"
         raise TopographyFailedError(msg) from error
     except DOWNLOAD_ERRORS as error:  # TimeoutError included, past the deadline too
+        msg = f"{name} failed ({type(error).__name__})"
+        raise TopographyFailedError(msg) from error
+    except Exception as error:
+        # An answer nobody thought of, or an error of ours: the next provider may still answer
+        logger.exception("Unexpected error")
         msg = f"{name} failed ({type(error).__name__})"
         raise TopographyFailedError(msg) from error
 

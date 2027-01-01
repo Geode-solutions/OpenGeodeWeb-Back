@@ -578,6 +578,34 @@ def test_a_body_cut_short_is_a_failed_connection() -> None:
         download(address, 100, IN_TIME)
 
 
+@pytest.mark.usefixtures("unexpected_errors_handled")
+def test_after_an_unexpected_error_the_next_is_used(
+    servers: FakeServers, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    servers.second = flat(20.0)
+    # A chunk of a negative size
+    with range_server([], 200, {"Transfer-Encoding": "chunked"}, b"-5\r\nbody\r\n") as address:
+
+        def get(url: str) -> bytes:
+            return download(address, 100, IN_TIME) if IGN_HOST in url else servers.get(url)
+
+        monkeypatch.setattr(topography_sources, "download", downloading(get))
+        grid = fetch_either(CHAMONIX, 100)
+    assert (grid.source, grid.failed_sources) == (SECOND, (IGN,))
+    # With the place of the error, which may be ours
+    (unexpected, told) = caplog.records
+    assert unexpected.exc_info is not None
+    assert unexpected.exc_info[0] is ValueError
+    assert told.getMessage() == "IGN RGE ALTI failed (ValueError)"
+
+
+@pytest.mark.usefixtures("unexpected_errors_handled")
+def test_an_unexpected_error_alone_is_a_failure(servers: FakeServers) -> None:
+    servers.ign = servers.second = ZeroDivisionError()
+    with pytest.raises(TopographyFailedError, match="Second failed \\(ZeroDivisionError\\)"):
+        fetch_either(CHAMONIX, 100)
+
+
 def test_the_body_of_a_redirect_is_not_read() -> None:
     received: list[Message] = []
     headers = {"Location": "/file.tif"}

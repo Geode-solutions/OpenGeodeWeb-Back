@@ -436,6 +436,24 @@ def every_height_provider_offered(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def unexpected_errors_handled() -> None:
+    """For the tests where a provider fails in an unexpected way: the others raise its error."""
+
+
+@pytest.fixture(autouse=True)
+def unexpected_errors_raised(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An assertion of a fake server is not taken for a provider that fails."""
+
+    def unhandled(*_args: object) -> None:
+        raise  # noqa: PLE0704
+
+    if "unexpected_errors_handled" not in request.fixturenames:
+        monkeypatch.setattr(topography_sources.logger, "exception", unhandled)
+
+
+@pytest.fixture
 def servers(monkeypatch: pytest.MonkeyPatch) -> FakeServers:
     """The second provider covers the world, and comes after all the others."""
     providers = (*topography_providers.NATIONAL_PROVIDERS, second_provider())
