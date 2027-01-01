@@ -96,6 +96,9 @@ GRID_MARGIN_PIXELS = 2
 MAX_SHIFT = 0.1
 # Times the pixels asked. Hesse answers finer ones, the others the very ones asked
 MAX_COARSENING = 1.5
+# As a part of the pixels of our table, how different the ones of a file may be: the copy to read is
+# chosen with the table. The real ones are the same but for rounding
+SAME_PIXEL = 0.001
 # Of one layer. A few at once: more than for blocks, as they are small files or parts of files
 MAX_TILES = 64
 TILE_WORKERS = 8
@@ -870,7 +873,7 @@ class FilesProvider(Provider, ABC):
         shifts = [abs(found - side) for found, side in zip(cog.bounds, expected, strict=True)]
         if (
             max(shifts) > MAX_SHIFT * self.pixel
-            or max(cog.pixel) > MAX_COARSENING * self.pixel
+            or any(abs(side - self.pixel) > SAME_PIXEL * self.pixel for side in cog.pixel)
             or cog.crs_code not in (None, self.crs.code)
         ):
             raise NotHeightsError

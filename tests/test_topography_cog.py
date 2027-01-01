@@ -575,6 +575,11 @@ HUGE = (1 << 31) - 1
         pytest.param(damaged(corner=(-105.0, 40.0)), id="elsewhere"),
         pytest.param(damaged(corner=(-106.0, 40.0)), id="six pixels away"),
         pytest.param(damaged(pixel=1 / 3_600, columns=3_604, rows=3_604), id="coarser"),
+        # The same bounds
+        pytest.param(
+            damaged(pixel=10_812 / 8_650 / 10_800, columns=8_650, rows=8_650), id="a little coarser"
+        ),
+        pytest.param(damaged(pixel=0.5 / 10_800, columns=21_624, rows=21_624), id="finer"),
         pytest.param(damaged(epsg=32613), id="another CRS"),
         pytest.param(
             damaged(changed={34735: ("H", [1, 1, 0, 1, 1025, 0, 1, 2])}), id="pixels as points"
