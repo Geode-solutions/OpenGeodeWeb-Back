@@ -16,7 +16,12 @@ from typing import TYPE_CHECKING, Literal, override
 import numpy as np
 
 # Local application imports
-from opengeodeweb_back.basemap.basemap_tiles import HALF_WORLD, TileRange, download_pool
+from opengeodeweb_back.basemap.basemap_tiles import (
+    DOWNLOAD_ERRORS,
+    HALF_WORLD,
+    TileRange,
+    download_pool,
+)
 from opengeodeweb_back.basemap.topography_cog import Cog, Copies, Part
 from opengeodeweb_back.basemap.topography_formats import (
     GSI_TILE_PIXELS,
@@ -423,7 +428,18 @@ class _Server:
         self.refusal: urllib.error.HTTPError | None = None
 
     def ask(self, get: Callable[[], bytes]) -> bytes | None:
-        """What it answers, None when it does not have it."""
+        """What it answers, None when it does not have it.
+
+        A failed connection is tried again once: one of many would lose the whole surface.
+        """
+        try:
+            return self._ask_once(get)
+        except urllib.error.HTTPError:
+            raise
+        except DOWNLOAD_ERRORS:
+            return self._ask_once(get)
+
+    def _ask_once(self, get: Callable[[], bytes]) -> bytes | None:
         if self.refusal is not None:
             raise self.refusal
         if time.monotonic() >= self._deadline:
@@ -501,7 +517,9 @@ class TileProvider(Provider):
         for (x, y), heights in zip(places, connection.all(tile, urls, TILE_WORKERS), strict=True):
             if heights is not None:
                 top, left = (y - tiles.y_min) * side, (x - tiles.x_min) * side
-                mosaic[top : top + side, left : left + side] = heights
+                mosaic[top : top + side, left : left + side] = without_missing(
+                    heights, self.missing
+                )
         xs, ys = centres
         # In pixels from the north-west corner of the mosaic, whole numbers at their centres
         columns = (xs + HALF_WORLD) / _tile_pixel(tiles.z) - 0.5 - tiles.x_min * side
@@ -542,9 +560,10 @@ class FilesProvider(Provider, ABC):
     pixel: float
     overlap: float = 0.0
     copies: Copies = Copies.MEANS
-    # Whether files are missing where there is no height. Without one of the others, its address
-    # has changed: this is a failure
-    lacks_files: bool = True
+    # A file known to exist, for a service whose files are missing where there is no height. When
+    # all the ones asked are missing, it tells whether the addresses have changed. None when only
+    # files known to exist are asked: one missing is then a failure
+    witness: str | None = None
 
     @abstractmethod
     def _addresses(
@@ -614,7 +633,7 @@ class FilesProvider(Provider, ABC):
             if body is not None:
                 return body
             # Only at its start: a file does not go away while it is read
-            raise _MissingFileError if self.lacks_files and not start else NotHeightsError
+            raise _MissingFileError if self.witness and not start else NotHeightsError
 
         def opened(asked: tuple[_Place, str]) -> _OpenFile | None:
             place, url = asked
@@ -624,6 +643,7 @@ class FilesProvider(Provider, ABC):
             try:
                 cog = Cog(partial(read, url), self.copies)
             except _MissingFileError:
+                missing.append(place)
                 return None
             self._check(cog, place)
             (left, bottom), (right, top) = centres[held].min(axis=0), centres[held].max(axis=0)
@@ -631,10 +651,21 @@ class FilesProvider(Provider, ABC):
 
         heights = np.full(len(centres), np.nan)
         addresses = self._addresses(self._places(cells), server, connection)
+        missing: list[_Place] = []
         if addresses:
-            files = connection.all(opened, list(addresses.items()), TILE_WORKERS)
-            self._fill(heights, centres, [file for file in files if file], read, connection)
+            asked = connection.all(opened, list(addresses.items()), TILE_WORKERS)
+            files = [file for file in asked if file]
+            if missing and not files:
+                self._check_witness(server, connection)
+            self._fill(heights, centres, files, read, connection)
         return heights.reshape(covered.rows, covered.columns)
+
+    def _check_witness(self, server: _Server, connection: Connection) -> None:
+        """Raises NotHeightsError when even a file known to exist is missing."""
+        if self.witness is not None:
+            first_byte = partial(connection.get_range, self.witness, 0, 1)
+            if connection.all(server.ask, [first_byte], 1) == [None]:
+                raise NotHeightsError
 
     def _fill(
         self,
@@ -675,8 +706,9 @@ class NamedFilesProvider(FilesProvider):
     """A service whose files are named by their place."""
 
     url: Callable[[int, int], str]  # of a column and a row
-    # How many columns and rows there are, None when the server says it by lacking files
-    count: tuple[int, int] | None = None
+    # The places of the files that may exist, all of them when there is no witness. None to ask
+    # any place
+    files: frozenset[tuple[int, int]] | None = None
 
     @property
     @override
@@ -688,10 +720,7 @@ class NamedFilesProvider(FilesProvider):
         self, places: list[_Place], server: _Server, connection: Connection
     ) -> dict[_Place, str]:
         return {
-            place: self.url(*place)
-            for place in places
-            if self.count is None
-            or all(0 <= index < most for index, most in zip(place, self.count, strict=True))
+            place: self.url(*place) for place in places if self.files is None or place in self.files
         }
 
 
@@ -714,11 +743,15 @@ class ListedFilesProvider(FilesProvider):
         self, places: list[_Place], server: _Server, connection: Connection
     ) -> dict[_Place, str]:
         names: dict[_Place, str] = {}
-        for name in self._names(places, server, connection):
+        listed = list(self._names(places, server, connection))
+        for name in listed:
             found = self.item.fullmatch(name)
             if found is not None:
                 place = int(found[1]), int(found[2])
                 names[place] = max(name, names.get(place, name))
+        # The files have other names now
+        if listed and not names:
+            raise NotHeightsError
         return {place: self.url(names[place]) for place in places if place in names}
 
     def _names(

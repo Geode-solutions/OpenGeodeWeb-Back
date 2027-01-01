@@ -3,7 +3,9 @@ from __future__ import annotations
 # Standard library imports
 import contextlib
 import functools
+import http.client
 import logging
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -43,6 +45,10 @@ logger = logging.getLogger(__name__)
 # Missing cells a complete answer may have inside the area, as a part of them: small holes come
 # from buildings, ponds and the joins of map sheets
 MAX_MISSING_CELLS = 0.01
+
+
+# The first and the last byte of an answer, and the size of the file or a star
+CONTENT_RANGE = re.compile(r"bytes (\d{1,18})-(\d{1,18})/(\d{1,18}|\*)", re.ASCII)
 
 
 class TopographyFailedError(Exception):
@@ -112,16 +118,26 @@ def download(url: str) -> bytes:
 def download_range(url: str, start: int, length: int) -> bytes:
     """Some bytes of a file, fewer at its end.
 
-    Raises NotHeightsError, without reading the answer, when it is not that part of the file.
+    Raises NotHeightsError, without reading the answer, when it is not that part of the file, and
+    IncompleteRead when the answer is cut short.
     """
-    opener = _opener(("Range", f"bytes={start}-{start + length - 1}"))
+    last = start + length - 1
+    opener = _opener(("Range", f"bytes={start}-{last}"))
     with opener.open(url, timeout=FETCH_TIMEOUT_SECONDS) as response:
-        part = response.headers.get("Content-Range", "")
-        if response.status != HTTPStatus.PARTIAL_CONTENT or not part.startswith(f"bytes {start}-"):
+        part = CONTENT_RANGE.fullmatch(response.headers.get("Content-Range", ""))
+        if response.status != HTTPStatus.PARTIAL_CONTENT or part is None:
             raise NotHeightsError
-        content: bytes = response.read(length + 1)
-    if len(content) > length:
+        end = int(part[2])
+        # Shorter at the end of the file only
+        whole = end == last or (start <= end < last and part[3] == str(end + 1))
+        if int(part[1]) != start or not whole:
+            raise NotHeightsError
+        expected = end - start + 1
+        content: bytes = response.read(expected + 1)
+    if len(content) > expected:
         raise NotHeightsError
+    if len(content) < expected:
+        raise http.client.IncompleteRead(content, expected - len(content))
     return content
 
 

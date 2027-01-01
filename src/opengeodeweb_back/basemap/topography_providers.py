@@ -56,6 +56,23 @@ HEIGHT_REFERENCE_UNKNOWN = "Not stated by the provider"
 _GERMAN_HEIGHTS = "German main height network (DHHN2016)"
 
 
+# The 55 files of each delivery, as columns of each row, from the list of the provider:
+# https://data.bev.gv.at/geonetwork/srv/atom/describe/service?uuid=208cff7a-c8aa-42fe-bf4f-2b8156e37528
+_AUSTRIAN_FILES = frozenset(
+    (column, row)
+    for row, columns in {
+        51: range(93, 94),
+        52: range(86, 96),
+        53: range(85, 97),
+        54: range(85, 97),
+        55: range(90, 98),
+        56: range(90, 97),
+        57: range(92, 97),
+    }.items()
+    for column in columns
+)
+
+
 def _austrian_file(column: int, row: int) -> str:
     """Named by its south-west corner."""
     return (
@@ -78,6 +95,12 @@ _NEW_ZEALAND_ROWS = tuple(
             *(f"C{letter}" for letter in "ABCDEFGHJK"),
         ]
     )
+)
+
+
+# Any sheet: the ones without land are missing
+_NEW_ZEALAND_FILES = frozenset(
+    (column, row) for column in range(100) for row in range(len(_NEW_ZEALAND_ROWS))
 )
 
 
@@ -545,6 +568,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         ),
         height_reference="EVRF2000 Austria height (EPSG:9274)",
         url=_austrian_file,
+        files=_AUSTRIAN_FILES,
         crs=ETRS89_LAEA,
         corner=(0.0, 0.0),
         size=(50_000.0, 50_000.0),
@@ -573,7 +597,6 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         ),
         item=re.compile(r"swissalti3d_\d{4}_(\d{4})-(\d{4})", re.ASCII),
         url=_swiss_file,
-        lacks_files=False,  # the list only has the ones there are
         crs=LV95,
         corner=(0.0, 0.0),
         size=(1_000.0, 1_000.0),
@@ -601,8 +624,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         url=lambda _column, _row: (
             "https://dmwproductionblob.blob.core.windows.net/cogs/lidar/wales_dtm_32bit_cog.tif"
         ),
-        count=(1, 1),
-        lacks_files=False,
+        files=frozenset({(0, 0)}),
         crs=BRITISH_GRID,
         corner=(164_993.0, 164_000.0),
         size=(191_007.0, 233_000.0),
@@ -616,8 +638,8 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         country="LU",
         equivalent_protection=True,
         licence="CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
-        status="verified",
-        exportable=True,
+        # Verified in the document of the product, but its page on the portal could not be read
+        status="to_check",
         areas=((5.73, 49.44, 6.53, 50.19),),
         attribution=("Administration du cadastre et de la topographie - BD-L-Lidar 2024, CC0 1.0"),
         height_reference=HEIGHT_REFERENCE_UNKNOWN,
@@ -626,8 +648,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "bd-l-lidar2024-releve-3d-du-territoire-luxembourgeois/20241223-093912/"
             "MNT_Lidar2024.tif"
         ),
-        count=(1, 1),
-        lacks_files=False,
+        files=frozenset({(0, 0)}),
         crs=LUREF,
         corner=(48_880.5, 56_965.5),
         size=(57_308.5, 81_843.5),
@@ -645,12 +666,13 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         exportable=True,
         areas=((166.96, -47.24, 178.86, -34.02),),
         attribution=(
-            "Sourced from LINZ. CC BY 4.0 (modified), https://www.linz.govt.nz/products-services/"
-            "data/licensing-and-using-data/attributing-elevation-or-aerial-imagery-data"
+            "Sourced from the LINZ Data Service and licensed by LINZ, for re-use under the "
+            "Creative Commons Attribution 4.0 International licence (modified)"
         ),
         height_reference="New Zealand Vertical Datum 2016 (NZVD2016)",
         url=_new_zealand_file,
-        count=(100, len(_NEW_ZEALAND_ROWS)),
+        files=_NEW_ZEALAND_FILES,
+        witness=_new_zealand_file(31, _NEW_ZEALAND_ROWS.index("BQ")),  # Wellington
         crs=NZTM,
         corner=(988_000.0, 4_722_000.0),
         size=(24_000.0, 36_000.0),
@@ -681,6 +703,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         ),
         height_reference="NAVD 88 in the 48 contiguous states, varies in other areas",
         url=_american_file,
+        witness=_american_file(-106, 39),  # Denver
         crs=NAD83,
         corner=(0.0, 0.0),
         size=(1.0, 1.0),

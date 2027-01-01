@@ -174,6 +174,9 @@ def decode_stac_items(body: bytes) -> tuple[list[str], str | None]:
         following = [str(link["href"]) for link in links if link.get("rel") == "next"]
     except (AttributeError, KeyError, RecursionError, TypeError, ValueError) as error:
         raise NotHeightsError from error
+    # An address is written in ASCII: any other character cannot be sent
+    if not all(map(str.isascii, following)):
+        raise NotHeightsError
     return names, following[0] if following else None
 
 
@@ -203,7 +206,10 @@ def decode_arcgrid(body: bytes, rows: int, columns: int) -> tuple[Heights, Bound
         y_min, y_max = _arcgrid_axis(header, "y", rows)
     except (KeyError, ValueError) as error:
         raise NotHeightsError from error
+    bounds = (x_min, y_min, x_max, y_max)
     if size != (rows, columns) or heights.size != rows * columns:
         raise NotHeightsError
+    if not all(map(math.isfinite, bounds)):
+        raise NotHeightsError
     heights[heights == no_data] = np.nan
-    return heights.reshape(rows, columns), (x_min, y_min, x_max, y_max)
+    return heights.reshape(rows, columns), bounds

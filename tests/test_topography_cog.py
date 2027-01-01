@@ -5,7 +5,10 @@ import contextlib
 import dataclasses
 import json
 import math
+import threading
 import time
+import urllib.error
+from collections import Counter
 from typing import TYPE_CHECKING, Literal
 
 # Third party imports
@@ -54,6 +57,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tests.topography_helpers import Bounds, Ground, OwnGrid
+
+# The reading is tested whatever the licence of each entry
+pytestmark = pytest.mark.usefixtures("every_height_provider_offered")
 
 each_service = pytest.mark.parametrize("service", COG_SERVICES, ids=lambda service: service.source)
 # Of a range: what is read of a file at once
@@ -201,7 +207,7 @@ def test_a_missing_file_is_a_gap(serving: Serving) -> None:
     assert not missing[:, 32:].any()
 
 
-@pytest.mark.parametrize("source", [SWITZERLAND, WALES, LUXEMBOURG])
+@pytest.mark.parametrize("source", [AUSTRIA, SWITZERLAND, WALES, LUXEMBOURG])
 def test_a_file_known_to_exist_is_not_a_gap(serving: Serving, source: str) -> None:
     server = serving(cog_service(source), flat(1.0))
     server.change = lambda _url, _file: None
@@ -209,11 +215,58 @@ def test_a_file_known_to_exist_is_not_a_gap(serving: Serving, source: str) -> No
         fetch_heights(own_area(cog_service(source)), 64, [source])
 
 
-def test_only_missing_files_are_no_height(serving: Serving) -> None:
+def test_one_missing_austrian_file_is_a_failure(serving: Serving) -> None:
+    # Across the corner of four files
     server = serving(cog_service(AUSTRIA), flat(1.0))
-    server.change = lambda _url, _file: None
+    server.change = lambda url, file: None if url.endswith("N2600000E4450000.tif") else file
+    with pytest.raises(TopographyFailedError):
+        fetch_heights(area_at(12.349192, 46.937986, 3_000.0), 64, [AUSTRIA])
+
+
+def test_no_austrian_file_is_asked_where_there_is_none(serving: Serving) -> None:
+    # In Bavaria, in the box of the provider
+    server = serving(cog_service(AUSTRIA), flat(1.0))
     with pytest.raises(NoTopographyError):
-        fetch_heights(own_area(cog_service(AUSTRIA)), 64, [AUSTRIA])
+        fetch_heights(area_at(11.6, 48.6, 4_000.0), 64, [AUSTRIA])
+    assert server.asked == []
+
+
+WITNESSES = [(NEW_ZEALAND, "BQ31.tiff"), (UNITED_STATES, "USGS_13_n40w106.tif")]
+
+
+@pytest.mark.parametrize(("source", "witness"), WITNESSES)
+def test_missing_files_are_the_sea_while_others_exist(
+    serving: Serving, source: str, witness: str
+) -> None:
+    server = serving(cog_service(source), flat(1.0))
+    server.change = lambda url, file: file if url.endswith(witness) else None
+    places = {NEW_ZEALAND: (172.5, -42.0), UNITED_STATES: (-70.0, 30.0)}
+    with pytest.raises(NoTopographyError):
+        fetch_heights(area_at(*places[source], 4_000.0), 64, [source])
+    # Only the start of it
+    assert [length for url, _, length in server.asked if url.endswith(witness)] == [1]
+
+
+@pytest.mark.parametrize(("source", "witness"), WITNESSES)
+def test_missing_files_are_a_failure_when_they_all_are(
+    serving: Serving, source: str, witness: str
+) -> None:
+    server = serving(cog_service(source), flat(1.0))
+    server.change = lambda _url, _file: None
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(own_area(cog_service(source)), 64, [source])
+    assert any(url.endswith(witness) for url, _, _ in server.asked)
+
+
+def test_heights_of_a_file_above_any_ground_are_gaps(serving: Serving) -> None:
+    service = cog_service(AUSTRIA)
+    middle, _ = converted(service, *around(*service.place, 0.0, 0.0)[:2])
+    serving(
+        service, lambda xs, ys: np.where(xs < middle, 9_001.0, 8_849.0) + np.zeros((ys.size, 1))
+    )
+    heights = fetch_heights(own_area(service), 50, [AUSTRIA]).heights
+    assert np.isnan(heights[:, :22]).all()
+    assert np.all(heights[:, 28:] == 8_849.0)
 
 
 @pytest.mark.parametrize(("side", "listed"), [(4_000.0, True), (7_500.0, False)])
@@ -267,6 +320,22 @@ def test_the_pages_of_the_swiss_list_are_followed(serving: Serving) -> None:
         pytest.param(b'{"features": 3}', id="number"),
         pytest.param(b'{"features": [], "links": [3]}', id="links"),
         pytest.param(b"[" * 200_000, id="nested"),
+        pytest.param(b'{"features": [{"id": "swissalti3d-2025-2600-1199"}]}', id="other names"),
+        pytest.param(
+            json.dumps(
+                {
+                    "features": [],
+                    "links": [
+                        {
+                            "rel": "next",
+                            "href": "https://data.geo.admin.ch/api/stac/v1/collections/"
+                            "ch.swisstopo.swissalti3d/items?cursor=é",
+                        }
+                    ],
+                },
+            ).encode(),
+            id="not ASCII",
+        ),
         pytest.param(
             json.dumps(
                 {"features": [], "links": [{"rel": "next", "href": "https://other.test/items?a"}]}
@@ -440,15 +509,18 @@ def test_an_endless_chain_of_directories_is_refused() -> None:
 
 
 @pytest.mark.parametrize("seed", range(4))
-def test_a_damaged_directory_is_never_another_error(serving: Serving, seed: int) -> None:
-    service = cog_service(SWITZERLAND)
+@pytest.mark.parametrize("compression", [LZW, LERC])
+@pytest.mark.parametrize("big", [True, False])
+def test_a_damaged_directory_is_never_another_error(
+    *, seed: int, compression: int, big: bool
+) -> None:
     file = VirtualCog(
-        flat(500.0), (2_600_000.0, 1_200_000.0), 2.0, 500, 500, side=128, big=False, epsg=2056
+        flat(500.0), (0.0, 1_000.0), 2.0, 500, 500, side=128, compression=compression, big=big
     )
     head = file.layout[0]
     random = np.random.default_rng(seed)
-    del serving, service
-    for _ in range(150):
+    decoded = 0
+    for _ in range(60):
         broken = bytearray(head)
         for place in random.integers(0, len(head), 3):
             broken[place] = int(random.integers(256))
@@ -458,15 +530,40 @@ def test_a_damaged_directory_is_never_another_error(serving: Serving, seed: int)
             start: int, length: int, broken: bytearray = broken, asked: list[int] = asked
         ) -> bytes:
             asked.append(length)
-            return bytes(broken[start : start + length]).ljust(
-                min(length, max(0, file.layout[2] - start)), b"\0"
-            )
+            body = bytearray(file.read(start, length))
+            known = broken[start : start + length]
+            body[: len(known)] = known
+            return bytes(body)
 
-        with contextlib.suppress(NotHeightsError):
+        # An HTTPError: what the server answers past the end of the file
+        with contextlib.suppress(NotHeightsError, urllib.error.HTTPError):
             cog = topography_cog.Cog(read)
-            window = cog.window((2_600_200.0, 1_199_500.0, 2_600_600.0, 1_199_900.0), (2.0, 2.0))
+            window = cog.window((200.0, 500.0, 600.0, 900.0), (2.0, 2.0))
             assert sum(part.length for part in window.parts) <= 100_000_000
-        assert len(asked) <= 64
+            window.heights([read(part.start, part.length) for part in window.parts])
+            decoded += 1
+        assert len(asked) <= 64 + 1_024
+    assert decoded
+
+
+@pytest.mark.parametrize("values", [[4, 1 << 32], [1 << 40, 0]])
+def test_lerc_parameters_too_large_are_refused(values: list[int]) -> None:
+    file = VirtualCog(
+        flat(1.0), (0.0, 256.0), 1.0, 256, 256, compression=LERC, changed={50674: ("Q", values)}
+    )
+    with pytest.raises(NotHeightsError):
+        topography_cog.Cog(file.read).window((0.0, 0.0, 256.0, 256.0), (1.0, 1.0))
+
+
+def test_a_short_block_is_never_followed_by_another() -> None:
+    file = VirtualCog(flat(1.0), (0.0, 8_192.0), 1.0, 8_192, 8_192, side=64)
+    assert len(file.layout[0]) > 1 << 17
+
+    def read(start: int, length: int) -> bytes:
+        return file.read(start, length - 8 if start == 1 << 16 else length)
+
+    with pytest.raises(NotHeightsError):
+        topography_cog.Cog(read).window((0.0, 0.0, 8_192.0, 8_192.0), (1.0, 1.0))
 
 
 @pytest.mark.parametrize("size", [(512, 512), (256, 128)])
@@ -573,6 +670,109 @@ def test_a_host_is_left_alone_once_it_refuses(
         fetch_heights(own_area(service), 512, [SWITZERLAND])
     # The ones already started, out of 50 or more
     assert len(server.asked) <= before + topography_services.TILE_WORKERS
+
+
+@pytest.mark.parametrize("error", [ConnectionResetError(), urllib.error.URLError("reset")])
+def test_a_failed_connection_is_tried_again_once(
+    serving: Serving, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    service = cog_service(SWITZERLAND)
+    server = serving(service, flat(500.0))
+    tried: Counter[tuple[str, int, int]] = Counter()
+    lock = threading.Lock()
+
+    def get_range(url: str, start: int, length: int) -> bytes:
+        with lock:
+            tried[url, start, length] += 1
+            first = tried[url, start, length] == 1
+        if first:
+            raise error
+        return server.get_range(url, start, length)
+
+    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    grid = fetch_heights(own_area(service), 64, [SWITZERLAND])
+    assert np.all(grid.heights == 500.0)
+    assert set(tried.values()) == {2}
+
+
+def test_a_connection_failing_twice_is_a_failure(
+    serving: Serving, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = cog_service(WALES)
+    serving(service, flat(500.0))
+    asked: list[int] = []
+
+    def get_range(_url: str, start: int, _length: int) -> bytes:
+        asked.append(start)
+        raise ConnectionResetError
+
+    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    with pytest.raises(TopographyFailedError, match="ConnectionResetError"):
+        fetch_heights(own_area(service), 64, [WALES])
+    assert asked == [0, 0]
+
+
+@pytest.mark.parametrize("code", [403, 404, 429, 500, 503])
+def test_an_answer_of_the_server_is_not_asked_again(
+    serving: Serving, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    service = cog_service(WALES)
+    serving(service, flat(500.0))
+    asked: list[int] = []
+
+    def get_range(_url: str, start: int, _length: int) -> bytes:
+        asked.append(start)
+        raise http_error(code)
+
+    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    with pytest.raises(TopographyFailedError):
+        fetch_heights(own_area(service), 64, [WALES])
+    assert asked == [0]
+
+
+@pytest.mark.parametrize("code", [429, 503])
+def test_a_refusal_forbids_the_second_try(
+    serving: Serving, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    service = cog_service(SWITZERLAND)
+    serving(service, flat(500.0))
+    refused = threading.Event()
+    asked: list[str] = []
+
+    def get_range(url: str, _start: int, _length: int) -> bytes:
+        first = not asked
+        asked.append(url)
+        if first:
+            refused.set()
+            raise http_error(code)
+        # Started before the refusal, cut after it
+        refused.wait(5)
+        time.sleep(0.2)
+        raise ConnectionResetError
+
+    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    with pytest.raises(TopographyFailedError):
+        fetch_heights(own_area(service), 64, [SWITZERLAND])
+    time.sleep(0.4)
+    assert max(Counter(asked).values()) == 1
+
+
+def test_no_second_try_past_the_deadline(serving: Serving, monkeypatch: pytest.MonkeyPatch) -> None:
+    service = cog_service(WALES)
+    serving(service, flat(500.0))
+    asked: list[int] = []
+
+    def get_range(_url: str, start: int, _length: int) -> bytes:
+        asked.append(start)
+        time.sleep(0.3)
+        raise ConnectionResetError
+
+    monkeypatch.setattr(topography_sources, "download_range", get_range)
+    monkeypatch.setattr(topography_sources, "FETCH_DEADLINE_SECONDS", 0.2)
+    with pytest.raises(TopographyFailedError):
+        fetch_heights(own_area(service), 64, [WALES])
+    time.sleep(0.4)
+    assert asked == [0]
 
 
 def test_no_request_follows_the_deadline(serving: Serving, monkeypatch: pytest.MonkeyPatch) -> None:

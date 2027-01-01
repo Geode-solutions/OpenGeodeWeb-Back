@@ -219,6 +219,18 @@ def test_no_data_values_are_gaps(
     assert not missing[:, 20:].any()
 
 
+@pytest.mark.parametrize("corner", ["nan", "inf", "1e999"])
+def test_an_arcgrid_placed_nowhere_is_a_failure(answering: Answering, corner: str) -> None:
+    def answer(url: str) -> bytes:
+        body = placed_arcgrid(url, slope(*grid_asked(url)[1:]))
+        name, _, rest = body.partition(b"xllcorner ")
+        return name + b"xllcorner " + corner.encode() + b"\n" + rest.partition(b"\n")[2]
+
+    answering(answer)
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(place_of("ign_es_mdt"), 50, ["ign_es_mdt"])
+
+
 @pytest.mark.parametrize("moved", [(1.0, 0.0), (0.0, -1.0), (0.3, 0.0), (1_000.0, 0.0)])
 def test_an_arcgrid_placed_elsewhere_is_a_failure(
     answering: Answering, moved: tuple[float, float]
@@ -228,11 +240,7 @@ def test_an_arcgrid_placed_elsewhere_is_a_failure(
         fetch_heights(place_of("ign_es_mdt"), 50, ["ign_es_mdt"])
 
 
-@pytest.mark.parametrize(
-    "service",
-    [service for service in SERVICES if service.source != "ign_es_mdt"],
-    ids=lambda service: service.source,
-)
+@pytest.mark.parametrize("service", SERVICES, ids=lambda service: service.source)
 def test_heights_above_any_ground_are_gaps(answering: Answering, service: Service) -> None:
     def answer(url: str) -> bytes:
         bounds, rows, columns = grid_asked(url)
@@ -242,6 +250,8 @@ def test_heights_above_any_ground_are_gaps(answering: Answering, service: Servic
         x_min, _, x_max, _ = place_of(service.source)
         heights[:, xs < x_min + (x_max - x_min) * 0.2] = 9_001.0
         heights[:, xs < x_min + (x_max - x_min) * 0.1] = 32_768.0
+        if service.source == "ign_es_mdt":
+            return placed_arcgrid(url, heights)
         return placed(url, geotiff(heights))
 
     answering(answer)
@@ -490,6 +500,31 @@ def test_a_slope_of_another_crs_stays_linear(
         assert grid.heights[row, column] == pytest.approx(
             plane_at(service, grid, row, column), abs=2e-3
         )
+
+
+@each_own_grid
+def test_heights_of_an_own_grid_above_any_ground_are_gaps(
+    answering: Answering, service: OwnGrid
+) -> None:
+    middle, _ = converted(service, *around(*service.place, 0.0, 0.0)[:2])
+
+    def ground(xs: Heights, ys: Heights) -> Heights:
+        return np.where(xs < middle, 9_001.0, 8_849.0) + np.zeros((ys.size, 1))
+
+    answering(lambda url: own_grid_answer(url, ground))
+    heights = fetch_heights(own_area(service), 50, [service.source]).heights
+    assert np.isnan(heights[:, :20]).all()
+    assert np.all(heights[:, 30:] == 8_849.0)
+
+
+@each_own_grid
+@pytest.mark.parametrize("corner", [(math.nan, 0.0), (0.0, math.inf)])
+def test_an_own_grid_placed_nowhere_is_a_failure(
+    answering: Answering, service: OwnGrid, corner: tuple[float, float]
+) -> None:
+    answering(lambda _url: located(geotiff(slope(50, 50)), corner, (1.0, 1.0)))
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(own_area(service), 50, [service.source])
 
 
 def test_an_australian_slope_follows_the_latitude(answering: Answering) -> None:
@@ -839,6 +874,33 @@ def test_a_layer_of_japan_without_tiles_moves_to_the_next(japan: Japan) -> None:
     grid = fetch_heights(hakone(5.0), 128, [JAPAN])
     assert np.all(grid.heights == 7.0)
     assert japan.layers() == ALL_LAYERS[1:3]
+
+
+def test_heights_of_japan_above_any_ground_are_gaps(japan: Japan) -> None:
+    area = hakone(5.0)
+    middle = (area[0] + area[2]) / 2
+    japan.grounds = {
+        "dem5a_png": lambda xs, ys: np.where(xs < middle, 20_000.0, 8.0) + np.zeros((ys.size, 1))
+    }
+    heights = fetch_heights(area, 128, [JAPAN]).heights
+    assert np.isnan(heights[:, :62]).all()
+    assert np.all(heights[:, 66:] == 8.0)
+
+
+def test_a_failed_tile_of_japan_is_tried_again(
+    japan: Japan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    japan.grounds = {"dem5a_png": flat(7.0)}
+    failed: set[str] = set()
+
+    def get(url: str) -> bytes:
+        if url not in failed:
+            failed.add(url)
+            raise ConnectionResetError
+        return japan.get(url)
+
+    monkeypatch.setattr(topography_sources, "download", get)
+    assert np.all(fetch_heights(hakone(5.0), 128, [JAPAN]).heights == 7.0)
 
 
 def west_of(x: float, height: float) -> Ground:

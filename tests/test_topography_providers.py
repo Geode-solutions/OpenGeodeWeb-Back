@@ -21,7 +21,7 @@ from opengeodeweb_back.basemap.topography_sources import (
     fetch_heights,
     possible_providers,
 )
-from tests.cog_helpers import COG_SERVICES, NEW_ZEALAND, UNITED_STATES
+from tests.cog_helpers import COG_SERVICES, LUXEMBOURG, NEW_ZEALAND, UNITED_STATES
 from tests.topography_helpers import (
     CHAMONIX,
     IGN,
@@ -127,10 +127,26 @@ def test_the_czech_credit_gives_the_years_of_the_data(answering: Answering) -> N
     assert str(datetime.now(UTC).year) not in credit
 
 
+def test_new_zealand_is_credited_as_for_exported_data() -> None:
+    (entry,) = (
+        provider
+        for provider in topography_providers.NATIONAL_PROVIDERS
+        if provider.source == NEW_ZEALAND
+    )
+    assert entry.attribution == (
+        "Sourced from the LINZ Data Service and licensed by LINZ, for re-use under the Creative "
+        "Commons Attribution 4.0 International licence (modified)"
+    )
+
+
 def test_the_licences_left_to_check() -> None:
     providers = topography_providers.NATIONAL_PROVIDERS
     held = [provider for provider in providers if not provider.is_offered]
-    assert [provider.source for provider in held] == ["kartverket_nhm", "brandenburg_dgm1"]
+    assert [provider.source for provider in held] == [
+        "kartverket_nhm",
+        "brandenburg_dgm1",
+        LUXEMBOURG,
+    ]
     assert all(provider.status == "to_check" and not provider.exportable for provider in held)
 
 

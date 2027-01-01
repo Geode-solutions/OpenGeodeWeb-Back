@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # Standard library imports
 import contextlib
+import http.client
 import io
 import logging
 import math
@@ -394,6 +395,16 @@ def test_the_end_of_a_file_is_shorter() -> None:
         assert download_range(address, 100, 50) == b"body"
 
 
+@pytest.mark.parametrize("body", [b"", b"bod"])
+def test_a_part_cut_short_is_a_failed_connection(body: bytes) -> None:
+    headers = {"Content-Range": "bytes 100-103/9000"}
+    with (
+        range_server([], 206, headers, body) as address,
+        pytest.raises(http.client.IncompleteRead),
+    ):
+        download_range(address, 100, 4)
+
+
 @pytest.mark.parametrize(
     ("status", "headers"),
     [
@@ -401,6 +412,9 @@ def test_the_end_of_a_file_is_shorter() -> None:
         pytest.param(206, {}, id="unknown part"),
         pytest.param(206, {"Content-Range": "bytes 0-3/9000"}, id="another part"),
         pytest.param(206, {"Content-Range": "bytes 100-9000/9000"}, id="larger part"),
+        pytest.param(206, {"Content-Range": "bytes 100-101/9000"}, id="smaller part"),
+        pytest.param(206, {"Content-Range": "bytes 100-101/*"}, id="smaller part of any size"),
+        pytest.param(206, {"Content-Range": "bytes 100-99/9000"}, id="nothing"),
     ],
 )
 def test_another_part_than_asked_is_refused_without_reading_it(

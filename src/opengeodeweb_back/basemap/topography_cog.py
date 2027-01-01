@@ -68,6 +68,7 @@ TIFF_TYPES = {
 TIFF_TEXT = 2
 TIFF_SHORT = 3
 TIFF_LONG = 4
+LARGEST_LONG = (1 << 32) - 1
 TIFF_DOUBLE = 12
 
 # Of a directory: a smaller copy of the image, and a mask
@@ -138,6 +139,9 @@ class _Values:
                 if len(self._blocks) == MAX_BLOCKS:
                     raise NotHeightsError
                 self._blocks[block] = self._read(block * BLOCK_BYTES, BLOCK_BYTES)
+        # Only the last block of the file is shorter: after another one, the bytes would move
+        if any(len(self._blocks[block]) != BLOCK_BYTES for block in range(first, last)):
+            raise NotHeightsError
         found = b"".join(self._blocks[block] for block in range(first, last + 1))
         found = found[start - first * BLOCK_BYTES :][:length]
         if len(found) < length:  # past the end of the file
@@ -263,7 +267,10 @@ class _Level:
         if self._directory.has(TIFF_NO_DATA):
             tags.append((TIFF_NO_DATA, TIFF_TEXT, self._directory.text(TIFF_NO_DATA)))
         if self._directory.has(TIFF_LERC):
-            tags.append((TIFF_LERC, TIFF_LONG, self._directory.integers(TIFF_LERC, 0, 2, 2)))
+            parameters = self._directory.integers(TIFF_LERC, 0, 2, 2)
+            if max(parameters) > LARGEST_LONG:
+                raise NotHeightsError
+            tags.append((TIFF_LERC, TIFF_LONG, parameters))
         return tags
 
 
