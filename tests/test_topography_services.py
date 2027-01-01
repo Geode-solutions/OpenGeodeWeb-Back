@@ -7,6 +7,7 @@ import http.client
 import io
 import math
 import threading
+import time
 import urllib.error
 import urllib.parse
 from collections import Counter
@@ -560,6 +561,84 @@ def test_closed_connections_are_not_opened_again_for_ever(answering: Answering) 
     with pytest.raises(TopographyFailedError, match="RemoteDisconnected"):
         fetch_heights(place_of("gugik_nmt", 18_000.0, 128), 128, ["gugik_nmt"])
     assert len(asked) <= 24
+
+
+def polish_block(url: str) -> bytes:
+    return placed(url, geotiff(slope(*grid_asked(url)[1:])))
+
+
+def test_a_closed_connection_is_not_opened_again_once_another_block_failed(
+    answering: Answering,
+) -> None:
+    lock, others = threading.Lock(), threading.Event()
+    count = 0
+
+    def closing(url: str) -> bytes:
+        nonlocal count
+        with lock:
+            count += 1
+            place = count
+        if place == 1:
+            # Its connection is closed once the other block has failed
+            others.wait(10)
+            time.sleep(0.2)
+            raise http.client.RemoteDisconnected(url)
+        if place == 2:
+            others.set()
+            raise http_error(500)
+        others.wait(10)
+        return polish_block(url)
+
+    asked = answering(closing)
+    with pytest.raises(TopographyFailedError, match="HTTP 500"):
+        fetch_heights(place_of("gugik_nmt", 9_999.0, 128), 128, ["gugik_nmt"])
+    assert len(asked) == len(set(asked))
+
+
+def test_a_closed_connection_is_not_opened_again_after_an_answer_that_cannot_be_read(
+    answering: Answering,
+) -> None:
+    lock, last = threading.Lock(), threading.Event()
+    blocks: list[str] = []
+
+    def closing(url: str) -> bytes:
+        with lock:
+            blocks.append(url)
+            place = len(blocks)
+        if place == 4:
+            last.set()
+        last.wait(10)
+        if url == max(blocks):
+            # After the other ones were read
+            time.sleep(0.5)
+            raise http.client.RemoteDisconnected(url)
+        return b"not heights"
+
+    asked = answering(closing)
+    with pytest.raises(TopographyFailedError, match="not a height grid"):
+        fetch_heights(place_of("gugik_nmt", 9_999.0, 128), 128, ["gugik_nmt"])
+    assert len(asked) == len(set(asked)) == 4
+
+
+def test_a_closed_connection_is_not_opened_again_past_the_deadline(
+    answering: Answering, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(topography_sources, "FETCH_DEADLINE_SECONDS", 0.3)
+    closed = threading.Event()
+
+    def closing(url: str) -> bytes:
+        if len(asked) > 1:
+            return polish_block(url)
+        time.sleep(0.6)
+        closed.set()
+        raise http.client.RemoteDisconnected(url)
+
+    asked = answering(closing)
+    with pytest.raises(TopographyFailedError):
+        fetch_heights(place_of("maaamet_dtm"), 50, ["maaamet_dtm"])
+    assert closed.wait(10)
+    time.sleep(0.2)
+    assert len(asked) == 1
 
 
 def test_a_failing_server_is_left_alone(answering: Answering) -> None:

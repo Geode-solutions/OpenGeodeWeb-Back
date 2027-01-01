@@ -284,13 +284,18 @@ class _BlockServer:
     """A server asked for the blocks of one surface, and no more once one failed.
 
     A connection closed without an answer is opened again, a few times in all: seen in Poland, where
-    it came at once for some blocks while the others were answered.
+    it came at once for some blocks while the others were answered. Not once the surface is over.
     """
 
-    def __init__(self, reconnections: int) -> None:
+    def __init__(self, reconnections: int, deadline: float) -> None:
         self._reconnections = reconnections
+        self._deadline = deadline  # of time.monotonic
         self._has_failed = False
         self._lock = threading.Lock()
+
+    def stop(self) -> None:
+        """From now on, nothing more is asked."""
+        self._has_failed = True
 
     def ask(self, get: Callable[[], bytes]) -> bytes:
         if self._has_failed:
@@ -301,11 +306,13 @@ class _BlockServer:
             except ConnectionError:
                 with self._lock:
                     self._reconnections -= 1
-                    if self._reconnections < 0:
+                    if self._reconnections < 0 or time.monotonic() >= self._deadline:
                         raise
+                if self._has_failed:
+                    raise CancelledError from None
                 return get()
         except DOWNLOAD_ERRORS:
-            self._has_failed = True
+            self.stop()
             raise
 
 
@@ -343,7 +350,8 @@ class CellsProvider(Provider):
         blocks = self._blocks(cells, self.covered(cells))
         # A move may take two strips where the whole area is a single request
         most = max(2, len(blocks))
-        server = _BlockServer(min(MAX_RECONNECTIONS, MAX_BLOCKS - most))
+        reconnections = min(MAX_RECONNECTIONS, MAX_BLOCKS - most)
+        server = _BlockServer(reconnections, connection.deadline)
         parts_to_ask = partial(_parts_to_ask, blocks)
         yield Answer(
             self.name,
@@ -461,6 +469,7 @@ class CellsProvider(Provider):
                 except (*DOWNLOAD_ERRORS, NotHeightsError) as error:
                     failure = failure or error
                     # No more requests, but the ones already sent may be answered
+                    server.stop()
                     for following in answers:
                         following.cancel()
                     continue
