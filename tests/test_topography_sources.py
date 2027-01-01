@@ -176,10 +176,29 @@ def test_ign_heights_inside_france(servers: FakeServers) -> None:
         "LAYERS": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES",
         "STYLES": "normal",
         "CRS": "EPSG:3857",
-        "WIDTH": "100",
-        "HEIGHT": "50",
+        "WIDTH": "200",
+        "HEIGHT": "100",
         "FORMAT": "image/x-bil;bits=32",
     }
+
+
+def test_rows_repeated_by_the_server_give_no_steps(servers: FakeServers) -> None:
+    def repeating(xs: Heights, ys: Heights) -> Heights:
+        # The nearest row of a coarser grid: about one row in four repeats the one above
+        source_rows = (np.arange(ys.size) * 0.73).astype(int)
+        slope: Heights = 1000.0 + 8.0 * source_rows[:, None] + np.arange(xs.size)
+        return slope
+
+    servers.ign = repeating
+    heights = fetch_heights(CHAMONIX, 100).heights
+
+    pixels = repeating(np.zeros(200), np.zeros(100))
+    assert (np.diff(pixels, axis=0) == 0).all(axis=1).any()
+    assert heights.shape == (50, 100)
+    assert not (np.diff(heights, axis=0) == 0).any()
+    for row, column in ((0, 0), (7, 31), (49, 99)):
+        block = pixels[2 * row : 2 * row + 2, 2 * column : 2 * column + 2]
+        assert heights[row, column] == block.mean()
 
 
 @pytest.mark.parametrize("missing", [IGN_MISSING, math.nan])
@@ -216,7 +235,7 @@ def test_gap_in_a_provider_moves_to_the_next(monkeypatch: pytest.MonkeyPatch) ->
     def answer(url: str) -> tuple[bytes, str]:
         hosts.append(urllib.parse.urlparse(url).hostname)
         height = IGN_MISSING if hosts[-1] == IGN_HOST else 7.0
-        return np.full((50, 100), height, "<f4").tobytes(), ""
+        return np.full((100, 200), height, "<f4").tobytes(), ""
 
     monkeypatch.setattr(topography_sources, "download", answer)
     grid = fetch_heights(CHAMONIX, 100)

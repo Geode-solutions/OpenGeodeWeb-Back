@@ -37,11 +37,14 @@ MIN_SIDE = 2
 
 # What the national providers answer: little-endian float32, the north row first
 WMS_DTYPE = np.dtype("<f4")
+# Pixels asked per cell in each direction, then averaged: the servers take the nearest height of
+# their own grid, and the rows they repeat would draw steps on the slopes
+WMS_PIXELS_PER_CELL = 2
 
 
 @dataclass(frozen=True)
 class NationalProvider:
-    """A WMS serving the heights of one country, one pixel per cell."""
+    """A WMS serving the heights of one country."""
 
     source: str
     name: str
@@ -89,7 +92,7 @@ AWS_SOURCES_HEADER = "x-amz-meta-x-imagery-sources"
 AWS_CREDITS_URL = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
 AWS_GENERIC_CREDIT = f"Terrain Tiles, sources: {AWS_CREDITS_URL}"
 _USGS_3DEP = "3DEP data courtesy of the U.S. Geological Survey"
-# By folder of the files in AWS_SOURCES_HEADER
+# By folder of the files in AWS_SOURCES_HEADER: only those named in joerd or unambiguous
 AWS_CREDITS = {
     "austria": "© offene Daten Österreichs \u2013 Digitales Geländemodell (DGM) Österreich.",
     "etopo1": (
@@ -103,7 +106,6 @@ AWS_CREDITS = {
     "geoscience_au": "© Commonwealth of Australia (Geoscience Australia) 2017.",
     "gmted": "GMTED2010 data courtesy of the U.S. Geological Survey",
     "kartverket": "© Kartverket",
-    "mx_lidar": "Source: INEGI, Continental relief, 2016",
     "ned": _USGS_3DEP,
     "ned13": _USGS_3DEP,
     "ned19": _USGS_3DEP,
@@ -112,11 +114,6 @@ AWS_CREDITS = {
     "nzlinz": (
         "Copyright 2011 Crown copyright (c) Land Information New Zealand and the New Zealand "
         "Government. All rights reserved"
-    ),
-    # ArcticDEM, by the Polar Geospatial Data Center
-    "pgdc_5m": (
-        "DEM(s) were created from DigitalGlobe, Inc., imagery and funded under National Science "
-        "Foundation awards 1043681, 1559691, and 1542736."
     ),
     "srtm": "SRTM data courtesy of the U.S. Geological Survey",
     "uk_lidar": "© Environment Agency copyright and/or database right 2015. All rights reserved.",
@@ -216,10 +213,9 @@ def _providers_of(bounds_3857: Bounds) -> list[NationalProvider]:
 
 def _national_heights(provider: NationalProvider, cells: _Cells) -> Heights | None:
     """The heights of a provider, None when it fails or lacks any: sources are never mixed."""
+    columns, rows = cells.columns * WMS_PIXELS_PER_CELL, cells.rows * WMS_PIXELS_PER_CELL
     url = provider.url_template.format(
-        bbox=",".join(str(value) for value in cells.bounds_3857),
-        columns=cells.columns,
-        rows=cells.rows,
+        bbox=",".join(str(value) for value in cells.bounds_3857), columns=columns, rows=rows
     )
     try:
         content, _ = download(url)
@@ -227,10 +223,14 @@ def _national_heights(provider: NationalProvider, cells: _Cells) -> Heights | No
         logger.warning("%s failed (%s): the next is used", provider.name, type(error).__name__)
         return None
     # Error pages come back as HTTP 200 with a text body
-    if len(content) != cells.rows * cells.columns * WMS_DTYPE.itemsize:
+    if len(content) != rows * columns * WMS_DTYPE.itemsize:
         logger.warning("%s failed (not a height grid): the next is used", provider.name)
         return None
-    heights = _without_missing(np.frombuffer(content, WMS_DTYPE).reshape(cells.rows, cells.columns))
+    pixels = _without_missing(np.frombuffer(content, WMS_DTYPE))
+    # A cell with a missing pixel is missing
+    heights: Heights = pixels.reshape(
+        cells.rows, WMS_PIXELS_PER_CELL, cells.columns, WMS_PIXELS_PER_CELL
+    ).mean(axis=(1, 3))
     return None if np.isnan(heights).any() else heights
 
 
