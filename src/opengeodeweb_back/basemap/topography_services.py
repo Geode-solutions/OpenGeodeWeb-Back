@@ -528,7 +528,7 @@ def _check_grid(heights: Heights, placed: Bounds, asked: Bounds, sizes: list[flo
     rows, columns = heights.shape
     for axis, count in enumerate((columns, rows)):
         pixel = (placed[axis + 2] - placed[axis]) / count
-        # Hesse only answers its pixels wholly inside: up to one is missing on each side
+        # Hesse moves the sides to the ones of its pixels: up to one is missing on each side
         before, after = placed[axis] - asked[axis], asked[axis + 2] - placed[axis + 2]
         if pixel > MAX_COARSENING * sizes[axis] or max(before, after) > (1 + ROUNDING) * pixel:
             raise NotHeightsError
