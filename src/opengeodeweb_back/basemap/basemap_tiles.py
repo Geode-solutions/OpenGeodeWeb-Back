@@ -400,7 +400,7 @@ def _overzoomed(
 
 
 @contextlib.contextmanager
-def _downloads(workers: int) -> Iterator[ThreadPoolExecutor]:
+def download_pool(workers: int) -> Iterator[ThreadPoolExecutor]:
     executor = ThreadPoolExecutor(workers)
     try:
         yield executor
@@ -473,7 +473,7 @@ def _source_tiles(
 
 
 def fetch_tiles(source: str, tiles: TileRange) -> dict[tuple[int, int], bytes | None]:
-    with _downloads(FETCH_WORKERS) as downloads:
+    with download_pool(FETCH_WORKERS) as downloads:
         deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
         return _source_tiles(source, tiles, downloads, deadline, set())
 
@@ -538,7 +538,7 @@ def fetch_layers(
     failures = set() if failed is None else failed
     deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
     with (
-        _downloads(FETCH_WORKERS * PARALLEL_SOURCES * max(1, len(layers))) as downloads,
+        download_pool(FETCH_WORKERS * PARALLEL_SOURCES * max(1, len(layers))) as downloads,
         ThreadPoolExecutor(max(1, len(layers))) as executor,
     ):
 

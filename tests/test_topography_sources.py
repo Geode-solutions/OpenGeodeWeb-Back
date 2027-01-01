@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 # Standard library imports
+import contextlib
 import dataclasses
 import io
+import logging
 import math
 import threading
+import time
 import urllib.error
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -147,6 +150,14 @@ def two_tiles(z: int, cell: float) -> Bounds:
     return (border - 50 * cell, y - 25 * cell, border + 50 * cell, y + 25 * cell)
 
 
+def four_tiles(z: int, cell: float) -> Bounds:
+    """100 x 50 cells around a corner shared by four tiles of zoom z, near London."""
+    x_min, _, x_max, _ = two_tiles(z, cell)
+    row = math.floor((HALF_WORLD - LONDON[1]) / (TILE_PIXELS * pixel_size(z)))
+    y = HALF_WORLD - row * TILE_PIXELS * pixel_size(z)
+    return (x_min, y - 25 * cell, x_max, y + 25 * cell)
+
+
 def test_ign_heights_inside_france(servers: FakeServers) -> None:
     servers.ign = sloping_from(CHAMONIX)
     grid = fetch_heights(CHAMONIX, 100)
@@ -259,6 +270,60 @@ def test_ign_failure_falls_back_to_aws(servers: FakeServers, failure: Exception 
     assert np.all(grid.heights == 7.0)
 
 
+def test_ign_error_is_closed_and_logged_with_its_code(
+    servers: FakeServers, caplog: pytest.LogCaptureFixture
+) -> None:
+    body = io.BytesIO(b"maintenance")
+    servers.ign = urllib.error.HTTPError("https://example.test", 503, "", Message(), body)
+    servers.aws = flat(7.0)
+    with caplog.at_level(logging.WARNING):
+        fetch_heights(CHAMONIX, 100)
+
+    assert body.closed
+    assert "IGN RGE ALTI failed (HTTP 503)" in caplog.text
+
+
+@pytest.fixture
+def hanging_host(servers: FakeServers, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """The hosts put in the list do not answer before the end of the test."""
+    hosts: list[str] = []
+    released = threading.Event()
+
+    def get(url: str) -> tuple[bytes, str]:
+        if urllib.parse.urlparse(url).hostname in hosts:
+            released.wait(5)
+        return servers.get(url)
+
+    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "FETCH_DEADLINE_SECONDS", 1)
+    yield hosts
+    released.set()
+
+
+def test_hanging_ign_leaves_time_to_aws(servers: FakeServers, hanging_host: list[str]) -> None:
+    hanging_host.append(IGN_HOST)
+    servers.ign = flat(1.0)
+    servers.aws = flat(7.0)
+    start = time.monotonic()
+    grid = fetch_heights(CHAMONIX, 100)
+
+    assert time.monotonic() - start < 1
+    assert grid.source == "aws_terrain_tiles"
+    assert np.all(grid.heights == 7.0)
+
+
+def test_hanging_servers_fail_at_the_deadline(
+    servers: FakeServers, hanging_host: list[str]
+) -> None:
+    hanging_host += [IGN_HOST, AWS_HOST]
+    servers.aws = flat(7.0)
+    start = time.monotonic()
+    with pytest.raises(TopographyFailedError):
+        fetch_heights(CHAMONIX, 100)
+    # One deadline for both, and the requests still running are not waited for
+    assert 0.9 < time.monotonic() - start < 2
+
+
 @pytest.mark.parametrize(
     "bounds",
     [
@@ -296,7 +361,7 @@ def test_every_french_territory_asks_the_ign(
 
 def test_aws_resampling_across_tiles(servers: FakeServers) -> None:
     # Cells of 1.5 pixels of zoom 12: most samples fall between pixel centres
-    bounds = two_tiles(12, 1.5 * pixel_size(12))
+    bounds = four_tiles(12, 1.5 * pixel_size(12))
     pixel = pixel_size(12)
 
     def slope(xs: Heights, ys: Heights) -> Heights:
@@ -310,7 +375,7 @@ def test_aws_resampling_across_tiles(servers: FakeServers) -> None:
     grid = fetch_heights(bounds, 100)
 
     assert {z for z, _, _ in servers.tiles} == {12}
-    assert len(servers.tiles) == 2
+    assert len(servers.tiles) == 4
     assert np.abs(grid.heights - slope(*cell_centres(grid))).max() < 1e-6
 
 
@@ -444,12 +509,20 @@ def test_grid_shape(
     assert y_min + y_max == pytest.approx(asked[1] + asked[3])
 
 
-def test_a_request_only_names_the_application() -> None:
-    received: list[Message] = []
+@contextlib.contextmanager
+def local_server(
+    received: list[Message], path: str = "", location: str | None = None
+) -> Iterator[str]:
+    """The address of a server keeping the headers it gets, redirecting path to location."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             received.append(self.headers)
+            if location is not None and self.path == path:
+                self.send_response(302)
+                self.send_header("Location", location)
+                self.end_headers()
+                return
             self.send_response(200)
             self.send_header("x-amz-meta-x-imagery-sources", "srtm/a.tif")
             self.end_headers()
@@ -460,12 +533,20 @@ def test_a_request_only_names_the_application() -> None:
             pass
 
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = threading.Thread(target=server.handle_request)
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,))
         thread.start()
-        answer = download(f"http://127.0.0.1:{server.server_port}/")
-        thread.join()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
 
-    assert answer == (b"body", "srtm/a.tif")
+
+def test_a_request_only_names_the_application() -> None:
+    received: list[Message] = []
+    with local_server(received) as address:
+        assert download(f"{address}/") == (b"body", "srtm/a.tif")
+
     (headers,) = received
     assert headers["User-Agent"] == USER_AGENT
     assert {name.lower() for name in headers} == {
@@ -474,3 +555,26 @@ def test_a_request_only_names_the_application() -> None:
         "accept-encoding",
         "connection",
     }
+
+
+def test_a_redirect_to_another_host_is_refused() -> None:
+    received: list[Message] = []
+    elsewhere: list[Message] = []
+    with (
+        local_server(elsewhere) as other,
+        local_server(received, "/area", f"{other}/area") as address,
+        pytest.raises(urllib.error.HTTPError) as raised,
+    ):
+        download(f"{address}/area")
+    raised.value.close()
+
+    assert raised.value.code == 302
+    assert len(received) == 1
+    assert elsewhere == []
+
+
+def test_a_redirect_within_the_host_is_followed() -> None:
+    received: list[Message] = []
+    with local_server(received, "/area", "/moved") as address:
+        assert download(f"{address}/area") == (b"body", "srtm/a.tif")
+    assert len(received) == 2

@@ -4,11 +4,13 @@ from __future__ import annotations
 import io
 import logging
 import math
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from http import HTTPStatus
+from typing import TYPE_CHECKING, override
 
 # Third party imports
 import numpy as np
@@ -20,11 +22,18 @@ from opengeodeweb_back.basemap.basemap_providers import USER_AGENT
 from opengeodeweb_back.basemap.basemap_tiles import (
     DOWNLOAD_ERRORS,
     EARTH_RADIUS,
+    FETCH_DEADLINE_SECONDS,
     FETCH_TIMEOUT_SECONDS,
     HALF_WORLD,
     SSL_CONTEXT,
+    download_pool,
 )
 from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, WGS84, convert_xy_corners
+
+if TYPE_CHECKING:
+    from concurrent.futures import ThreadPoolExecutor
+    from http.client import HTTPMessage
+    from typing import IO
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +49,8 @@ WMS_DTYPE = np.dtype("<f4")
 # Pixels asked per cell in each direction, then averaged: the servers take the nearest height of
 # their own grid, and the rows they repeat would draw steps on the slopes
 WMS_PIXELS_PER_CELL = 2
+# Part of the download deadline the national providers share: the rest is kept for AWS
+NATIONAL_DEADLINE_RATIO = 0.5
 
 
 @dataclass(frozen=True)
@@ -181,8 +192,29 @@ def _cells(bounds_3857: Bounds, max_side: int) -> _Cells:
     return _Cells((x - half_width, y - half_height, x + half_width, y + half_height), rows, columns)
 
 
+class _SameHostRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuses a redirect to another host: the area must only reach the intended servers."""
+
+    @override
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        # The scheme too: a request must not go on without encryption
+        if urllib.parse.urlsplit(newurl)[:2] != urllib.parse.urlsplit(req.full_url)[:2]:
+            return None  # raised as an HTTPError
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 # Like urlopen, with the certificates and the name of the application on every request
-_OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler(context=SSL_CONTEXT))
+_OPENER = urllib.request.build_opener(
+    urllib.request.HTTPSHandler(context=SSL_CONTEXT), _SameHostRedirects
+)
 _OPENER.addheaders = [("User-Agent", USER_AGENT)]
 
 
@@ -211,15 +243,21 @@ def _providers_of(bounds_3857: Bounds) -> list[NationalProvider]:
     ]
 
 
-def _national_heights(provider: NationalProvider, cells: _Cells) -> Heights | None:
+def _national_heights(
+    provider: NationalProvider, cells: _Cells, pool: ThreadPoolExecutor, deadline: float
+) -> Heights | None:
     """The heights of a provider, None when it fails or lacks any: sources are never mixed."""
     columns, rows = cells.columns * WMS_PIXELS_PER_CELL, cells.rows * WMS_PIXELS_PER_CELL
     url = provider.url_template.format(
         bbox=",".join(str(value) for value in cells.bounds_3857), columns=columns, rows=rows
     )
     try:
-        content, _ = download(url)
-    except DOWNLOAD_ERRORS as error:
+        content, _ = pool.submit(download, url).result(deadline - time.monotonic())
+    except urllib.error.HTTPError as error:
+        error.close()
+        logger.warning("%s failed (HTTP %d): the next is used", provider.name, error.code)
+        return None
+    except DOWNLOAD_ERRORS as error:  # TimeoutError included, past the deadline too
         logger.warning("%s failed (%s): the next is used", provider.name, type(error).__name__)
         return None
     # Error pages come back as HTTP 200 with a text body
@@ -285,7 +323,7 @@ def _bilinear(pixels: Heights, rows: Heights, columns: Heights) -> Heights:
     return resampled
 
 
-def _aws_heights(cells: _Cells) -> tuple[Heights, str]:
+def _aws_heights(cells: _Cells, pool: ThreadPoolExecutor, deadline: float) -> tuple[Heights, str]:
     """The heights resampled from the tiles, and the credits of the datasets behind them."""
     z = _aws_zoom(cells.size)
     xs, ys = cells.centres()
@@ -307,8 +345,8 @@ def _aws_heights(cells: _Cells) -> tuple[Heights, str]:
         ((y_max - y_min + 1) * AWS_TILE_PIXELS, (x_max - x_min + 1) * AWS_TILE_PIXELS), np.nan
     )
     files_of_tiles: list[str] = []
-    with ThreadPoolExecutor(AWS_WORKERS) as executor:
-        answers = executor.map(lambda tile: _aws_tile(z, *tile), tiles)
+    answers = pool.map(lambda tile: _aws_tile(z, *tile), tiles, timeout=deadline - time.monotonic())
+    try:
         for (x, y), answer in zip(tiles, answers, strict=True):
             if answer is None:
                 continue
@@ -316,6 +354,9 @@ def _aws_heights(cells: _Cells) -> tuple[Heights, str]:
             top, left = (y - y_min) * AWS_TILE_PIXELS, (x - x_min) * AWS_TILE_PIXELS
             mosaic[top : top + AWS_TILE_PIXELS, left : left + AWS_TILE_PIXELS] = heights
             files_of_tiles.append(files)
+    except TimeoutError as error:  # the deadline: a tile raises TopographyFailedError
+        msg = "Terrain Tiles failed (too slow)"
+        raise TopographyFailedError(msg) from error
     resampled = _bilinear(mosaic, rows - y_min * AWS_TILE_PIXELS, columns - x_min * AWS_TILE_PIXELS)
     return resampled, _aws_attribution(files_of_tiles)
 
@@ -323,23 +364,29 @@ def _aws_heights(cells: _Cells) -> tuple[Heights, str]:
 def fetch_heights(bounds_3857: Bounds, max_side: int) -> HeightGrid:
     """The ground heights of an area, max_side cells on its longest side.
 
+    The area needs a width and a height.
     From the first national provider having every height, else from the AWS Terrain Tiles.
     Raises TopographyFailedError without an answer, NoTopographyError without any height.
     """
     cells = _cells(bounds_3857, max_side)
-    for provider in _providers_of(cells.bounds_3857):
-        national_heights = _national_heights(provider, cells)
-        if national_heights is not None:
-            return HeightGrid(
-                bounds_3857=cells.bounds_3857,
-                heights=national_heights,
-                source=provider.source,
-                name=provider.name,
-                attribution=provider.attribution,
-                height_reference=provider.height_reference,
-                spacing=cells.spacing,
-            )
-    heights, attribution = _aws_heights(cells)
+    providers = _providers_of(cells.bounds_3857)
+    start = time.monotonic()
+    # A thread per provider on top: a hanging one takes none from AWS
+    with download_pool(len(providers) + AWS_WORKERS) as pool:
+        national_deadline = start + FETCH_DEADLINE_SECONDS * NATIONAL_DEADLINE_RATIO
+        for provider in providers:
+            national_heights = _national_heights(provider, cells, pool, national_deadline)
+            if national_heights is not None:
+                return HeightGrid(
+                    bounds_3857=cells.bounds_3857,
+                    heights=national_heights,
+                    source=provider.source,
+                    name=provider.name,
+                    attribution=provider.attribution,
+                    height_reference=provider.height_reference,
+                    spacing=cells.spacing,
+                )
+        heights, attribution = _aws_heights(cells, pool, start + FETCH_DEADLINE_SECONDS)
     if np.isnan(heights).all():
         msg = "No height in this area"
         raise NoTopographyError(msg)
