@@ -274,7 +274,9 @@ def _failure_of(name: str) -> Iterator[None]:
 
 
 def _best_answer[Source](
-    answers: Iterable[tuple[Source, Callable[[], Found]]], deadline: float
+    answers: Iterable[tuple[Source, Callable[[], Found]]],
+    deadline: float,
+    name_of: Callable[[Source], str],
 ) -> tuple[tuple[Source, Found] | None, list[Source]]:
     """The first complete answer, else the one with the largest part of its heights, never a mix.
 
@@ -285,6 +287,7 @@ def _best_answer[Source](
     Raises TopographyFailedError when none has any height and one failed.
     """
     failed: list[Source] = []
+    late: list[str] = []
     failure: TopographyFailedError | None = None
     best: tuple[Source, Found] | None = None
     most = 0.0
@@ -292,6 +295,7 @@ def _best_answer[Source](
         if time.monotonic() >= deadline:
             failure = failure or TopographyFailedError("The services are too slow")
             failed.append(source)
+            late.append(name_of(source))
             continue
         try:
             answered = ask()
@@ -306,6 +310,8 @@ def _best_answer[Source](
         found = float(np.mean(~np.isnan(answered.heights)))
         if found > most:
             best, most = (source, answered), found
+    if late:
+        logger.warning("Not asked, as no time was left: %s", ", ".join(late))
     if best is None and failure is not None:
         raise failure
     return best, failed
@@ -332,6 +338,7 @@ def _provider_heights(provider: Provider, cells: Cells, connection: Connection) 
             for answer in provider.answers(cells, connection)
         ),
         connection.deadline,
+        str,
     )
     heights = np.full((cells.whole.rows, cells.whole.columns), np.nan)
     if best is None:
@@ -349,7 +356,7 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Sequence[str]) ->
     From the first provider having them, except in small holes, else from the one having the
     most, NaN where it has none. Sources are never mixed.
     Raises TopographyFailedError when a provider failed and no other has heights, and
-    NoTopographyError when none has any.
+    NoTopographyError when none has any, or when none can be asked.
     """
     deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
     connection = Connection(
@@ -358,6 +365,9 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Sequence[str]) ->
         deadline,
     )
     asked = [found for found in _providers_of(bounds_3857, max_side) if found[0].source in sources]
+    if not asked:
+        msg = "None of the chosen sources can be asked for this area"
+        raise NoTopographyError(msg)
     asked.sort(key=lambda found: sources.index(found[0].source))
     best, failed = _best_answer(
         (
@@ -365,6 +375,7 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Sequence[str]) ->
             for provider, cells in asked
         ),
         deadline,
+        lambda source: source[0].name,
     )
     if best is None:
         msg = "No height in this area from the chosen sources"

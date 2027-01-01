@@ -357,7 +357,7 @@ def test_a_partial_answer_is_used_at_the_deadline(
 
 
 def test_a_source_not_asked_in_time_is_told(
-    servers: FakeServers, monkeypatch: pytest.MonkeyPatch
+    servers: FakeServers, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     servers.ign = with_gap(1000.0, np.s_[:, :10])
     ask = vars(topography_sources)["_provider_heights"]
@@ -369,8 +369,10 @@ def test_a_source_not_asked_in_time_is_told(
         return found
 
     monkeypatch.setattr(topography_sources, "_provider_heights", late)
-    assert fetch_either(CHAMONIX, 100).failed_sources == (SECOND,)
+    with caplog.at_level(logging.WARNING):
+        assert fetch_either(CHAMONIX, 100).failed_sources == (SECOND,)
     assert servers.hosts == [IGN_HOST]
+    assert caplog.messages == ["Not asked, as no time was left: Second"]
 
 
 @pytest.mark.parametrize(
@@ -414,7 +416,7 @@ def test_all_failing_raises(servers: FakeServers, error: Exception) -> None:
 def test_no_height_raises(servers: FakeServers) -> None:
     servers.ign = flat(IGN_MISSING)
     servers.second = flat(math.nan)
-    with pytest.raises(NoTopographyError):
+    with pytest.raises(NoTopographyError, match="No height in this area"):
         fetch_either(CHAMONIX, 100)
     assert servers.hosts == [IGN_HOST, SECOND_HOST]
 
@@ -772,7 +774,7 @@ def test_only_agreed_sources_are_contacted(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_no_agreed_source_in_the_area(answering: Answering) -> None:
     asked = answering(lambda _url: b"")
-    with pytest.raises(NoTopographyError):
+    with pytest.raises(NoTopographyError, match="None of the chosen sources can be asked"):
         fetch_heights(LONDON, 10, [IGN, "unknown"])
     assert asked == []
 
