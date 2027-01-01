@@ -306,9 +306,9 @@ def test_too_many_files_skip_the_provider(serving: Serving, side: float, *, list
         assert server.lists == []
 
 
-def test_the_files_around_the_limited_cells_are_few_too() -> None:
-    # Cells of over a kilometre on the side of the box of Switzerland: 27 files for the ones the
-    # limits count, and 306 for all of them
+def test_large_cells_on_the_side_of_the_box_may_need_too_many_files() -> None:
+    # The box of Switzerland has 21 columns and 5 rows of the cells of this area, 1.7 km wide on the
+    # ground: they are in 306 files
     area = around(5.1314361, 47.5712925, 282_899.4, 5_658.0)
     assert SWITZERLAND not in [provider.source for provider in possible_providers(area, 128)]
 
@@ -658,7 +658,7 @@ def test_a_damaged_directory_is_never_another_error(
         # An HTTPError: what the server answers past the end of the file
         with contextlib.suppress(NotHeightsError, urllib.error.HTTPError):
             cog = topography_cog.Cog(read)
-            window = cog.window((200.0, 500.0, 600.0, 900.0), (2.0, 2.0))
+            window = cog.window((200.0, 500.0, 600.0, 900.0), 0)
             assert sum(part.length for part in window.parts) <= 100_000_000
             window.heights([read(part.start, part.length) for part in window.parts])
             decoded += 1
@@ -672,7 +672,7 @@ def test_lerc_parameters_too_large_are_refused(values: list[int]) -> None:
         flat(1.0), (0.0, 256.0), 1.0, 256, 256, compression=LERC, changed={50674: ("Q", values)}
     )
     with pytest.raises(NotHeightsError):
-        topography_cog.Cog(file.read).window((0.0, 0.0, 256.0, 256.0), (1.0, 1.0))
+        topography_cog.Cog(file.read).window((0.0, 0.0, 256.0, 256.0), 0)
 
 
 def test_a_short_block_is_never_followed_by_another() -> None:
@@ -683,7 +683,7 @@ def test_a_short_block_is_never_followed_by_another() -> None:
         return file.read(start, length - 8 if start == 1 << 16 else length)
 
     with pytest.raises(NotHeightsError):
-        topography_cog.Cog(read).window((0.0, 0.0, 8_192.0, 8_192.0), (1.0, 1.0))
+        topography_cog.Cog(read).window((0.0, 0.0, 8_192.0, 8_192.0), 0)
 
 
 @pytest.mark.parametrize("size", [(512, 512), (256, 128)])
@@ -741,7 +741,7 @@ def test_each_kind_of_file_is_read(
     cog = topography_cog.Cog(file.read)
     assert cog.bounds == (10.0, 500.0, 610.0, 900.0)
     assert cog.pixel == (2.0, 2.0)
-    window = cog.window((300.0, 500.0, 610.0, 620.0), (2.0, 2.0))
+    window = cog.window((300.0, 500.0, 610.0, 620.0), 0)
     heights, bounds = window.heights([file.read(part.start, part.length) for part in window.parts])
     # From the tiles around, to the sides of the file
     left, bottom, right, top = bounds
@@ -755,9 +755,23 @@ def test_each_kind_of_file_is_read(
     assert np.array_equal(heights, file.ground(xs, ys))
 
 
+@pytest.mark.parametrize("held", [7.999, 8.002])
+def test_the_copy_read_is_the_one_the_kept_heights_are_named_after(
+    serving: Serving, monkeypatch: pytest.MonkeyPatch, held: float
+) -> None:
+    # The real American files: 10 812 pixels, then 1 351, which are 8.003 times wider and not 8
+    service = cog_service(UNITED_STATES)
+    server = serving(service, flat(300.0))
+    pixel = 1 / 10_800
+    monkeypatch.setattr(topography_services, "_cell_sides", lambda *_: (held * pixel, held * pixel))
+    fetch_heights(own_area(service, 20_000.0), 256, [UNITED_STATES])
+    levels = {level for file in server.files.values() if file for level in file.levels_read}
+    assert levels == {math.floor(math.log2(held))}
+
+
 def test_neighbouring_tiles_are_asked_together() -> None:
     file = VirtualCog(flat(1.0), (0.0, 1_024.0), 1.0, 1_024, 1_024, compression=NO_COMPRESSION)
-    window = topography_cog.Cog(file.read).window((0.0, 0.0, 1_024.0, 1_024.0), (1.0, 1.0))
+    window = topography_cog.Cog(file.read).window((0.0, 0.0, 1_024.0, 1_024.0), 0)
     # 16 tiles of 256 KB, 1 MB at most at once
     assert len(window.parts) <= 6
     assert sum(part.length for part in window.parts) < 16 * (1 << 18) + 1_000
@@ -765,7 +779,7 @@ def test_neighbouring_tiles_are_asked_together() -> None:
 
 def test_a_truncated_part_is_refused() -> None:
     file = VirtualCog(flat(1.0), (0.0, 256.0), 1.0, 256, 256)
-    window = topography_cog.Cog(file.read).window((0.0, 0.0, 256.0, 256.0), (1.0, 1.0))
+    window = topography_cog.Cog(file.read).window((0.0, 0.0, 256.0, 256.0), 0)
     (part,) = window.parts
     with pytest.raises(NotHeightsError):
         window.heights([file.read(part.start, part.length - 1)])

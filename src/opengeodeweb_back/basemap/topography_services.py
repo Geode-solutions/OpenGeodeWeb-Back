@@ -811,9 +811,9 @@ class FilesProvider(Provider, ABC):
         # The same ones for all the parts asked
         sides = _cell_sides(cells, self.covered(cells), self.crs)
         # The copy read in a file: each one is half as large as the one before
-        halves = math.floor(math.log2(min(sides) / self.pixel) + ROUNDING)
-        origin = self._origin(self.corner, self.size, self.copies, max(0, halves))
-        heights = partial(self._heights, cells, connection, sides)
+        halvings = max(0, math.floor(math.log2(min(sides) / self.pixel) + ROUNDING))
+        origin = self._origin(self.corner, self.size, self.copies, halvings)
+        heights = partial(self._heights, cells, connection, halvings)
         yield Answer(self.name, origin, _at_once(heights), partial(self._reached, cells))
 
     def _may_exist(self, _place: _Place) -> bool:
@@ -876,7 +876,7 @@ class FilesProvider(Provider, ABC):
             raise NotHeightsError
 
     def _heights(
-        self, cells: Cells, connection: Connection, sides: tuple[float, float], covered: Block
+        self, cells: Cells, connection: Connection, halvings: int, covered: Block
     ) -> Heights:
         """The heights of the cells covered, found at their centres in the files."""
         centres = _centres(cells, covered, self.crs)
@@ -902,7 +902,7 @@ class FilesProvider(Provider, ABC):
                 return None
             self._check(cog, place)
             (left, bottom), (right, top) = centres[held].min(axis=0), centres[held].max(axis=0)
-            return _OpenFile(url, held, cog.window((left, bottom, right, top), sides))
+            return _OpenFile(url, held, cog.window((left, bottom, right, top), halvings))
 
         heights = np.full(len(centres), np.nan)
         addresses = self._addresses(self._places(cells, covered), server, connection)

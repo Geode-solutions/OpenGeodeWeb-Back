@@ -450,8 +450,8 @@ class Cog:
         width, height = (right - left) / level.columns, (top - bottom) / level.rows
         if self._copies == Copies.MEANS_OF_WHOLE_PIXELS:
             # The power of two nearest to the ratio of the sizes
-            width = (right - left) / whole.columns * _doubled(whole.columns / level.columns)
-            height = (top - bottom) / whole.rows * _doubled(whole.rows / level.rows)
+            width = (right - left) / whole.columns * 2.0 ** _halvings(whole.columns, level.columns)
+            height = (top - bottom) / whole.rows * 2.0 ** _halvings(whole.rows, level.rows)
         return width, height
 
     def _corner(self, level: _Level) -> tuple[float, float]:
@@ -462,18 +462,17 @@ class Cog:
         (width, height), (whole_width, whole_height) = self._pixel(level), self.pixel
         return left - (width - whole_width) / 2, top + (height - whole_height) / 2
 
-    def window(self, area: Bounds, largest: tuple[float, float]) -> Window:
+    def window(self, area: Bounds, halvings: int) -> Window:
         """The tiles with the heights around the positions of an area inside the file.
 
-        From its coarsest level whose pixels are not larger than a width and a height, else from
-        its finest one.
+        From its coarsest level not halved more times than asked. The sizes are rounded: a level
+        halved three times may have pixels 8.003 times as wide.
         """
+        whole = self._levels[0]
         fine = [
-            level
-            for level in self._levels
-            if all(side <= most for side, most in zip(self._pixel(level), largest, strict=True))
+            level for level in self._levels if _halvings(whole.columns, level.columns) <= halvings
         ]
-        level = min(fine, key=lambda level: level.columns, default=self._levels[0])
+        level = min(fine, key=lambda level: level.columns)
         width, height = self._pixel(level)
         left, top = self._corner(level)
         # Without a last pixel mostly past the side: its height is the one of its part inside
@@ -522,8 +521,9 @@ class Cog:
         )
 
 
-def _doubled(ratio: float) -> float:
-    return 2.0 ** round(math.log2(ratio))
+def _halvings(whole: int, size: int) -> int:
+    """How many times the size of a level is half the whole one."""
+    return round(math.log2(whole / size))
 
 
 def _tiles(first: float, last: float, pixels: int, side: int) -> tuple[int, int]:
