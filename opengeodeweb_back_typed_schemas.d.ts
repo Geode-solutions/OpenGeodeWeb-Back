@@ -40,7 +40,7 @@ export interface BasemapTopographyProvidersResponse {
     /**
      * The providers whose licence was checked and allows the heights in the project, in the
      * order they are contacted: the first one having the heights, except in small holes, is
-     * used. The worldwide one is last.
+     * used, else the one having the most. Empty when no provider covers the area.
      */
     providers: TopographyProvider[];
 }
@@ -50,11 +50,7 @@ export interface BasemapTopographyProvidersResponse {
  * running this server when it is contacted.
  */
 export interface TopographyProvider {
-    /**
-     * Country of the provider, as an ISO 3166-1 alpha-2 code. For the worldwide one, the
-     * country of its servers.
-     */
-    country:               string;
+    country:               string; // Country of the provider, as an ISO 3166-1 alpha-2 code.
     /**
      * Whether personal data is protected there as in the European Union: a country of the EU or
      * the EEA, or an adequacy decision covering this provider.
@@ -74,9 +70,10 @@ export interface TopographyProvider {
 
 /**
  * Download the ground heights of an area and add them to the project as a triangulated
- * surface. Answers 400 when the CRS is unknown or cannot represent the area, 404 when the
- * chosen providers have no height in the area, and 502 when one of them gave no answer and
- * no other has heights.
+ * surface. Where the chosen provider has no height, the surface has a hole. Answers 400
+ * when the CRS is unknown or cannot represent the area, 404 when none of the chosen
+ * providers has any height in the area, and 502 when none has any and one of them gave no
+ * answer.
  */
 export interface BasemapTopographyParams {
     bounds:    TopographyBounds; // The area to cover, in the units of the CRS.

@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, override
 import numpy as np
 import numpy.typing as npt
 import pytest
-from PIL import Image
 
 # Local application imports
 from opengeodeweb_back.basemap import (
@@ -33,7 +32,7 @@ from opengeodeweb_back.basemap import (
     topography_sources,
 )
 from opengeodeweb_back.basemap.basemap_providers import USER_AGENT
-from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS, HALF_WORLD
+from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS
 from opengeodeweb_back.basemap.topography_sources import (
     NoTopographyError,
     TopographyFailedError,
@@ -50,20 +49,15 @@ type Heights = npt.NDArray[np.float64]
 # Heights at Web Mercator coordinates: one x per column, one y per row
 type Ground = Callable[[Heights, Heights], Heights]
 
-TILE_PIXELS = 512
 IGN_HOST = "data.geopf.fr"
-AWS_HOST = "elevation-tiles-prod-eu.s3.eu-central-1.amazonaws.com"
+SECOND_HOST = "second.test"
 # The requests and the decoding are tested whatever the licence of each entry
 pytestmark = pytest.mark.usefixtures("every_height_provider_offered")
 
 IGN = "ign_rge_alti"
-AWS = "aws_terrain_tiles"
+SECOND = "second"
 IGN_MISSING = -99999.0
-IGN_CREDIT = "© IGN - RGE ALTI (2024), Licence Ouverte 2.0"
-USGS_SRTM = "SRTM data courtesy of the U.S. Geological Survey"
-GENERIC_CREDIT = (
-    "Terrain Tiles, sources: https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
-)
+IGN_CREDIT = "IGN - RGE ALTI, 2024, Licence Ouverte 2.0 (modified)"
 
 
 def around(longitude: float, latitude: float, width: float, height: float) -> Bounds:
@@ -73,8 +67,8 @@ def around(longitude: float, latitude: float, width: float, height: float) -> Bo
     return (x - width / 2, y - height / 2, x + width / 2, y + height / 2)
 
 
-def fetch_ign_or_aws(bounds: Bounds, max_side: int) -> topography_sources.HeightGrid:
-    return fetch_heights(bounds, max_side, [IGN, AWS])
+def fetch_either(bounds: Bounds, max_side: int) -> topography_sources.HeightGrid:
+    return fetch_heights(bounds, max_side, [IGN, SECOND])
 
 
 CHAMONIX = around(6.87, 45.92, 10_000.0, 5_000.0)
@@ -94,10 +88,15 @@ def sloping_from(bounds: Bounds) -> Ground:
     return lambda xs, ys: (xs - bounds[0]) / 64 + 10 * (ys[:, None] - bounds[1]) / 64
 
 
-def tiff(heights: Heights, dtype: str = "float32") -> bytes:
-    output = io.BytesIO()
-    Image.fromarray(heights.astype(dtype)).save(output, format="TIFF", compression="tiff_deflate")
-    return output.getvalue()
+def with_gap(height: float, gap: tuple[slice, slice], missing: float = IGN_MISSING) -> Ground:
+    """A flat ground without heights in some rows and columns of pixels."""
+
+    def ground(xs: Heights, ys: Heights) -> Heights:
+        heights = np.full((ys.size, xs.size), height)
+        heights[gap] = missing
+        return heights
+
+    return ground
 
 
 def cell_centres(grid: topography_sources.HeightGrid) -> tuple[Heights, Heights]:
@@ -110,78 +109,52 @@ def cell_centres(grid: topography_sources.HeightGrid) -> tuple[Heights, Heights]
 
 @dataclass
 class FakeServers:
-    """Both height servers: each answers a ground, or raises its error."""
+    """The IGN and a second provider: each answers a ground, or raises its error."""
 
     ign: Ground | Exception = field(default_factory=lambda: http_error(503))
-    aws: Ground | Exception = field(default_factory=lambda: http_error(503))
-    # Header of a tile, and the error of the tiles that have one, by (z, x, y)
-    sources: Callable[[int, int, int], str] = lambda _z, _x, _y: "srtm/N45E006.tif"
-    tile_error: Callable[[int, int, int], Exception | None] = lambda _z, _x, _y: None
-    ign_queries: list[dict[str, str]] = field(default_factory=list)
-    tiles: list[tuple[int, int, int]] = field(default_factory=list)
+    second: Ground | Exception = field(default_factory=lambda: http_error(503))
+    hosts: list[str] = field(default_factory=list)
+    queries: list[dict[str, str]] = field(default_factory=list)
 
-    def get(self, url: str) -> tuple[bytes, str]:
+    def get(self, url: str) -> bytes:
         parts = urllib.parse.urlparse(url)
         assert parts.scheme == "https"
-        if parts.netloc == IGN_HOST:
-            return self._ign_answer(dict(urllib.parse.parse_qsl(parts.query))), ""
-        assert parts.netloc == AWS_HOST
-        folder, z, x, y = parts.path.removesuffix(".tif").strip("/").split("/")
-        assert folder == "geotiff"
-        return self._aws_answer(int(z), int(x), int(y))
-
-    def _ign_answer(self, query: dict[str, str]) -> bytes:
-        self.ign_queries.append(query)
-        if isinstance(self.ign, Exception):
-            raise self.ign
+        query = dict(urllib.parse.parse_qsl(parts.query))
+        self.hosts.append(parts.netloc)
+        self.queries.append(query)
+        answer = {IGN_HOST: self.ign, SECOND_HOST: self.second}[parts.netloc]
+        if isinstance(answer, Exception):
+            raise answer
         x_min, y_min, x_max, y_max = map(float, query["BBOX"].split(","))
         columns, rows = int(query["WIDTH"]), int(query["HEIGHT"])
         xs = x_min + (np.arange(columns) + 0.5) * (x_max - x_min) / columns
         ys = y_max - (np.arange(rows) + 0.5) * (y_max - y_min) / rows
-        return self.ign(xs, ys).astype("<f4").tobytes()
-
-    def _aws_answer(self, z: int, x: int, y: int) -> tuple[bytes, str]:
-        self.tiles.append((z, x, y))
-        error = self.aws if isinstance(self.aws, Exception) else self.tile_error(z, x, y)
-        if error is not None:
-            raise error
-        assert not isinstance(self.aws, Exception)
-        pixel = pixel_size(z)
-        xs = -HALF_WORLD + (x * TILE_PIXELS + np.arange(TILE_PIXELS) + 0.5) * pixel
-        ys = HALF_WORLD - (y * TILE_PIXELS + np.arange(TILE_PIXELS) + 0.5) * pixel
-        return tiff(self.aws(xs, ys)), self.sources(z, x, y)
-
-
-def pixel_size(z: int) -> float:
-    return 2 * HALF_WORLD / (TILE_PIXELS << z)
+        return answer(xs, ys).astype("<f4").tobytes()
 
 
 @pytest.fixture
 def servers(monkeypatch: pytest.MonkeyPatch) -> FakeServers:
+    """The second provider covers the world, and comes after all the others."""
+    providers = topography_providers.NATIONAL_PROVIDERS
+    ign = providers[0]
+    second = dataclasses.replace(
+        ign,
+        source=SECOND,
+        name="Second",
+        areas=((-180.0, -90.0, 180.0, 90.0),),
+        attribution="Second credit",
+        height_reference="Second reference",
+        url=lambda *asked: ign.url(*asked).replace(IGN_HOST, SECOND_HOST),
+    )
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (*providers, second))
     fake = FakeServers()
     monkeypatch.setattr(topography_sources, "download", fake.get)
     return fake
 
 
-def two_tiles(z: int, cell: float) -> Bounds:
-    """100 x 50 cells across the border between two tiles of zoom z, near London."""
-    border = -HALF_WORLD + (1 << (z - 1)) * TILE_PIXELS * pixel_size(z)
-    row = math.floor((HALF_WORLD - LONDON[1]) / (TILE_PIXELS * pixel_size(z)))
-    y = HALF_WORLD - (row + 0.5) * TILE_PIXELS * pixel_size(z)
-    return (border - 50 * cell, y - 25 * cell, border + 50 * cell, y + 25 * cell)
-
-
-def four_tiles(z: int, cell: float) -> Bounds:
-    """100 x 50 cells around a corner shared by four tiles of zoom z, near London."""
-    x_min, _, x_max, _ = two_tiles(z, cell)
-    row = math.floor((HALF_WORLD - LONDON[1]) / (TILE_PIXELS * pixel_size(z)))
-    y = HALF_WORLD - row * TILE_PIXELS * pixel_size(z)
-    return (x_min, y - 25 * cell, x_max, y + 25 * cell)
-
-
 def test_ign_heights_inside_france(servers: FakeServers) -> None:
     servers.ign = sloping_from(CHAMONIX)
-    grid = fetch_ign_or_aws(CHAMONIX, 100)
+    grid = fetch_either(CHAMONIX, 100)
 
     assert grid.heights.shape == (50, 100)
     assert grid.heights.dtype == np.float64
@@ -197,9 +170,9 @@ def test_ign_heights_inside_france(servers: FakeServers) -> None:
     assert grid.height_reference == (
         "French national levelling (NGF-IGN69 in mainland France, local system elsewhere)"
     )
-    assert servers.tiles == []
+    assert servers.hosts == [IGN_HOST]
 
-    (query,) = servers.ign_queries
+    (query,) = servers.queries
     query.pop("BBOX")
     assert query == {
         "SERVICE": "WMS",
@@ -222,7 +195,7 @@ def test_rows_repeated_by_the_server_give_no_steps(servers: FakeServers) -> None
         return slope
 
     servers.ign = repeating
-    heights = fetch_ign_or_aws(CHAMONIX, 100).heights
+    heights = fetch_either(CHAMONIX, 100).heights
 
     pixels = repeating(np.zeros(200), np.zeros(100))
     assert (np.diff(pixels, axis=0) == 0).all(axis=1).any()
@@ -234,62 +207,71 @@ def test_rows_repeated_by_the_server_give_no_steps(servers: FakeServers) -> None
 
 
 @pytest.mark.parametrize("missing", [IGN_MISSING, math.nan])
-def test_gap_in_ign_moves_everything_to_aws(servers: FakeServers, missing: float) -> None:
-    def with_gap(xs: Heights, ys: Heights) -> Heights:
-        heights = np.full((ys.size, xs.size), 1000.0)
-        heights[:, :20] = missing
-        return heights
+def test_a_complete_second_wins_over_a_partial_first(servers: FakeServers, missing: float) -> None:
+    servers.ign = with_gap(1000.0, np.s_[:, :20], missing)
+    servers.second = flat(7.0)
+    grid = fetch_either(CHAMONIX, 100)
 
-    servers.ign = with_gap
-    servers.aws = flat(7.0)
-    grid = fetch_ign_or_aws(CHAMONIX, 100)
-
-    assert len(servers.ign_queries) == 1
-    assert grid.source == "aws_terrain_tiles"
-    assert grid.name == "AWS Terrain Tiles"
-    assert grid.height_reference == ("Mean sea level, reference depending on the source dataset")
+    assert servers.hosts == [IGN_HOST, SECOND_HOST]
+    # Nothing is left of the first
     assert np.all(grid.heights == 7.0)
-
-
-def test_gap_in_a_provider_moves_to_the_next(monkeypatch: pytest.MonkeyPatch) -> None:
-    ign = dataclasses.replace(
-        topography_providers.NATIONAL_PROVIDERS[0], status="verified", exportable=True
-    )
-    second = dataclasses.replace(
-        ign,
-        source="second",
-        name="Second",
-        url=lambda _bounds, columns, rows: f"https://second.test/{columns}/{rows}",
-        attribution="Second credit",
-        height_reference="Second reference",
-    )
-    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (ign, second))
-    hosts: list[str | None] = []
-
-    def answer(url: str) -> tuple[bytes, str]:
-        hosts.append(urllib.parse.urlparse(url).hostname)
-        height = IGN_MISSING if hosts[-1] == IGN_HOST else 7.0
-        return np.full((100, 200), height, "<f4").tobytes(), ""
-
-    monkeypatch.setattr(topography_sources, "download", answer)
-    grid = fetch_heights(CHAMONIX, 100, ["second", "ign_rge_alti"])
-
-    assert hosts == [IGN_HOST, "second.test"]
-    assert np.all(grid.heights == 7.0)
-    assert (grid.source, grid.name) == ("second", "Second")
+    assert (grid.source, grid.name) == (SECOND, "Second")
     assert (grid.attribution, grid.height_reference) == ("Second credit", "Second reference")
+
+
+def test_a_partial_answer_is_used_with_its_holes(servers: FakeServers) -> None:
+    servers.ign = with_gap(1000.0, np.s_[:, :20])
+    servers.second = flat(math.nan)
+    grid = fetch_either(CHAMONIX, 100)
+
+    assert servers.hosts == [IGN_HOST, SECOND_HOST]
+    assert (grid.source, grid.attribution) == (IGN, IGN_CREDIT)
+    assert np.all(np.isnan(grid.heights[:, :10]))
+    assert np.all(grid.heights[:, 10:] == 1000.0)
+
+
+@pytest.mark.parametrize(
+    ("ign_gap", "second_gap", "source"), [(40, 20, SECOND), (20, 40, IGN), (20, 20, IGN)]
+)
+def test_the_larger_partial_answer_is_used(
+    servers: FakeServers, ign_gap: int, second_gap: int, source: str
+) -> None:
+    servers.ign = with_gap(1000.0, np.s_[:, :ign_gap])
+    # On the other side: the gaps of one could be filled by the other
+    servers.second = with_gap(7.0, np.s_[:, -second_gap:])
+    grid = fetch_either(CHAMONIX, 100)
+
+    assert grid.source == source
+    assert np.isnan(grid.heights).sum() == 50 * 10
+    assert np.nanmin(grid.heights) == np.nanmax(grid.heights)
+
+
+@pytest.mark.parametrize("ign_fails", [True, False])
+def test_a_partial_answer_wins_over_a_failure(servers: FakeServers, *, ign_fails: bool) -> None:
+    partial = with_gap(7.0, np.s_[:, :20])
+    if ign_fails:
+        servers.second = partial
+    else:
+        servers.ign = partial
+    grid = fetch_either(CHAMONIX, 100)
+
+    assert servers.hosts == [IGN_HOST, SECOND_HOST]
+    assert grid.source == (SECOND if ign_fails else IGN)
+    assert np.isnan(grid.heights).sum() == 50 * 10
 
 
 @pytest.mark.parametrize(
     "failure", [http_error(503), TimeoutError(), lambda _xs, _ys: np.zeros((2, 2))]
 )
-def test_ign_failure_falls_back_to_aws(servers: FakeServers, failure: Exception | Ground) -> None:
+def test_after_a_failure_the_next_is_used(
+    servers: FakeServers, failure: Exception | Ground
+) -> None:
     servers.ign = failure
-    servers.aws = flat(7.0)
-    grid = fetch_ign_or_aws(CHAMONIX, 100)
+    servers.second = flat(7.0)
+    grid = fetch_either(CHAMONIX, 100)
 
-    assert len(servers.ign_queries) == 1
-    assert grid.source == "aws_terrain_tiles"
+    assert servers.hosts == [IGN_HOST, SECOND_HOST]
+    assert grid.source == SECOND
     assert np.all(grid.heights == 7.0)
 
 
@@ -298,9 +280,9 @@ def test_ign_error_is_closed_and_logged_with_its_code(
 ) -> None:
     body = io.BytesIO(b"maintenance")
     servers.ign = urllib.error.HTTPError("https://example.test", 503, "", Message(), body)
-    servers.aws = flat(7.0)
+    servers.second = flat(7.0)
     with caplog.at_level(logging.WARNING):
-        fetch_ign_or_aws(CHAMONIX, 100)
+        fetch_either(CHAMONIX, 100)
 
     assert body.closed
     assert "IGN RGE ALTI failed (HTTP 503)" in caplog.text
@@ -312,7 +294,7 @@ def hanging_host(servers: FakeServers, monkeypatch: pytest.MonkeyPatch) -> Itera
     hosts: list[str] = []
     released = threading.Event()
 
-    def get(url: str) -> tuple[bytes, str]:
+    def get(url: str) -> bytes:
         if urllib.parse.urlparse(url).hostname in hosts:
             released.wait(5)
         return servers.get(url)
@@ -323,28 +305,41 @@ def hanging_host(servers: FakeServers, monkeypatch: pytest.MonkeyPatch) -> Itera
     released.set()
 
 
-def test_hanging_ign_leaves_time_to_aws(servers: FakeServers, hanging_host: list[str]) -> None:
+def test_past_the_deadline_no_other_is_asked(servers: FakeServers, hanging_host: list[str]) -> None:
     hanging_host.append(IGN_HOST)
     servers.ign = flat(1.0)
-    servers.aws = flat(7.0)
+    servers.second = flat(7.0)
     start = time.monotonic()
-    grid = fetch_ign_or_aws(CHAMONIX, 100)
+    with pytest.raises(TopographyFailedError, match="IGN RGE ALTI"):
+        fetch_either(CHAMONIX, 100)
+    # The whole deadline for the first, and the request still running is not waited for
+    assert 0.9 < time.monotonic() - start < 2
+    assert SECOND_HOST not in servers.hosts
 
-    assert time.monotonic() - start < 1
-    assert grid.source == "aws_terrain_tiles"
-    assert np.all(grid.heights == 7.0)
+
+def test_a_late_provider_leaves_the_rest_of_the_time(
+    servers: FakeServers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def get(url: str) -> bytes:
+        if IGN_HOST in url:
+            # The connection gives up before the deadline
+            time.sleep(0.6)
+            raise TimeoutError
+        return servers.get(url)
+
+    monkeypatch.setattr(topography_sources, "download", get)
+    monkeypatch.setattr(topography_sources, "FETCH_DEADLINE_SECONDS", 2)
+    servers.second = flat(7.0)
+    assert fetch_either(CHAMONIX, 100).source == SECOND
 
 
-def test_hanging_servers_fail_at_the_deadline(
+def test_a_partial_answer_is_used_at_the_deadline(
     servers: FakeServers, hanging_host: list[str]
 ) -> None:
-    hanging_host += [IGN_HOST, AWS_HOST]
-    servers.aws = flat(7.0)
-    start = time.monotonic()
-    with pytest.raises(TopographyFailedError):
-        fetch_ign_or_aws(CHAMONIX, 100)
-    # One deadline for both, and the requests still running are not waited for
-    assert 0.9 < time.monotonic() - start < 2
+    hanging_host.append(SECOND_HOST)
+    servers.ign = with_gap(1000.0, np.s_[:, :20])
+    servers.second = flat(7.0)
+    assert fetch_either(CHAMONIX, 100).source == IGN
 
 
 @pytest.mark.parametrize(
@@ -357,9 +352,9 @@ def test_hanging_servers_fail_at_the_deadline(
 )
 def test_outside_france_ign_is_not_asked(servers: FakeServers, bounds: Bounds) -> None:
     servers.ign = flat(1.0)
-    servers.aws = flat(7.0)
-    assert fetch_ign_or_aws(bounds, 100).source == "aws_terrain_tiles"
-    assert servers.ign_queries == []
+    servers.second = flat(7.0)
+    assert fetch_either(bounds, 100).source == SECOND
+    assert servers.hosts == [SECOND_HOST]
 
 
 @pytest.mark.parametrize(
@@ -378,125 +373,25 @@ def test_every_french_territory_asks_the_ign(
     servers: FakeServers, longitude: float, latitude: float
 ) -> None:
     servers.ign = flat(1.0)
-    grid = fetch_ign_or_aws(around(longitude, latitude, 1_000.0, 1_000.0), 10)
+    grid = fetch_either(around(longitude, latitude, 1_000.0, 1_000.0), 10)
     assert grid.source == "ign_rge_alti"
 
 
-def test_aws_resampling_across_tiles(servers: FakeServers) -> None:
-    # Cells of 1.5 pixels of zoom 12: most samples fall between pixel centres
-    bounds = four_tiles(12, 1.5 * pixel_size(12))
-    pixel = pixel_size(12)
-
-    def slope(xs: Heights, ys: Heights) -> Heights:
-        # Halves and quarters of a metre per pixel: exact in float32
-        return (xs - bounds[0]) / pixel / 2 + (ys[:, None] - bounds[1]) / pixel / 4
-
-    def rounded_slope(xs: Heights, ys: Heights) -> Heights:
-        return np.round(slope(xs, ys) * 64) / 64
-
-    servers.aws = rounded_slope
-    grid = fetch_ign_or_aws(bounds, 100)
-
-    assert {z for z, _, _ in servers.tiles} == {12}
-    assert len(servers.tiles) == 4
-    assert np.abs(grid.heights - slope(*cell_centres(grid))).max() < 1e-6
-
-
-def test_a_missing_tile_leaves_a_hole(servers: FakeServers) -> None:
-    west_tile = (1 << 11) - 1
-    servers.aws = flat(7.0)
-    servers.tile_error = lambda _z, x, _y: http_error(404) if x == west_tile else None
-    heights = fetch_ign_or_aws(two_tiles(12, 1.5 * pixel_size(12)), 100).heights
-
-    assert np.all(np.isnan(heights[:, :50]))
-    assert np.all(heights[:, 51:] == 7.0)
-
-
-@pytest.mark.parametrize(("dtype", "nodata"), [("int32", -32768.0), ("float32", -3.4e38)])
-def test_a_missing_pixel_is_not_interpolated(
-    servers: FakeServers, monkeypatch: pytest.MonkeyPatch, dtype: str, nodata: float
-) -> None:
-    def checkered(_url: str) -> tuple[bytes, str]:
-        heights = np.full((TILE_PIXELS, TILE_PIXELS), 7.0)
-        heights[::8, ::8] = nodata
-        return tiff(heights, dtype), ""
-
-    monkeypatch.setattr(topography_sources, "download", checkered)
-    heights = fetch_ign_or_aws(two_tiles(12, 1.5 * pixel_size(12)), 100).heights
-
-    assert servers.tiles == []
-    assert 0 < np.isnan(heights).sum() < heights.size
-    assert np.all(heights[~np.isnan(heights)] == 7.0)
-
-
-@pytest.mark.parametrize(
-    ("cell", "zoom"),
-    [
-        (pixel_size(10) * 1.01, 10),
-        (pixel_size(10) * 0.99, 11),
-        (pixel_size(13) * 0.99, 13),
-        (0.1, 13),
-        (pixel_size(0) * 1.5, 0),
-    ],
-)
-def test_aws_zoom_never_above_13(servers: FakeServers, cell: float, zoom: int) -> None:
-    servers.aws = flat(7.0)
-    x, y = LONDON[0], LONDON[1]
-    grid = fetch_ign_or_aws((x - 5 * cell, y - 5 * cell, x + 5 * cell, y + 5 * cell), 10)
-    assert {z for z, _, _ in servers.tiles} == {zoom}
-    assert np.nanmax(grid.heights) == 7.0
-
-
-def test_aws_credits_follow_the_header(servers: FakeServers) -> None:
-    west_tile = (1 << 11) - 1
-    servers.aws = flat(7.0)
-    servers.sources = lambda _z, x, _y: (
-        "uk_lidar/a.tif, srtm/N51W001.tif, uk_lidar/b.tif"
-        if x == west_tile
-        else "srtm/N51E000.tif, ned/ned19_a.tif, ned13/b.tif"
-    )
-    grid = fetch_ign_or_aws(two_tiles(12, 1.5 * pixel_size(12)), 100)
-    # Both NED folders hold the same dataset
-    assert grid.attribution == (
-        "© Environment Agency copyright and/or database right 2015. All rights reserved."
-        f" | {USGS_SRTM} | 3DEP data courtesy of the U.S. Geological Survey"
-    )
-
-
-@pytest.mark.parametrize(
-    ("header", "credit"),
-    [
-        ("", GENERIC_CREDIT),
-        ("moon/a.tif", GENERIC_CREDIT),
-        ("moon/a.tif, srtm/b.tif, mars/c.tif", f"{GENERIC_CREDIT} | {USGS_SRTM}"),
-    ],
-)
-def test_unknown_dataset_gets_the_generic_credit(
-    servers: FakeServers, header: str, credit: str
-) -> None:
-    servers.aws = flat(7.0)
-    servers.sources = lambda _z, _x, _y: header
-    assert fetch_ign_or_aws(LONDON, 100).attribution == credit
-
-
 @pytest.mark.parametrize("error", [http_error(403), http_error(503), TimeoutError()])
-def test_aws_failure_raises(servers: FakeServers, error: Exception) -> None:
-    servers.aws = error
+def test_all_failing_raises(servers: FakeServers, error: Exception) -> None:
+    servers.ign = error
+    servers.second = error
     with pytest.raises(TopographyFailedError):
-        fetch_ign_or_aws(LONDON, 100)
-
-
-@pytest.mark.parametrize("body", [b"<html>maintenance</html>", tiff(np.zeros((4, 4)))])
-def test_an_answer_that_is_not_a_tile_raises(monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
-    monkeypatch.setattr(topography_sources, "download", lambda _url: (body, ""))
-    with pytest.raises(TopographyFailedError):
-        fetch_ign_or_aws(LONDON, 100)
+        fetch_either(CHAMONIX, 100)
+    assert servers.hosts == [IGN_HOST, SECOND_HOST]
 
 
 def test_no_height_raises(servers: FakeServers) -> None:
-    servers.aws = http_error(404)
+    servers.ign = flat(IGN_MISSING)
+    servers.second = flat(math.nan)
     with pytest.raises(NoTopographyError):
-        fetch_ign_or_aws(LONDON, 100)
+        fetch_either(CHAMONIX, 100)
+    assert servers.hosts == [IGN_HOST, SECOND_HOST]
 
 
 @pytest.mark.parametrize(
@@ -515,9 +410,9 @@ def test_no_height_raises(servers: FakeServers) -> None:
 def test_grid_shape(
     servers: FakeServers, width: float, height: float, shape: tuple[int, int]
 ) -> None:
-    servers.aws = flat(7.0)
+    servers.second = flat(7.0)
     asked = around(-0.12, 51.5, width, height)
-    grid = fetch_ign_or_aws(asked, 100)
+    grid = fetch_either(asked, 100)
 
     assert grid.heights.shape == shape
     x_min, y_min, x_max, y_max = grid.bounds_3857
@@ -547,7 +442,6 @@ def local_server(
                 self.end_headers()
                 return
             self.send_response(200)
-            self.send_header("x-amz-meta-x-imagery-sources", "srtm/a.tif")
             self.end_headers()
             self.wfile.write(b"body")
 
@@ -568,7 +462,7 @@ def local_server(
 def test_a_request_only_names_the_application() -> None:
     received: list[Message] = []
     with local_server(received) as address:
-        assert download(f"{address}/") == (b"body", "srtm/a.tif")
+        assert download(f"{address}/") == b"body"
 
     (headers,) = received
     assert headers["User-Agent"] == USER_AGENT
@@ -599,7 +493,7 @@ def test_a_redirect_to_another_host_is_refused() -> None:
 def test_a_redirect_within_the_host_is_followed() -> None:
     received: list[Message] = []
     with local_server(received, "/area", "/moved") as address:
-        assert download(f"{address}/area") == (b"body", "srtm/a.tif")
+        assert download(f"{address}/area") == b"body"
     assert len(received) == 2
 
 
@@ -708,6 +602,8 @@ class Service:
     query: dict[str, str]
     # Cells asked around the 50 x 50 ones of the area
     border: int = 0
+    # Asked per cell in each direction
+    pixels: int = 2
 
 
 SERVICES = [
@@ -765,6 +661,7 @@ SERVICES = [
         "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/"
         "DigitalTerrainModelFormatTIFF",
         WCS | {"COVERAGE": "DTM_PL-KRON86-NH_TIFF", "FORMAT": "image/tiff"},
+        pixels=1,
     ),
     Service(
         "nrw_dgm",
@@ -820,9 +717,9 @@ def answering(monkeypatch: pytest.MonkeyPatch) -> Callable[[Callable[[str], byte
     def install(body: Callable[[str], bytes]) -> list[str]:
         asked: list[str] = []
 
-        def get(url: str) -> tuple[bytes, str]:
+        def get(url: str) -> bytes:
             asked.append(url)
-            return body(url), ""
+            return body(url)
 
         monkeypatch.setattr(topography_sources, "download", get)
         return asked
@@ -859,14 +756,15 @@ def test_each_provider_builds_its_request(service: Service, answering: Answering
     border = service.border * (bounds[2] - bounds[0]) / 50
     x_min, y_min, x_max, y_max = bounds
     assert area == pytest.approx((x_min - border, y_min - border, x_max + border, y_max + border))
-    side = 2 * (50 + 2 * service.border)
+    pixels = service.pixels
+    side = pixels * (50 + 2 * service.border)
     assert (rows, columns) == (side, side)
     assert set(query) - set(service.query) in ({"BBOX", "WIDTH", "HEIGHT"}, {"bbox", "size"})
     assert grid.source == service.source
-    # The north row first, two pixels averaged per cell
-    inside = slice(2 * service.border, side - 2 * service.border)
-    pixels = slope(side, side)[inside, inside]
-    assert np.array_equal(grid.heights, pixels.reshape(50, 2, 50, 2).mean(axis=(1, 3)))
+    # The north row first, the pixels of a cell averaged
+    inside = slice(pixels * service.border, side - pixels * service.border)
+    blocks = slope(side, side)[inside, inside].reshape(50, pixels, 50, pixels)
+    assert np.array_equal(grid.heights, blocks.mean(axis=(1, 3)))
 
 
 @pytest.mark.parametrize("source", ["ea_lidar_dtm", "ingv_tinitaly"])
@@ -934,16 +832,20 @@ def test_no_data_values_are_gaps(
     answering: Answering, source: str, value: float, nodata: str | None
 ) -> None:
     def across_a_border(url: str) -> bytes:
-        heights = slope(*grid_asked(url)[1:])
-        heights[:, :40] = value
+        (left, _, right, _), rows, columns = grid_asked(url)
+        heights = slope(rows, columns)
+        # The first 20 of the 50 columns of the area, and what is asked before them
+        x_min, _, x_max, _ = place_of(source)
+        border = x_min + (x_max - x_min) * 20 / 50
+        heights[:, : round((border - left) / (right - left) * columns)] = value
         if source == "ign_es_mdt":
             return arcgrid(heights, nodata="" if nodata is None else f"NODATA_value {nodata}\n")
         return geotiff(heights, nodata=nodata)
 
-    asked = answering(across_a_border)
-    with pytest.raises(NoTopographyError):
-        fetch_heights(place_of(source), 50, [source])
-    assert len(asked) == 1
+    answering(across_a_border)
+    missing = np.isnan(fetch_heights(place_of(source), 50, [source]).heights)
+    assert missing[:, :20].all()
+    assert not missing[:, 20:].any()
 
 
 def test_the_sea_at_zero_is_a_height(answering: Answering) -> None:
@@ -957,11 +859,6 @@ def test_low_ground_is_a_height(answering: Answering) -> None:
     # The shore of the Dead Sea is the lowest
     answering(lambda url: geotiff(np.full(grid_asked(url)[1:], -430.0)))
     assert np.all(fetch_heights(place_of("nrw_dgm"), 50, ["nrw_dgm"]).heights == -430.0)
-
-
-def test_aws_keeps_the_sea_bed(servers: FakeServers) -> None:
-    servers.aws = flat(-5_000.0)
-    assert np.all(fetch_heights(LONDON, 10, [AWS]).heights == -5_000.0)
 
 
 def heights_with(
@@ -993,29 +890,31 @@ def test_a_small_hole_inside_is_kept(answering: Answering) -> None:
     assert np.array_equal(heights[~np.isnan(heights)], whole[~np.isnan(heights)])
 
 
-@pytest.mark.parametrize(("row", "column"), [(0, 25), (49, 25), (25, 0), (25, 49)])
+def test_a_small_hole_does_not_ask_the_next(servers: FakeServers) -> None:
+    servers.ign = with_gap(1000.0, np.s_[40:44, 60:62])
+    servers.second = flat(7.0)
+    assert fetch_either(CHAMONIX, 100).source == IGN
+    assert servers.hosts == [IGN_HOST]
+
+
+@pytest.mark.parametrize(("row", "column"), [(0, 25), (49, 25), (25, 0), (25, 99)])
 def test_a_missing_cell_on_the_edge_moves_to_the_next(
-    answering: Answering, row: int, column: int
+    servers: FakeServers, row: int, column: int
 ) -> None:
-    def hole(pixels: Heights) -> None:
-        pixels[2 * row : 2 * row + 2, 2 * column : 2 * column + 2] = -9999.0
+    gap = np.s_[2 * row : 2 * row + 2, 2 * column : 2 * column + 2]
+    servers.ign = with_gap(1000.0, gap)
+    servers.second = flat(7.0)
+    assert fetch_either(CHAMONIX, 100).source == SECOND
 
-    with pytest.raises(NoTopographyError):
-        heights_with(answering, hole)
 
-
-def test_more_than_a_hundredth_missing_moves_to_the_next(answering: Answering) -> None:
-    def missing(cells: int) -> Callable[[Heights], None]:
-        def hole(pixels: Heights) -> None:
-            pixels[20:22, 10 : 10 + 2 * min(cells, 25)] = -9999.0
-            pixels[30:32, 10 : 10 + 2 * (cells - min(cells, 25))] = -9999.0
-
-        return hole
-
-    # 2500 cells
-    assert np.isnan(heights_with(answering, missing(25))).sum() == 25
-    with pytest.raises(NoTopographyError):
-        heights_with(answering, missing(26))
+@pytest.mark.parametrize(("cells", "source"), [(50, IGN), (51, SECOND)])
+def test_more_than_a_hundredth_missing_moves_to_the_next(
+    servers: FakeServers, cells: int, source: str
+) -> None:
+    # Of 5000 cells
+    servers.ign = with_gap(1000.0, np.s_[20:22, 10 : 10 + 2 * cells])
+    servers.second = flat(7.0)
+    assert fetch_either(CHAMONIX, 100).source == source
 
 
 def test_a_cell_needs_half_of_its_pixels(answering: Answering) -> None:
@@ -1075,15 +974,15 @@ def test_reading_a_tiff_leaves_no_file(
 def test_a_tiff_of_two_bands_moves_to_the_next(
     servers: FakeServers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    servers.aws = flat(7.0)
+    servers.second = flat(7.0)
 
-    def get(url: str) -> tuple[bytes, str]:
-        if AWS_HOST in url:
+    def get(url: str) -> bytes:
+        if SECOND_HOST in url:
             return servers.get(url)
-        return geotiff(slope(*grid_asked(url)[1:]), bands=[32, 32]), ""
+        return geotiff(slope(*grid_asked(url)[1:]), bands=[32, 32])
 
     monkeypatch.setattr(topography_sources, "download", get)
-    assert fetch_heights(place_of("ahn_dtm"), 50, ["ahn_dtm", AWS]).source == AWS
+    assert fetch_heights(place_of("ahn_dtm"), 50, ["ahn_dtm", SECOND]).source == SECOND
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")  # of Pillow, on the damaged tags
@@ -1107,25 +1006,49 @@ def test_tiffs_read_at_once_are_not_mixed() -> None:
 
 
 @pytest.mark.parametrize("source", ["nrw_dgm", "brandenburg_dgm1", "mv_dgm", "gugik_nmt"])
-def test_too_large_area_skips_the_provider(
-    servers: FakeServers, monkeypatch: pytest.MonkeyPatch, source: str
-) -> None:
-    servers.aws = flat(7.0)
-    hosts: list[str | None] = []
-
-    def get(url: str) -> tuple[bytes, str]:
-        hosts.append(urllib.parse.urlsplit(url).hostname)
-        if hosts[-1] == AWS_HOST:
-            return servers.get(url)
-        return geotiff(slope(*grid_asked(url)[1:])), ""
-
-    monkeypatch.setattr(topography_sources, "download", get)
+def test_too_large_area_skips_the_provider(answering: Answering, source: str) -> None:
+    asked = answering(lambda url: geotiff(slope(*grid_asked(url)[1:])))
     large, small = place_of(source, 21_000.0), place_of(source, 19_000.0)
-    assert fetch_heights(large, 128, [source, AWS]).source == AWS
-    assert set(hosts) == {AWS_HOST}
+    with pytest.raises(NoTopographyError):
+        fetch_heights(large, 128, [source])
+    assert asked == []
     assert source not in [provider.source for provider in possible_providers(large)]
-    assert fetch_heights(small, 128, [source, AWS]).source == source
+    assert fetch_heights(small, 128, [source]).source == source
     assert source in [provider.source for provider in possible_providers(small)]
+
+
+def seen(ground: Ground, url: str) -> Heights:
+    """The heights of a ground at the pixels of a request."""
+    (left, bottom, right, top), rows, columns = grid_asked(url)
+    xs = left + (np.arange(columns) + 0.5) * (right - left) / columns
+    ys = top - (np.arange(rows) + 0.5) * (top - bottom) / rows
+    return ground(xs, ys)
+
+
+@pytest.mark.parametrize(("max_side", "requests"), [(512, 1), (1000, 1), (1024, 4)])
+def test_north_rhine_westphalia_is_asked_by_blocks_of_pixels(
+    answering: Answering, max_side: int, requests: int
+) -> None:
+    bounds = place_of("nrw_dgm")
+    ground = sloping_from(bounds)
+    asked = answering(lambda url: geotiff(seen(ground, url)))
+    grid = fetch_heights(bounds, max_side, ["nrw_dgm"])
+
+    assert len(asked) == requests
+    # It refuses more than 2020
+    assert max(max(grid_asked(url)[1:]) for url in asked) <= 2_000
+    assert grid.heights.shape == (max_side, max_side)
+    assert grid.heights == pytest.approx(ground(*cell_centres(grid)), abs=1e-3)
+
+
+@pytest.mark.parametrize(("side", "pixels"), [(200.0, 100), (50.0, 200)])
+def test_poland_gets_one_pixel_per_cell_larger_than_its_data(
+    answering: Answering, side: float, pixels: int
+) -> None:
+    # 100 cells of 2 m, then of 0.5 m, for heights every metre
+    asked = answering(lambda url: geotiff(slope(*grid_asked(url)[1:])))
+    fetch_heights(place_of("gugik_nmt", side), 100, ["gugik_nmt"])
+    assert [grid_asked(url)[1:] for url in asked] == [(pixels, pixels)]
 
 
 def test_poland_is_asked_by_blocks(answering: Answering) -> None:
@@ -1133,14 +1056,7 @@ def test_poland_is_asked_by_blocks(answering: Answering) -> None:
     x_min, y_min, x_max, y_max = place_of("gugik_nmt", 12_000.0)
     bounds = (x_min, y_min, x_max, y_min + (y_max - y_min) * 7 / 12)
     ground = sloping_from(bounds)
-
-    def answer(url: str) -> bytes:
-        (left, bottom, right, top), rows, columns = grid_asked(url)
-        xs = left + (np.arange(columns) + 0.5) * (right - left) / columns
-        ys = top - (np.arange(rows) + 0.5) * (top - bottom) / rows
-        return geotiff(ground(xs, ys) + 1.0)
-
-    asked = answering(answer)
+    asked = answering(lambda url: geotiff(seen(ground, url) + 1.0))
     grid = fetch_heights(bounds, 120, ["gugik_nmt"])
 
     assert len(asked) == 6
@@ -1151,13 +1067,21 @@ def test_poland_is_asked_by_blocks(answering: Answering) -> None:
     assert grid.heights == pytest.approx(ground(*cell_centres(grid)) + 1.0, rel=1e-5)
 
 
+@pytest.mark.parametrize("side", [5_000.0, 5_004.0])
+def test_no_block_is_a_sliver(answering: Answering, side: float) -> None:
+    # About the size of the largest block, or a little over: a TIFF of one pixel cannot be read
+    asked = answering(lambda url: geotiff(slope(*grid_asked(url)[1:])))
+    fetch_heights(place_of("gugik_nmt", side), 1024, ["gugik_nmt"])
+    assert min(min(grid_asked(url)[1:]) for url in asked) >= 512
+
+
 def test_only_the_edge_of_the_whole_grid_counts_between_blocks(answering: Answering) -> None:
     def zeros_on_the_join(url: str) -> bytes:
         # The western blocks lack their last column, which is inside the grid
         bounds, rows, columns = grid_asked(url)
         pixels = slope(rows, columns)
         if bounds[0] < place_of("gugik_nmt", 0.0)[0] - 1:
-            pixels[20:24, -2:] = 0.0
+            pixels[10:12, -1:] = 0.0
         return geotiff(pixels)
 
     asked = answering(zeros_on_the_join)
@@ -1166,7 +1090,7 @@ def test_only_the_edge_of_the_whole_grid_counts_between_blocks(answering: Answer
     assert missing_cells(heights) == [[10, 63], [11, 63], [74, 63], [75, 63]]
 
 
-def test_a_block_without_heights_moves_to_the_next(answering: Answering) -> None:
+def test_a_block_without_heights_is_a_hole(answering: Answering) -> None:
     def answer(url: str) -> bytes:
         bounds, rows, columns = grid_asked(url)
         centre = place_of("gugik_nmt", 0.0)
@@ -1174,16 +1098,15 @@ def test_a_block_without_heights_moves_to_the_next(answering: Answering) -> None
         return geotiff(np.zeros((rows, columns)) if north_east else slope(rows, columns))
 
     answering(answer)
-    with pytest.raises(NoTopographyError):
-        fetch_heights(place_of("gugik_nmt", 9_999.0), 128, ["gugik_nmt"])
+    missing = np.isnan(fetch_heights(place_of("gugik_nmt", 9_999.0), 128, ["gugik_nmt"]).heights)
+    assert missing[:64, 64:].all()
+    assert missing.sum() == 64 * 64
 
 
-def test_only_agreed_sources_are_contacted(
-    servers: FakeServers, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_only_agreed_sources_are_contacted(monkeypatch: pytest.MonkeyPatch) -> None:
     hosts: list[str | None] = []
 
-    def failing(url: str) -> tuple[bytes, str]:
+    def failing(url: str) -> bytes:
         hosts.append(urllib.parse.urlsplit(url).hostname)
         raise http_error(503)
 
@@ -1191,13 +1114,12 @@ def test_only_agreed_sources_are_contacted(
     # In the boxes of France, the Netherlands, Flanders and North Rhine-Westphalia
     limburg = around(5.9, 50.85, 4_000.0, 4_000.0)
     possible = [provider.source for provider in possible_providers(limburg)]
-    assert possible == [IGN, "ahn_dtm", "dhmv_dtm", "nrw_dgm", AWS]
-    for source, host in ((IGN, IGN_HOST), ("ahn_dtm", "service.pdok.nl"), (AWS, AWS_HOST)):
+    assert possible == [IGN, "ahn_dtm", "dhmv_dtm", "nrw_dgm"]
+    for source, host in ((IGN, IGN_HOST), ("ahn_dtm", "service.pdok.nl")):
         hosts.clear()
         with pytest.raises(TopographyFailedError):
             fetch_heights(limburg, 10, [source])
-        assert set(hosts) == {host}
-    assert servers.tiles == []
+        assert hosts == [host]
 
 
 def test_no_agreed_source_in_the_area(answering: Answering) -> None:
@@ -1211,32 +1133,14 @@ def test_a_failure_is_not_taken_for_an_area_without_heights(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The Netherlands fail, Flanders answers a gap: the area may have heights
-    def get(url: str) -> tuple[bytes, str]:
+    def get(url: str) -> bytes:
         if "pdok" in url:
             raise TimeoutError
-        return geotiff(np.full(grid_asked(url)[1:], -9999.0)), ""
+        return geotiff(np.full(grid_asked(url)[1:], -9999.0))
 
     monkeypatch.setattr(topography_sources, "download", get)
     with pytest.raises(TopographyFailedError, match="AHN"):
         fetch_heights(around(5.0, 51.3, 4_000.0, 4_000.0), 10, ["ahn_dtm", "dhmv_dtm"])
-
-
-def test_after_the_national_deadline_only_aws_is_asked(
-    servers: FakeServers, hanging_host: list[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    servers.aws = flat(7.0)
-    hanging_host.append("service.pdok.nl")
-    hosts: list[str | None] = []
-    answer = topography_sources.download
-
-    def get(url: str) -> tuple[bytes, str]:
-        hosts.append(urllib.parse.urlsplit(url).hostname)
-        return answer(url)
-
-    monkeypatch.setattr(topography_sources, "download", get)
-    area = around(5.0, 51.3, 4_000.0, 4_000.0)
-    assert fetch_heights(area, 10, ["ahn_dtm", "dhmv_dtm", AWS]).source == AWS
-    assert set(hosts) == {"service.pdok.nl", AWS_HOST}
 
 
 def test_credits_carry_the_date_of_the_request(answering: Answering) -> None:
@@ -1246,7 +1150,7 @@ def test_credits_carry_the_date_of_the_request(answering: Answering) -> None:
     germany = fetch_heights(place_of("mv_dgm"), 10, ["mv_dgm"]).attribution
     days = {f"{before:%Y-%m-%d}", f"{datetime.now(UTC):%Y-%m-%d}"}
     assert estonia.removeprefix("Elevation data ")[:10] in days
-    assert germany in {f"© GeoBasis-DE/M-V {day[:4]}, CC BY 4.0" for day in days}
+    assert germany in {f"© GeoBasis-DE/M-V {day[:4]}, CC BY 4.0 (modified)" for day in days}
 
 
 @pytest.mark.parametrize(
@@ -1277,58 +1181,47 @@ def test_an_area_across_two_boxes_of_a_provider(
         ("to_check", False, False),
     ],
 )
-@pytest.mark.parametrize("worldwide", [False, True])
 def test_only_verified_and_exportable_providers_are_offered(
     monkeypatch: pytest.MonkeyPatch,
     status: topography_providers.Status,
     *,
     exportable: bool,
     offered: bool,
-    worldwide: bool,
 ) -> None:
-    if worldwide:
-        aws = topography_providers.AWS_TERRAIN_TILES
-        made_up = dataclasses.replace(aws, status=status, exportable=exportable)
-        monkeypatch.setattr(topography_sources, "AWS_TERRAIN_TILES", made_up)
-    else:
-        ign = topography_providers.NATIONAL_PROVIDERS[0]
-        entry = dataclasses.replace(ign, source="new", status=status, exportable=exportable)
-        monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (entry,))
-    source = AWS if worldwide else "new"
+    ign = topography_providers.NATIONAL_PROVIDERS[0]
+    entry = dataclasses.replace(ign, source="new", status=status, exportable=exportable)
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (entry,))
     asked: list[str] = []
 
-    def failing(url: str) -> tuple[bytes, str]:
+    def failing(url: str) -> bytes:
         asked.append(url)
         raise http_error(503)
 
     monkeypatch.setattr(topography_sources, "download", failing)
-    listed = [provider.source for provider in possible_providers(CHAMONIX)]
-    assert (source in listed) is offered
+    assert bool(possible_providers(CHAMONIX)) is offered
     # Even when named
     with pytest.raises(TopographyFailedError if offered else NoTopographyError):
-        fetch_heights(CHAMONIX, 10, [source])
+        fetch_heights(CHAMONIX, 10, ["new"])
     assert bool(asked) is offered
 
 
-def test_exportable_is_off_until_the_licence_is_checked() -> None:
-    provider = topography_providers.Provider(
-        source="new",
-        name="New",
-        provider="Somebody",
-        country="FR",
-        equivalent_protection=True,
-        licence="CC BY 4.0",
-        status="verified",
-    )
-    assert not provider.exportable
+def test_the_licences_left_to_check() -> None:
+    providers = topography_providers.NATIONAL_PROVIDERS
+    held = [provider for provider in providers if not provider.is_offered]
+    assert [provider.source for provider in held] == ["kartverket_nhm", "brandenburg_dgm1"]
+    assert all(provider.status == "to_check" and not provider.exportable for provider in held)
+
+
+def test_credits_say_that_the_heights_are_modified() -> None:
+    asking = ("CC BY", "DL-DE BY", "Licence Ouverte")
+    for provider in topography_providers.NATIONAL_PROVIDERS:
+        if provider.licence.startswith(asking):
+            said = ("(modified)", "Daten geändert)", "Obra derivada de ")
+            assert any(words in provider.attribution for words in said), provider.source
 
 
 def test_every_provider_says_who_it_is_and_its_licence() -> None:
-    providers: list[topography_providers.Provider] = [
-        *topography_providers.NATIONAL_PROVIDERS,
-        topography_providers.AWS_TERRAIN_TILES,
-    ]
-    for provider in providers:
+    for provider in topography_providers.NATIONAL_PROVIDERS:
         assert provider.provider
         assert provider.country.isalpha()
         assert provider.country.isupper()
@@ -1341,10 +1234,7 @@ def test_every_provider_says_who_it_is_and_its_licence() -> None:
 def test_the_host_is_the_one_asked() -> None:
     hosts = {
         provider.source: topography_sources.host(provider)
-        for provider in (
-            *topography_providers.NATIONAL_PROVIDERS,
-            topography_providers.AWS_TERRAIN_TILES,
-        )
+        for provider in topography_providers.NATIONAL_PROVIDERS
     }
     expected = {item.source: urllib.parse.urlsplit(item.address).netloc for item in SERVICES}
-    assert hosts == expected | {IGN: IGN_HOST, AWS: AWS_HOST}
+    assert hosts == expected | {IGN: IGN_HOST}

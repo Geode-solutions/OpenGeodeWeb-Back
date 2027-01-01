@@ -411,8 +411,4 @@ def every_height_provider_offered(monkeypatch: pytest.MonkeyPatch) -> None:
         dataclasses.replace(provider, status="verified", exportable=True)
         for provider in topography_providers.NATIONAL_PROVIDERS
     )
-    aws = dataclasses.replace(
-        topography_providers.AWS_TERRAIN_TILES, status="verified", exportable=True
-    )
     monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", nationals)
-    monkeypatch.setattr(topography_sources, "AWS_TERRAIN_TILES", aws)

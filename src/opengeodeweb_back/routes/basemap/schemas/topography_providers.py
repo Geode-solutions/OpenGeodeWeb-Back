@@ -56,9 +56,8 @@ class TopographyProvider(DataClassJsonMixin):
     running this server when it is contacted.
     """
     country: str
-    """Country of the provider, as an ISO 3166-1 alpha-2 code. For the worldwide one, the
-    country of its servers.
-    """
+    """Country of the provider, as an ISO 3166-1 alpha-2 code."""
+
     equivalent_protection: bool
     """Whether personal data is protected there as in the European Union: a country of the EU or
     the EEA, or an adequacy decision covering this provider.
@@ -93,7 +92,7 @@ class TopographyProvidersResponse(DataClassJsonMixin):
     providers: list[TopographyProvider]
     """The providers whose licence was checked and allows the heights in the project, in the
     order they are contacted: the first one having the heights, except in small holes, is
-    used. The worldwide one is last.
+    used, else the one having the most. Empty when no provider covers the area.
     """
 
 

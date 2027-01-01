@@ -57,7 +57,7 @@
     "properties": {
       "providers": {
         "type": "array",
-        "description": "The providers whose licence was checked and allows the heights in the project, in the order they are contacted: the first one having the heights, except in small holes, is used. The worldwide one is last.",
+        "description": "The providers whose licence was checked and allows the heights in the project, in the order they are contacted: the first one having the heights, except in small holes, is used, else the one having the most. Empty when no provider covers the area.",
         "items": {
           "title": "TopographyProvider",
           "type": "object",
@@ -78,7 +78,7 @@
             "country": {
               "type": "string",
               "pattern": "^[A-Z]{2}$",
-              "description": "Country of the provider, as an ISO 3166-1 alpha-2 code. For the worldwide one, the country of its servers."
+              "description": "Country of the provider, as an ISO 3166-1 alpha-2 code."
             },
             "host": {
               "type": "string",

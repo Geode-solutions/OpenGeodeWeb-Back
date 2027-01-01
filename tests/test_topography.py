@@ -49,7 +49,7 @@ LAMBERT = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "2154", "RGF93 v
 # Around Chamonix, in Lambert-93 then in Web Mercator
 CHAMONIX = (995_000.0, 6_538_000.0, 1_005_000.0, 6_543_000.0)
 CHAMONIX_3857 = (760_000.0, 5_765_000.0, 764_000.0, 5_768_000.0)
-SOURCES = ["ign_rge_alti", "aws_terrain_tiles"]
+SOURCES = ["ign_rge_alti", "ingv_tinitaly"]
 CREDIT = "© IGN"
 REFERENCE = "French national levelling"
 
@@ -272,10 +272,10 @@ def test_no_topography_is_404(client: FlaskClient, heights: FakeHeights) -> None
 
 def test_servers_down_is_502(client: FlaskClient, heights: FakeHeights) -> None:
     before = data_ids()
-    heights.answer = TopographyFailedError("Terrain Tiles failed (HTTP 503)")
+    heights.answer = TopographyFailedError("IGN RGE ALTI failed (HTTP 503)")
     response = ask(client)
     assert response.status_code == 502
-    assert "Terrain Tiles failed (HTTP 503)" in response.get_json()["description"]
+    assert "IGN RGE ALTI failed (HTTP 503)" in response.get_json()["description"]
     assert data_ids() == before
 
 
@@ -380,7 +380,6 @@ def test_providers_route_lists_them_in_order_without_any_request(
         ("ahn_dtm", "NL"),
         ("dhmv_dtm", "BE"),
         ("nrw_dgm", "DE"),
-        ("aws_terrain_tiles", "DE"),
     ]
     assert all(provider["equivalent_protection"] is True for provider in providers)
     assert all(provider["exportable"] is True for provider in providers)
@@ -400,7 +399,22 @@ def test_providers_follow_the_margin(client: FlaskClient) -> None:
 
     assert "nrw_dgm" in sources(margin=False)
     assert "nrw_dgm" not in sources(margin=True)
-    assert sources(margin=True)[-1] == "aws_terrain_tiles"
+
+
+@pytest.mark.parametrize(
+    ("area", "expected"),
+    [
+        pytest.param((2.0, 47.0, 2.1, 47.1), ["ign_rge_alti"], id="France"),
+        pytest.param((8.3, 61.6, 8.4, 61.7), [], id="Norway, whose licence is not checked"),
+        pytest.param((-30.0, 40.0, -29.9, 40.1), [], id="Atlantic"),
+    ],
+)
+def test_providers_follow_the_area(
+    client: FlaskClient, area: tuple[float, float, float, float], expected: list[str]
+) -> None:
+    response = ask_providers(client, area)
+    assert response.status_code == 200
+    assert [provider["id"] for provider in response.get_json()["providers"]] == expected
 
 
 def test_providers_of_an_invalid_area_are_400(client: FlaskClient) -> None:

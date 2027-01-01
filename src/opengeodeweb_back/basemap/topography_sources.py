@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 # Standard library imports
-import io
+import itertools
 import logging
 import math
 import time
@@ -10,13 +10,10 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from http import HTTPStatus
 from typing import TYPE_CHECKING, override
 
 # Third party imports
 import numpy as np
-import numpy.typing as npt
-from PIL import Image
 
 # Local application imports
 from opengeodeweb_back.basemap.basemap_providers import USER_AGENT
@@ -25,21 +22,15 @@ from opengeodeweb_back.basemap.basemap_tiles import (
     EARTH_RADIUS,
     FETCH_DEADLINE_SECONDS,
     FETCH_TIMEOUT_SECONDS,
-    HALF_WORLD,
     SSL_CONTEXT,
     download_pool,
 )
 from opengeodeweb_back.basemap.topography_formats import NotHeightsError
-from opengeodeweb_back.basemap.topography_providers import (
-    AWS_TERRAIN_TILES,
-    NATIONAL_PROVIDERS,
-    NationalProvider,
-)
+from opengeodeweb_back.basemap.topography_providers import NATIONAL_PROVIDERS
 from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, WGS84, convert_xy_corners
 
 if TYPE_CHECKING:
     from collections.abc import Collection
-    from concurrent.futures import ThreadPoolExecutor
     from http.client import HTTPMessage
     from typing import IO
 
@@ -48,9 +39,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Deeper than any ocean, lower than the shore of the Dead Sea (-430 m), or higher than any ground:
-# the servers write such values where they have no height. Only AWS has the sea beds
-LOWEST_SEA_BED = -12_000.0
+# Lower than the shore of the Dead Sea (-430 m), or higher than any ground: the servers write such
+# values where they have no height
 LOWEST_GROUND = -500.0
 HIGHEST_HEIGHT = 1e30
 MIN_SIDE = 2
@@ -60,54 +50,13 @@ FINEST_SIDE = 1024
 # Pixels asked per cell in each direction, then averaged: the servers take the nearest height of
 # their own grid, and the rows they repeat would draw steps on the slopes
 PIXELS_PER_CELL = 2
-# Valid pixels a cell needs, and missing cells a national provider may leave inside the area, both
-# as a part of them: small holes come from buildings, ponds and the joins of map sheets
+# Valid pixels a cell needs, and missing cells a complete answer may have inside the area, both as
+# a part of them: small holes come from buildings, ponds and the joins of map sheets
 MIN_VALID_PIXELS = 0.5
 MAX_MISSING_CELLS = 0.01
-# Part of the download deadline the national providers share: the rest is kept for AWS
-NATIONAL_DEADLINE_RATIO = 0.5
 # A provider asked by blocks: larger areas skip it, and it gets a few requests at once
 MAX_BLOCKS = 16
 BLOCK_WORKERS = 4
-
-
-# The copy hosted in Frankfurt: the area must not leave the European Union
-AWS_URL = "https://elevation-tiles-prod-eu.s3.eu-central-1.amazonaws.com/geotiff/{z}/{x}/{y}.tif"
-AWS_TILE_PIXELS = 512
-AWS_MAX_ZOOM = 13
-AWS_WORKERS = 8
-AWS_SOURCES_HEADER = "x-amz-meta-x-imagery-sources"
-
-# Credits copied from the attribution document of the tiles, \u2013 being its en dashes
-AWS_CREDITS_URL = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
-AWS_GENERIC_CREDIT = f"Terrain Tiles, sources: {AWS_CREDITS_URL}"
-_USGS_3DEP = "3DEP data courtesy of the U.S. Geological Survey"
-# By folder of the files in AWS_SOURCES_HEADER: only those named in joerd or unambiguous
-AWS_CREDITS = {
-    "austria": "© offene Daten Österreichs \u2013 Digitales Geländemodell (DGM) Österreich.",
-    "etopo1": (
-        "DOC/NOAA/NESDIS/NCEI > National Centers for Environmental Information, NESDIS, NOAA, "
-        "U.S. Department of Commerce"
-    ),
-    "eudem": (
-        "Produced using Copernicus data and information funded by the European Union - "
-        "EU-DEM layers."
-    ),
-    "geoscience_au": "© Commonwealth of Australia (Geoscience Australia) 2017.",
-    "gmted": "GMTED2010 data courtesy of the U.S. Geological Survey",
-    "kartverket": "© Kartverket",
-    "ned": _USGS_3DEP,
-    "ned13": _USGS_3DEP,
-    "ned19": _USGS_3DEP,
-    "ned_topobathy": _USGS_3DEP,
-    "nrcan_cdem": "Contains information licensed under the Open Government Licence \u2013 Canada.",
-    "nzlinz": (
-        "Copyright 2011 Crown copyright (c) Land Information New Zealand and the New Zealand "
-        "Government. All rights reserved"
-    ),
-    "srtm": "SRTM data courtesy of the U.S. Geological Survey",
-    "uk_lidar": "© Environment Agency copyright and/or database right 2015. All rights reserved.",
-}
 
 
 class TopographyFailedError(Exception):
@@ -172,14 +121,6 @@ class _Cells:
         left, top = x_min + block.left * self.size, y_max - block.top * self.size
         return (left, top - block.rows * self.size, left + block.columns * self.size, top)
 
-    def centres(self) -> tuple[Heights, Heights]:
-        """The x of each column and the y of each row, from the north-west corner."""
-        x_min, _, _, y_max = self.bounds_3857
-        return (
-            x_min + (np.arange(self.columns) + 0.5) * self.size,
-            y_max - (np.arange(self.rows) + 0.5) * self.size,
-        )
-
 
 def _cells(bounds_3857: Bounds, max_side: int) -> _Cells:
     x_min, y_min, x_max, y_max = bounds_3857
@@ -220,42 +161,49 @@ _OPENER = urllib.request.build_opener(
 _OPENER.addheaders = [("User-Agent", USER_AGENT)]
 
 
-def download(url: str) -> tuple[bytes, str]:
-    """The body, and the files an AWS tile was made from ("" when not given)."""
+def download(url: str) -> bytes:
     with _OPENER.open(url, timeout=FETCH_TIMEOUT_SECONDS) as response:
-        return response.read(), response.headers.get(AWS_SOURCES_HEADER, "")
+        content: bytes = response.read()
+    return content
 
 
-def _without_missing(
-    heights: npt.NDArray[np.floating | np.integer],
-    lowest: float,
-    missing: tuple[float, ...] = (),
-) -> Heights:
-    values = heights.astype(np.float64)
+def _without_missing(heights: Heights, missing: tuple[float, ...]) -> Heights:
+    values = heights.copy()
     values[
         ~np.isfinite(values)
-        | (values < lowest)
+        | (values < LOWEST_GROUND)
         | (values > HIGHEST_HEIGHT)
         | np.isin(values, missing)
     ] = np.nan
     return values
 
 
-def _blocks(provider: NationalProvider, cells: _Cells) -> list[_Block]:
-    """The cells to ask at once, at most largest_block wide and high."""
+def _pixels_per_cell(provider: Provider, cells: _Cells) -> int:
+    above = provider.single_pixel_above
+    return 1 if above is not None and cells.spacing > above else PIXELS_PER_CELL
+
+
+def _even_parts(length: int, largest: int) -> list[tuple[int, int]]:
+    """The start and the end of the fewest parts, without a small one left at the end."""
+    count = math.ceil(length / largest)
+    return list(itertools.pairwise(length * index // count for index in range(count + 1)))
+
+
+def _blocks(provider: Provider, cells: _Cells) -> list[_Block]:
+    """The cells to ask at once, at most largest_block and largest_pixels wide and high."""
     side = max(cells.rows, cells.columns)
     if provider.largest_block is not None:
-        side = max(1, math.floor(provider.largest_block / cells.spacing))
+        side = min(side, max(1, math.floor(provider.largest_block / cells.spacing)))
+    if provider.largest_pixels is not None:
+        side = min(side, provider.largest_pixels // _pixels_per_cell(provider, cells))
     return [
-        _Block(top, left, min(side, cells.rows - top), min(side, cells.columns - left))
-        for top in range(0, cells.rows, side)
-        for left in range(0, cells.columns, side)
+        _Block(top, left, bottom - top, right - left)
+        for top, bottom in _even_parts(cells.rows, side)
+        for left, right in _even_parts(cells.columns, side)
     ]
 
 
-def _can_answer(
-    provider: NationalProvider, corners: list[tuple[float, float]], cells: _Cells
-) -> bool:
+def _can_answer(provider: Provider, corners: list[tuple[float, float]], cells: _Cells) -> bool:
     """Whether the provider is offered, and has an area holding the cells, not too large for it."""
     extent = max(cells.rows, cells.columns) * cells.spacing
     return (
@@ -269,76 +217,65 @@ def _can_answer(
     )
 
 
-def _providers_of(cells: _Cells) -> list[NationalProvider]:
+def _providers_of(cells: _Cells) -> list[Provider]:
     corners = convert_xy_corners(cells.bounds_3857, WEB_MERCATOR, WGS84)
     return [provider for provider in NATIONAL_PROVIDERS if _can_answer(provider, corners, cells)]
 
 
 def possible_providers(bounds_3857: Bounds) -> list[Provider]:
     """The providers fetch_heights may contact for an area, the preferred first."""
-    # The finest grid is cut in the fewest blocks
-    providers: list[Provider] = [*_providers_of(_cells(bounds_3857, FINEST_SIDE))]
-    if AWS_TERRAIN_TILES.is_offered:
-        providers.append(AWS_TERRAIN_TILES)
-    return providers
+    # The finest grid is cut in the fewest blocks by largest_block, and in few by largest_pixels
+    return _providers_of(_cells(bounds_3857, FINEST_SIDE))
 
 
 def host(provider: Provider) -> str:
     """The server asked for the heights, which may not belong to the provider."""
-    url = AWS_URL
-    if isinstance(provider, NationalProvider):
-        url = provider.url((0.0, 0.0, 1.0, 1.0), 1, 1)
-    return urllib.parse.urlsplit(url).netloc
+    return urllib.parse.urlsplit(provider.url((0.0, 0.0, 1.0, 1.0), 1, 1)).netloc
 
 
-def _block_heights(provider: NationalProvider, block: _Block, border: int, body: bytes) -> Heights:
-    """The heights of a block, asked with border cells around it."""
-    rows, columns = block.rows + 2 * border, block.columns + 2 * border
-    decoded = provider.decode(body, rows * PIXELS_PER_CELL, columns * PIXELS_PER_CELL)
-    pixels = _without_missing(decoded, LOWEST_GROUND, provider.missing).reshape(
-        rows, PIXELS_PER_CELL, columns, PIXELS_PER_CELL
-    )
+def _block_heights(provider: Provider, asked: _Block, per_cell: int, body: bytes) -> Heights:
+    """The heights of the cells asked, each the mean of its pixels."""
+    rows, columns = asked.rows, asked.columns
+    decoded = provider.decode(body, rows * per_cell, columns * per_cell)
+    pixels = _without_missing(decoded, provider.missing).reshape(rows, per_cell, columns, per_cell)
     valid = np.count_nonzero(~np.isnan(pixels), axis=(1, 3))
     heights: Heights = np.nansum(pixels, axis=(1, 3)) / np.maximum(valid, 1)
-    heights[valid < MIN_VALID_PIXELS * PIXELS_PER_CELL**2] = np.nan
-    return heights[border : rows - border, border : columns - border]
+    heights[valid < MIN_VALID_PIXELS * per_cell**2] = np.nan
+    return heights
 
 
-def _lacks_heights(heights: Heights) -> bool:
-    """Whether cells are missing on the edge, where a border or a coast may be, or too many."""
+def _is_complete(heights: Heights) -> bool:
+    """Whether few cells are missing, none on the edge where a border or a coast may be."""
     missing = np.isnan(heights)
     edges = (missing[0], missing[-1], missing[:, 0], missing[:, -1])
-    return any(edge.any() for edge in edges) or bool(missing.mean() > MAX_MISSING_CELLS)
+    return not any(edge.any() for edge in edges) and bool(missing.mean() <= MAX_MISSING_CELLS)
 
 
-def _national_heights(provider: NationalProvider, cells: _Cells, deadline: float) -> Heights | None:
-    """The heights of a provider, NaN in its small holes, None when it lacks more.
+def _provider_heights(provider: Provider, cells: _Cells, deadline: float) -> Heights:
+    """The heights of a provider, NaN where it has none.
 
-    Sources are never mixed.
-
-    Raises TopographyFailedError when it fails.
+    Raises TopographyFailedError when it fails, even for one block.
     """
     blocks = _blocks(provider, cells)
-    border = math.ceil(max(blocks[0].rows, blocks[0].columns) * provider.border_ratio)
+    per_cell = _pixels_per_cell(provider, cells)
+    largest = max(max(block.rows, block.columns) for block in blocks)
+    border = math.ceil(largest * provider.border_ratio)
     asked = [block.widened(border) for block in blocks]
     urls = [
-        provider.url(
-            cells.bounds_of(wide), wide.columns * PIXELS_PER_CELL, wide.rows * PIXELS_PER_CELL
-        )
+        provider.url(cells.bounds_of(wide), wide.columns * per_cell, wide.rows * per_cell)
         for wide in asked
     ]
-    heights = np.zeros((cells.rows, cells.columns))
+    heights = np.empty((cells.rows, cells.columns))
     try:
         # A pool of its own: when it hangs, it takes no thread from the next providers
         with download_pool(min(len(blocks), BLOCK_WORKERS)) as pool:
             answers = pool.map(download, urls, timeout=deadline - time.monotonic())
-            for block, (body, _) in zip(blocks, answers, strict=True):
+            for block, wide, body in zip(blocks, asked, answers, strict=True):
                 heights[
                     block.top : block.top + block.rows, block.left : block.left + block.columns
-                ] = _block_heights(provider, block, border, body)
-                # The blocks to come are not missing yet: the next ones are not waited for
-                if _lacks_heights(heights):
-                    return None
+                ] = _block_heights(provider, wide, per_cell, body)[
+                    border : border + block.rows, border : border + block.columns
+                ]
     except urllib.error.HTTPError as error:
         error.close()
         msg = f"{provider.name} failed (HTTP {error.code})"
@@ -352,144 +289,50 @@ def _national_heights(provider: NationalProvider, cells: _Cells, deadline: float
     return heights
 
 
-def _aws_pixel_size(z: int) -> float:
-    return 2 * HALF_WORLD / (AWS_TILE_PIXELS << z)
-
-
-def _aws_zoom(cell_size: float) -> int:
-    return next((z for z in range(AWS_MAX_ZOOM) if _aws_pixel_size(z) <= cell_size), AWS_MAX_ZOOM)
-
-
-def _aws_tile(z: int, x: int, y: int) -> tuple[Heights, str] | None:
-    """The heights of a tile and the files it was made from, None when it does not exist."""
-    try:
-        content, files = download(AWS_URL.format(z=z, x=x, y=y))
-        with Image.open(io.BytesIO(content), formats=["TIFF"]) as image:
-            heights = _without_missing(np.asarray(image), LOWEST_SEA_BED)
-    except urllib.error.HTTPError as error:
-        error.close()
-        if error.code == HTTPStatus.NOT_FOUND:
-            return None
-        msg = f"Terrain Tiles failed (HTTP {error.code})"
-        raise TopographyFailedError(msg) from error
-    except DOWNLOAD_ERRORS as error:  # UnidentifiedImageError included
-        msg = f"Terrain Tiles failed ({type(error).__name__})"
-        raise TopographyFailedError(msg) from error
-    if heights.shape != (AWS_TILE_PIXELS, AWS_TILE_PIXELS):
-        msg = "Terrain Tiles failed (not a tile)"
-        raise TopographyFailedError(msg)
-    return heights, files
-
-
-def _aws_attribution(files_of_tiles: list[str]) -> str:
-    """One credit per dataset, in order of appearance."""
-    folders = (
-        file.strip().partition("/")[0] for files in files_of_tiles for file in files.split(",")
-    )
-    return " | ".join(
-        dict.fromkeys(AWS_CREDITS.get(folder, AWS_GENERIC_CREDIT) for folder in folders)
-    )
-
-
-def _bilinear(pixels: Heights, rows: Heights, columns: Heights) -> Heights:
-    """Pixels at fractional rows and columns, NaN when any pixel used is."""
-    # On a pixel centre both neighbours are that pixel: the next one is not touched
-    top, bottom = np.floor(rows).astype(int), np.ceil(rows).astype(int)
-    left, right = np.floor(columns).astype(int), np.ceil(columns).astype(int)
-    down, across = (rows - top)[:, None], columns - left
-    upper = pixels[np.ix_(top, left)] * (1 - across) + pixels[np.ix_(top, right)] * across
-    lower = pixels[np.ix_(bottom, left)] * (1 - across) + pixels[np.ix_(bottom, right)] * across
-    resampled: Heights = upper * (1 - down) + lower * down
-    return resampled
-
-
-def _aws_heights(cells: _Cells, pool: ThreadPoolExecutor, deadline: float) -> tuple[Heights, str]:
-    """The heights resampled from the tiles, and the credits of the datasets behind them."""
-    z = _aws_zoom(cells.size)
-    xs, ys = cells.centres()
-    # In pixels of the whole world from its north-west corner, whole numbers at pixel centres
-    columns = (xs + HALF_WORLD) / _aws_pixel_size(z) - 0.5
-    rows = (HALF_WORLD - ys) / _aws_pixel_size(z) - 0.5
-    x_min = math.floor(columns[0]) // AWS_TILE_PIXELS
-    x_max = math.ceil(columns[-1]) // AWS_TILE_PIXELS
-    y_min = math.floor(rows[0]) // AWS_TILE_PIXELS
-    y_max = math.ceil(rows[-1]) // AWS_TILE_PIXELS
-    last = (1 << z) - 1
-    tiles = [
-        (x, y)
-        for y in range(max(0, y_min), min(last, y_max) + 1)
-        for x in range(max(0, x_min), min(last, x_max) + 1)
-    ]
-    # Missing tiles, and the outside of the world, stay NaN
-    mosaic = np.full(
-        ((y_max - y_min + 1) * AWS_TILE_PIXELS, (x_max - x_min + 1) * AWS_TILE_PIXELS), np.nan
-    )
-    files_of_tiles: list[str] = []
-    answers = pool.map(lambda tile: _aws_tile(z, *tile), tiles, timeout=deadline - time.monotonic())
-    try:
-        for (x, y), answer in zip(tiles, answers, strict=True):
-            if answer is None:
-                continue
-            heights, files = answer
-            top, left = (y - y_min) * AWS_TILE_PIXELS, (x - x_min) * AWS_TILE_PIXELS
-            mosaic[top : top + AWS_TILE_PIXELS, left : left + AWS_TILE_PIXELS] = heights
-            files_of_tiles.append(files)
-    except TimeoutError as error:  # the deadline: a tile raises TopographyFailedError
-        msg = "Terrain Tiles failed (too slow)"
-        raise TopographyFailedError(msg) from error
-    resampled = _bilinear(mosaic, rows - y_min * AWS_TILE_PIXELS, columns - x_min * AWS_TILE_PIXELS)
-    return resampled, _aws_attribution(files_of_tiles)
-
-
 def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) -> HeightGrid:
     """The ground heights of an area, max_side cells on its longest side.
 
     The area needs a width and a height. Only the offered providers named in sources are
     contacted.
-    From the first national provider having them, except in small holes, else from the AWS
-    Terrain Tiles.
+    From the first provider having them, except in small holes, else from the one having the
+    most, NaN where it has none. Sources are never mixed.
     Raises TopographyFailedError when a provider failed and no other has heights, and
     NoTopographyError when none has any.
     """
     cells = _cells(bounds_3857, max_side)
-    start = time.monotonic()
-    national_deadline = start + FETCH_DEADLINE_SECONDS * NATIONAL_DEADLINE_RATIO
+    deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
     failure: TopographyFailedError | None = None
+    best: tuple[Provider, Heights] | None = None
+    most = 0
     for provider in _providers_of(cells):
         if provider.source not in sources:
             continue
-        if time.monotonic() >= national_deadline:
-            failure = TopographyFailedError("The national services are too slow")
+        if time.monotonic() >= deadline:
+            failure = failure or TopographyFailedError("The services are too slow")
             break
         try:
-            national_heights = _national_heights(provider, cells, national_deadline)
+            heights = _provider_heights(provider, cells, deadline)
         except TopographyFailedError as error:
-            logger.warning("%s: the next is used", error)
+            logger.warning("%s", error)
             failure = error
             continue
-        if national_heights is not None:
-            return HeightGrid(
-                bounds_3857=cells.bounds_3857,
-                heights=national_heights,
-                source=provider.source,
-                name=provider.name,
-                attribution=provider.attribution.format(today=datetime.now(UTC)),
-                height_reference=provider.height_reference,
-                spacing=cells.spacing,
-            )
-    if AWS_TERRAIN_TILES.is_offered and AWS_TERRAIN_TILES.source in sources:
-        with download_pool(AWS_WORKERS) as pool:
-            heights, attribution = _aws_heights(cells, pool, start + FETCH_DEADLINE_SECONDS)
-        if not np.isnan(heights).all():
-            return HeightGrid(
-                bounds_3857=cells.bounds_3857,
-                heights=heights,
-                source=AWS_TERRAIN_TILES.source,
-                name=AWS_TERRAIN_TILES.name,
-                attribution=attribution,
-                height_reference="Mean sea level, reference depending on the source dataset",
-                spacing=cells.spacing,
-            )
+        if _is_complete(heights):
+            best = provider, heights
+            break
+        found = int(np.count_nonzero(~np.isnan(heights)))
+        if found > most:
+            best, most = (provider, heights), found
+    if best is not None:
+        provider, heights = best
+        return HeightGrid(
+            bounds_3857=cells.bounds_3857,
+            heights=heights,
+            source=provider.source,
+            name=provider.name,
+            attribution=provider.attribution.format(today=datetime.now(UTC)),
+            height_reference=provider.height_reference,
+            spacing=cells.spacing,
+        )
     if failure is not None:
         raise failure
     msg = "No height in this area from the chosen sources"
