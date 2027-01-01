@@ -2,23 +2,31 @@ from __future__ import annotations
 
 # Standard library imports
 import io
+import math
 import struct
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 # Third party imports
 import numpy as np
 import numpy.typing as npt
 import opengeode as og
+from PIL import Image
 from PIL.TiffImagePlugin import ImageFileDirectory_v2
 
 type Heights = npt.NDArray[np.float64]
+# Around the pixels, in the CRS of the file: x_min, y_min, x_max, y_max
+type Bounds = tuple[float, float, float, float]
 
 TIFF_SIGNATURES = (b"II*\0", b"MM\0*")
 TIFF_COLUMNS = 256
 TIFF_ROWS = 257
 TIFF_BANDS = 277
+TIFF_STRIP_ROWS = 278
 TIFF_STRIP_SIZES = 279
+TIFF_TILE_COLUMNS = 322
+TIFF_TILE_ROWS = 323
 TIFF_TILE_SIZES = 325
 # What a damaged directory raises
 TIFF_ERRORS = (KeyError, OSError, SyntaxError, TypeError, ValueError, struct.error)
@@ -27,6 +35,11 @@ TIFF_ATTRIBUTE = "band_1"
 ARCGRID_NO_DATA = "nodata_value"
 # Little-endian float32
 BIL_DTYPE = np.dtype("<f4")
+GSI_TILE_PIXELS = 256
+# The GSI writes centimetres as a number of 24 bits in the colors, this one where it has none
+GSI_MISSING = 1 << 23
+GSI_RANGE = 1 << 24
+GSI_RESOLUTION = 0.01
 
 
 class NotHeightsError(Exception):
@@ -49,33 +62,51 @@ def _tiff_tags(body: bytes) -> ImageFileDirectory_v2:
     return tags
 
 
-def _check_tiff(body: bytes, rows: int, columns: int) -> bool:
-    """Whether the file holds the data of all its tiles: ArcGIS leaves out the empty ones.
+@dataclass(frozen=True)
+class _TiffLayout:
+    """The size of a TIFF, and the tiles or strips without data: ArcGIS leaves them out."""
 
-    Raises NotHeightsError when it is not one band of the size asked.
-    """
-    try:
-        tags = _tiff_tags(body)
-        shape = (tags[TIFF_ROWS], tags[TIFF_COLUMNS], tags.get(TIFF_BANDS, 1))
-        sizes = tags.get(TIFF_TILE_SIZES, tags.get(TIFF_STRIP_SIZES, 1))
-    except TIFF_ERRORS as error:
-        raise NotHeightsError from error
-    if shape != (rows, columns, 1):
-        raise NotHeightsError
-    return bool(np.all(sizes))
+    rows: int
+    columns: int
+    tile_rows: int
+    tile_columns: int
+    empty: list[int]
+
+    def without_empty(self, heights: Heights) -> Heights:
+        """The heights, NaN in the empty tiles: they read as zeros."""
+        values = heights.copy()
+        across = math.ceil(self.columns / self.tile_columns)
+        for tile in self.empty:
+            top, left = tile // across * self.tile_rows, tile % across * self.tile_columns
+            values[top : top + self.tile_rows, left : left + self.tile_columns] = np.nan
+        return values
 
 
-def decode_tiff(body: bytes, rows: int, columns: int) -> Heights:
-    """The heights of a GeoTIFF, NaN where it is tagged as without data.
-
-    The IO plugins of OpenGeode must be registered: blueprint_routes does it for the application.
-    """
+def _tiff_layout(body: bytes) -> _TiffLayout:
+    """Raises NotHeightsError when the body is not a TIFF of one band."""
     # An error page is recognized here: the reader would log an error
     if not body.startswith(TIFF_SIGNATURES):
         raise NotHeightsError
-    if not _check_tiff(body, rows, columns):
-        # An empty tile reads as zeros
-        return np.full((rows, columns), np.nan)
+    try:
+        tags = _tiff_tags(body)
+        rows, columns = int(tags[TIFF_ROWS]), int(tags[TIFF_COLUMNS])
+        sizes = tags.get(TIFF_TILE_SIZES, tags.get(TIFF_STRIP_SIZES, ()))
+        layout = _TiffLayout(
+            rows=rows,
+            columns=columns,
+            tile_rows=int(tags.get(TIFF_TILE_ROWS, tags.get(TIFF_STRIP_ROWS, rows))),
+            tile_columns=int(tags.get(TIFF_TILE_COLUMNS, columns)),
+            empty=np.flatnonzero(np.asarray(sizes) == 0).tolist(),
+        )
+        bands = tags.get(TIFF_BANDS, 1)
+    except TIFF_ERRORS as error:
+        raise NotHeightsError from error
+    if bands != 1 or min(layout.rows, layout.columns, layout.tile_rows, layout.tile_columns) < 1:
+        raise NotHeightsError
+    return layout
+
+
+def _read_tiff(body: bytes, layout: _TiffLayout) -> tuple[Heights, Bounds]:
     # OpenGeode reads files only. A folder of its own: requests may run at once, and the reader
     # may write files next to this one
     with tempfile.TemporaryDirectory() as folder:
@@ -88,12 +119,49 @@ def decode_tiff(body: bytes, rows: int, columns: int) -> Heights:
             if not bands:
                 raise NotHeightsError
             values = attributes.find_attribute_variable_double(bands[0]).values_array()
+            corners = (
+                grid.grid_point([0, 0]),
+                grid.grid_point([grid.nb_cells_in_direction(0), grid.nb_cells_in_direction(1)]),
+            )
         except og.OpenGeodeError as error:
             raise NotHeightsError from error
-    if values.size != rows * columns:
+    if values.size != layout.rows * layout.columns:
         raise NotHeightsError
     # The first cell is in the south-west corner
-    return values.reshape(rows, columns)[::-1]
+    heights = values.reshape(layout.rows, layout.columns)[::-1]
+    x_min, y_min, x_max, y_max = (point.value(axis) for point in corners for axis in range(2))
+    return layout.without_empty(heights), (x_min, y_min, x_max, y_max)
+
+
+def decode_tiff(body: bytes, rows: int, columns: int) -> Heights:
+    """The heights of a GeoTIFF, NaN where it is tagged as without data.
+
+    The IO plugins of OpenGeode must be registered: blueprint_routes does it for the application.
+    """
+    layout = _tiff_layout(body)
+    if (layout.rows, layout.columns) != (rows, columns):
+        raise NotHeightsError
+    return _read_tiff(body, layout)[0]
+
+
+def decode_placed_tiff(body: bytes) -> tuple[Heights, Bounds]:
+    """The heights of a GeoTIFF of any size, as decode_tiff, and where it says they are."""
+    return _read_tiff(body, _tiff_layout(body))
+
+
+def decode_gsi_png(body: bytes) -> Heights:
+    """The heights of an elevation tile of the GSI, NaN where it has none."""
+    try:
+        with Image.open(io.BytesIO(body), formats=["PNG"]) as image:
+            if image.size != (GSI_TILE_PIXELS, GSI_TILE_PIXELS):
+                raise NotHeightsError
+            colors = np.asarray(image.convert("RGB"), np.int64)
+    except (OSError, SyntaxError, ValueError) as error:  # UnidentifiedImageError included
+        raise NotHeightsError from error
+    values = colors @ np.array([1 << 16, 1 << 8, 1])
+    heights: Heights = np.where(values > GSI_MISSING, values - GSI_RANGE, values) * GSI_RESOLUTION
+    heights[values == GSI_MISSING] = np.nan
+    return heights
 
 
 def decode_arcgrid(body: bytes, rows: int, columns: int) -> Heights:

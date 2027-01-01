@@ -2,9 +2,12 @@ from __future__ import annotations
 
 # Standard library imports
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
+
+# Third party imports
+import opengeode_geosciences as og_geosciences
 
 # Local application imports
 from opengeodeweb_back.basemap.topography_formats import (
@@ -17,17 +20,21 @@ from opengeodeweb_back.basemap.topography_formats import (
 # As in the registry of the geological maps: "to_check" until the licence was read
 type Status = Literal["verified", "to_check"]
 type Bounds = tuple[float, float, float, float]
-# The address of the heights of Web Mercator bounds, as a number of columns and rows
+# The address of the heights of some bounds, as a number of columns and rows
 type Request = Callable[[Bounds, int, int], str]
 # The heights of a body, as a number of rows and columns, the north row first
 type Decoder = Callable[[bytes, int, int], Heights]
+
+UTM_32 = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "25832", "ETRS89 / UTM zone 32N")
+GDA94 = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "4283", "GDA94")
 
 
 @dataclass(frozen=True, kw_only=True)
 class Provider:
     """A service of raw ground heights covering a country, or a part of it.
 
-    Who receives the area when it is asked, and what the licence of the heights allows.
+    Who receives the area when it is asked, and what the licence of the heights allows. Its
+    subclasses say how it is asked.
     """
 
     source: str
@@ -48,12 +55,23 @@ class Provider:
     # the heights are modified: they are resampled
     attribution: str
     height_reference: str
-    url: Request
-    decode: Decoder
     # Heights meaning that there is none, besides the ones no ground can have
     missing: tuple[float, ...] = ()
     # Metres on the ground, None without a limit: larger areas skip the provider
     largest_extent: float | None = None
+
+    @property
+    def is_offered(self) -> bool:
+        """Whether it may be listed and contacted: the heights always end up in the project."""
+        return self.status == "verified" and self.exportable
+
+
+@dataclass(frozen=True, kw_only=True)
+class CellsProvider(Provider):
+    """A service answering the Web Mercator cells asked."""
+
+    url: Request
+    decode: Decoder
     # Metres on the ground, None to ask the whole area at once
     largest_block: float | None = None
     # Pixels per side of one request, the ones added by border_ratio included, None without a limit
@@ -64,14 +82,46 @@ class Provider:
     # Asked around the area then cut, as a part of its side: for servers leaving borders empty
     border_ratio: float = 0.0
 
-    @property
-    def is_offered(self) -> bool:
-        """Whether it may be listed and contacted: the heights always end up in the project."""
-        return self.status == "verified" and self.exportable
+
+@dataclass(frozen=True, kw_only=True)
+class GridProvider(Provider):
+    """A service answering a GeoTIFF in a CRS of its own, not always of the size asked.
+
+    The cells take the heights found at their centres.
+    """
+
+    url: Request  # the bounds in its CRS
+    crs: og_geosciences.GeographicCoordinateSystemInfo
+    # Metres on the ground between its heights: smaller pixels would repeat them
+    data_spacing: float
+    # Asked in each direction
+    pixels_per_cell: int = 2
+    # The side of its sheets, from the origin of its CRS and in its units, for a server leaving
+    # empty the pixels across two of them: no pixel is. None when it does not
+    sheet_side: float | None = None
 
 
-def _address(url: str, query: dict[str, str]) -> str:
-    return f"{url}?{urllib.parse.urlencode(query, safe=':/,')}"
+@dataclass(frozen=True)
+class TileLayer:
+    """Heights of one origin, as tiles of the Web Mercator grid of the maps."""
+
+    name: str
+    largest_zoom: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class TileProvider(Provider):
+    """A service of map tiles whose colors are heights, with several layers, the best first."""
+
+    url: Callable[[str, int, int, int], str]  # of a layer, a zoom, a column and a row
+    layers: tuple[TileLayer, ...]
+
+
+type AnyProvider = CellsProvider | GridProvider | TileProvider
+
+
+def _address(url: str, query: dict[str, str] | Sequence[tuple[str, str]]) -> str:
+    return f"{url}?{urllib.parse.urlencode(query, safe=':/,()')}"
 
 
 def _bbox(bounds: Bounds) -> str:
@@ -99,7 +149,9 @@ def _wms(url: str, layer: str, image_format: str) -> Request:
     return request
 
 
-def _wcs(url: str, coverage: str, coverage_format: str = "image/tiff") -> Request:
+def _wcs(
+    url: str, coverage: str, coverage_format: str = "image/tiff", crs: str = "EPSG:3857"
+) -> Request:
     """WCS 1.0.0."""
 
     def request(bounds: Bounds, columns: int, rows: int) -> str:
@@ -108,13 +160,80 @@ def _wcs(url: str, coverage: str, coverage_format: str = "image/tiff") -> Reques
             "VERSION": "1.0.0",
             "REQUEST": "GetCoverage",
             "COVERAGE": coverage,
-            "CRS": "EPSG:3857",
+            "CRS": crs,
             "BBOX": _bbox(bounds),
             "WIDTH": str(columns),
             "HEIGHT": str(rows),
             "FORMAT": coverage_format,
         }
         return _address(url, query)
+
+    return request
+
+
+def _wcs_1_1(url: str, coverage: str) -> Request:
+    """WCS 1.1.1, whose bounds go through the centres of the outermost pixels."""
+    crs = "urn:ogc:def:crs:EPSG::3857"
+
+    def request(bounds: Bounds, columns: int, rows: int) -> str:
+        x_min, y_min, x_max, y_max = bounds
+        width, height = (x_max - x_min) / columns, (y_max - y_min) / rows
+        centres = (
+            x_min + width / 2,
+            y_min + height / 2,
+            x_max - width / 2,
+            y_max - height / 2,
+        )
+        query = {
+            "SERVICE": "WCS",
+            "VERSION": "1.1.1",
+            "REQUEST": "GetCoverage",
+            "IDENTIFIER": coverage,
+            "BOUNDINGBOX": f"{_bbox(centres)},{crs}",
+            "GRIDBASECRS": crs,
+            "GRIDOFFSETS": f"{width},{-height}",
+            "FORMAT": "image/geotiff",
+        }
+        return _address(url, query)
+
+    return request
+
+
+def _wcs_2(coverage: str, bounds: Bounds) -> list[tuple[str, str]]:
+    """WCS 2.0.1, in metres: the query for the heights of a coverage, without their size."""
+    x_min, y_min, x_max, y_max = bounds
+    return [
+        ("SERVICE", "WCS"),
+        ("VERSION", "2.0.1"),
+        ("REQUEST", "GetCoverage"),
+        ("COVERAGEID", coverage),
+        ("FORMAT", "image/tiff"),
+        ("SUBSET", f"E({x_min},{x_max})"),
+        ("SUBSET", f"N({y_min},{y_max})"),
+    ]
+
+
+def _wcs_scaled(url: str, coverage: str) -> Request:
+    """WCS 2.0.1 of a server taking a number of pixels."""
+
+    def request(bounds: Bounds, columns: int, rows: int) -> str:
+        size = ("SCALESIZE", f"x({columns}),y({rows})")
+        return _address(url, [*_wcs_2(coverage, bounds), size])
+
+    return request
+
+
+def _wcs_copies(url: str, coverage: str, copies: tuple[int, ...]) -> Request:
+    """WCS 2.0.1 of a server refusing a number of pixels, but having coarser copies.
+
+    Gives the coarsest copy whose cells, in metres, are not larger than the pixels asked.
+    """
+
+    def request(bounds: Bounds, columns: int, _rows: int) -> str:
+        pixel = (bounds[2] - bounds[0]) / columns
+        copy = max((copy for copy in copies if copy <= pixel), default=None)
+        name = coverage if copy is None else f"{coverage}_{copy}"
+        return _address(url, _wcs_2(name, bounds))
 
     return request
 
@@ -149,8 +268,8 @@ _GERMAN_HEIGHTS = "German main height network (DHHN2016)"
 
 # The preferred first: the order only matters where the areas overlap. A provider is asked for the
 # rectangle around the parts of the request in its areas: several follow the shape of a country
-NATIONAL_PROVIDERS: tuple[Provider, ...] = (
-    Provider(
+NATIONAL_PROVIDERS: tuple[AnyProvider, ...] = (
+    CellsProvider(
         source="ign_rge_alti",
         name="IGN RGE ALTI",
         provider="IGN (Géoplateforme)",
@@ -183,7 +302,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         ),
         decode=decode_bil,
     ),
-    Provider(
+    CellsProvider(
         source="kartverket_nhm",
         name="Kartverket NHM",
         provider="Kartverket",
@@ -206,7 +325,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         url=_image_server("https://hoydedata.no/arcgis/rest/services/NHM_DTM_25833/ImageServer"),
         decode=decode_tiff,
     ),
-    Provider(
+    CellsProvider(
         source="ign_es_mdt",
         name="IGN España MDT05",
         provider="Instituto Geográfico Nacional (IGN España)",
@@ -230,7 +349,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         # Measured: the same zeros over Portugal as over the sea
         missing=(0.0,),
     ),
-    Provider(
+    CellsProvider(
         source="ahn_dtm",
         name="Rijkswaterstaat AHN",
         provider="Rijkswaterstaat, through PDOK",
@@ -245,7 +364,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         url=_wcs("https://service.pdok.nl/rws/ahn/wcs/v1_0", "dtm_05m"),
         decode=decode_tiff,
     ),
-    Provider(
+    CellsProvider(
         source="ea_lidar_dtm",
         name="Environment Agency LIDAR DTM",
         provider="Environment Agency",
@@ -272,7 +391,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         decode=decode_tiff,
         border_ratio=TURNED_GRID_BORDER,
     ),
-    Provider(
+    CellsProvider(
         source="dhmv_dtm",
         name="Digitaal Vlaanderen DHMV II",
         provider="Digitaal Vlaanderen",
@@ -292,7 +411,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         url=_wcs("https://geo.api.vlaanderen.be/DHMV/wcs", "DHMVII_DTM_1m", "GeoTIFF"),
         decode=decode_tiff,
     ),
-    Provider(
+    CellsProvider(
         source="cuzk_dmr5g",
         name="ČÚZK DMR 5G",
         provider="ČÚZK",
@@ -317,7 +436,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         url=_image_server("https://ags.cuzk.cz/arcgis2/rest/services/dmr5g/ImageServer"),
         decode=decode_tiff,
     ),
-    Provider(
+    CellsProvider(
         source="maaamet_dtm",
         name="Estonian Land and Spatial Development Board DTM",
         provider="Estonian Land and Spatial Development Board",
@@ -337,7 +456,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         # Measured: the same zeros over Latvia as over the sea
         missing=(0.0,),
     ),
-    Provider(
+    CellsProvider(
         source="gugik_nmt",
         name="GUGiK NMT",
         provider="GUGiK",
@@ -364,7 +483,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         # The spacing of its data
         single_pixel_above=1.0,
     ),
-    Provider(
+    CellsProvider(
         source="nrw_dgm",
         name="Geobasis NRW DGM1",
         provider="Bezirksregierung Köln, Geobasis NRW",
@@ -382,7 +501,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         # It refuses more than 2020
         largest_pixels=2_000,
     ),
-    Provider(
+    CellsProvider(
         source="brandenburg_dgm1",
         name="GeoBasis-DE/LGB DGM1",
         provider="Landesvermessung und Geobasisinformation Brandenburg (LGB)",
@@ -401,7 +520,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         decode=decode_tiff,
         largest_extent=20_000.0,
     ),
-    Provider(
+    CellsProvider(
         source="mv_dgm",
         name="GeoBasis-DE/M-V DGM",
         provider="LAiV Mecklenburg-Vorpommern",
@@ -418,7 +537,7 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         missing=(0.0,),
         largest_extent=20_000.0,
     ),
-    Provider(
+    CellsProvider(
         source="ingv_tinitaly",
         name="INGV TINITALY 1.1",
         provider="Istituto Nazionale di Geofisica e Vulcanologia (INGV)",
@@ -447,5 +566,132 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
         ),
         decode=decode_tiff,
         border_ratio=TURNED_GRID_BORDER,
+    ),
+    CellsProvider(
+        source="nrcan_hrdem",
+        name="NRCan HRDEM",
+        provider="Natural Resources Canada (NRCan)",
+        country="CA",
+        # The adequacy decision covers commercial organisations only
+        equivalent_protection=False,
+        licence="OGL Canada 2.0, https://open.canada.ca/en/open-government-licence-canada",
+        status="verified",
+        exportable=True,
+        # The north of the territory is not in the service
+        areas=((-141.01, 41.67, -52.64, 76.50),),
+        attribution=(
+            "Contains information licensed under the Open Government Licence \u2013 Canada."
+        ),
+        height_reference="Canadian Geodetic Vertical Datum of 2013 (CGVD2013)",
+        url=_wcs_1_1("https://datacube.services.geo.ca/ows/elevation", "dtm"),
+        decode=decode_tiff,
+        missing=(-32767.0,),
+        # Faster than a single request of 2048, which takes over 10 s
+        largest_pixels=1_024,
+    ),
+    GridProvider(
+        source="he_dgm1",
+        name="HVBG DGM1",
+        provider="Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG)",
+        country="DE",
+        equivalent_protection=True,
+        licence="DL-DE Zero 2.0, https://www.govdata.de/dl-de/zero-2-0",
+        status="verified",
+        exportable=True,
+        areas=((7.77, 49.39, 10.24, 51.66),),
+        attribution="HVBG - DGM1, dl-de/zero-2-0 (modified)",
+        height_reference=_GERMAN_HEIGHTS,
+        url=_wcs_copies("https://inspire-hessen.de/raster/dgm1/ows", "he_dgm1", (2, 4, 8, 16, 32)),
+        crs=UTM_32,
+        data_spacing=1.0,
+        # A copy between half a cell and a cell
+        pixels_per_cell=1,
+        # The size of the coarsest copy grows with the area
+        largest_extent=50_000.0,
+    ),
+    GridProvider(
+        source="bw_dgm1",
+        name="LGL DGM1",
+        provider="Landesamt für Geoinformation und Landentwicklung Baden-Württemberg (LGL)",
+        country="DE",
+        equivalent_protection=True,
+        licence="DL-DE BY 2.0, https://www.govdata.de/dl-de/by-2-0",
+        status="verified",
+        exportable=True,
+        areas=((7.51, 47.53, 10.50, 49.80),),
+        attribution=("Datenquelle: LGL, www.lgl-bw.de, dl-de/by-2-0 ({today:%Y}, Daten geändert)"),
+        height_reference=_GERMAN_HEIGHTS,
+        url=_wcs_scaled(
+            "https://owsproxy.lgl-bw.de/owsproxy/wcs/WCS_INSP_BW_Hoehe_Coverage_DGM1",
+            "EL.ElevationGridCoverage",
+        ),
+        crs=UTM_32,
+        data_spacing=1.0,
+        # It does not answer 2000 pixels a side in a minute
+        pixels_per_cell=1,
+        # Measured: lines of zeros at N 5 300 000, 5 360 000 and 5 400 000
+        sheet_side=20_000.0,
+        missing=(0.0,),
+        largest_extent=20_000.0,
+    ),
+    GridProvider(
+        source="ga_lidar_5m",
+        name="Geoscience Australia 5 m LiDAR DEM",
+        provider="Geoscience Australia",
+        country="AU",
+        equivalent_protection=False,
+        licence="CC BY 4.0, https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        status="verified",
+        exportable=True,
+        areas=((114.09, -43.47, 153.68, -9.86),),
+        attribution=(
+            "© Commonwealth of Australia (Geoscience Australia) 2015, CC BY 4.0 (modified)"
+        ),
+        height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        url=_wcs(
+            "https://services.ga.gov.au/gis/services/DEM_LiDAR_5m_2025/MapServer/WCSServer",
+            "1",
+            "GeoTIFF",
+            GDA94.authority_code(),
+        ),
+        crs=GDA94,
+        data_spacing=5.0,
+        # Measured: the same zeros over the land without survey as over the sea
+        missing=(0.0,),
+    ),
+    TileProvider(
+        source="gsi_dem",
+        name="GSI elevation tiles",
+        provider="Geospatial Information Authority of Japan (GSI)",
+        country="JP",
+        # The adequacy decision covers business operators only
+        equivalent_protection=False,
+        licence=(
+            "PDL 1.0, https://www.digital.go.jp/en/resources/open_data/public_data_license_v1.0"
+        ),
+        status="verified",
+        exportable=True,
+        areas=(
+            (122.93, 24.04, 142.25, 30.00),
+            (128.34, 30.00, 140.32, 34.00),
+            (129.16, 34.00, 140.98, 37.00),
+            (136.67, 37.00, 142.06, 41.60),
+            (139.40, 41.60, 145.80, 45.52),
+            (153.96, 24.28, 153.99, 24.30),  # Minamitorishima
+        ),
+        attribution=(
+            "国土地理院 標高タイル\uff08基盤地図情報数値標高モデル\uff09を加工して作成, "
+            "https://maps.gsi.go.jp/development/ichiran.html"
+        ),
+        height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        url="https://cyberjapandata.gsi.go.jp/xyz/{}/{}/{}/{}.png".format,
+        # Only the elevation tiles: asking the ones of the basic survey needs an application
+        layers=(
+            TileLayer("dem1a_png", 17),
+            TileLayer("dem5a_png", 15),
+            TileLayer("dem5b_png", 15),
+            TileLayer("dem5c_png", 15),
+            TileLayer("dem_png", 14),
+        ),
     ),
 )

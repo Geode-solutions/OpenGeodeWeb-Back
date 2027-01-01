@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 # Standard library imports
+import contextlib
+import functools
 import itertools
 import logging
 import math
@@ -10,6 +12,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from http import HTTPStatus
 from typing import TYPE_CHECKING, override
 
 # Third party imports
@@ -22,19 +25,32 @@ from opengeodeweb_back.basemap.basemap_tiles import (
     EARTH_RADIUS,
     FETCH_DEADLINE_SECONDS,
     FETCH_TIMEOUT_SECONDS,
+    HALF_WORLD,
     SSL_CONTEXT,
+    TileRange,
     download_pool,
 )
-from opengeodeweb_back.basemap.topography_formats import NotHeightsError
-from opengeodeweb_back.basemap.topography_providers import NATIONAL_PROVIDERS
+from opengeodeweb_back.basemap.topography_formats import (
+    GSI_TILE_PIXELS,
+    NotHeightsError,
+    decode_gsi_png,
+    decode_placed_tiff,
+)
+from opengeodeweb_back.basemap.topography_providers import (
+    NATIONAL_PROVIDERS,
+    CellsProvider,
+    GridProvider,
+    TileProvider,
+)
+from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, convert_xy, convert_xy_corners
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Callable, Collection, Iterable, Iterator
     from http.client import HTTPMessage
     from typing import IO
 
     from opengeodeweb_back.basemap.topography_formats import Heights
-    from opengeodeweb_back.basemap.topography_providers import Bounds, Provider
+    from opengeodeweb_back.basemap.topography_providers import AnyProvider, Bounds, Provider
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +73,11 @@ MAX_MISSING_CELLS = 0.01
 # A provider asked by blocks: larger areas skip it, and it gets a few requests at once
 MAX_BLOCKS = 16
 BLOCK_WORKERS = 4
+# Around the cells sampled in another grid: the server may leave out the pixels on the sides
+GRID_MARGIN_PIXELS = 2
+# Of one layer. A few at once: more than for blocks, as they are small files
+MAX_TILES = 64
+TILE_WORKERS = 8
 
 
 class TopographyFailedError(Exception):
@@ -109,6 +130,11 @@ class _Block:
         right = min(self.left + self.columns, limits.left + limits.columns)
         return _Block(top, left, bottom - top, right - left)
 
+    def inside(self, outer: _Block) -> tuple[slice, slice]:
+        """Its rows and columns in an array of the cells of outer."""
+        top, left = self.top - outer.top, self.left - outer.left
+        return slice(top, top + self.rows), slice(left, left + self.columns)
+
     @property
     def is_empty(self) -> bool:
         return min(self.rows, self.columns) <= 0
@@ -140,6 +166,14 @@ class _Cells:
         x_min, _, _, y_max = self.bounds_3857
         left, top = x_min + block.left * self.size, y_max - block.top * self.size
         return (left, top - block.rows * self.size, left + block.columns * self.size, top)
+
+    def centres_of(self, block: _Block) -> tuple[Heights, Heights]:
+        """One x per column and one y per row, the north row first."""
+        x_min, _, _, y_max = self.bounds_3857
+        return (
+            x_min + (block.left + np.arange(block.columns) + 0.5) * self.size,
+            y_max - (block.top + np.arange(block.rows) + 0.5) * self.size,
+        )
 
 
 def _mercator_x(longitude: float) -> float:
@@ -206,7 +240,7 @@ def _without_missing(heights: Heights, missing: tuple[float, ...]) -> Heights:
     return values
 
 
-def _pixels_per_cell(provider: Provider, cells: _Cells) -> int:
+def _pixels_per_cell(provider: CellsProvider, cells: _Cells) -> int:
     above = provider.single_pixel_above
     return 1 if above is not None and cells.spacing > above else PIXELS_PER_CELL
 
@@ -250,12 +284,12 @@ def _covered(provider: Provider, cells: _Cells, margin: int = 0) -> _Block:
     return _Block(top, left, bottom - top, right - left)
 
 
-def _margin(provider: Provider, side: int) -> int:
+def _margin(provider: CellsProvider, side: int) -> int:
     """The cells to ask on each side of blocks of a side."""
     return math.ceil(side * provider.border_ratio)
 
 
-def _blocks(provider: Provider, cells: _Cells, covered: _Block) -> list[_Block]:
+def _blocks(provider: CellsProvider, cells: _Cells, covered: _Block) -> list[_Block]:
     """The cells to ask at once, at most largest_block and largest_pixels wide and high."""
     side = max(covered.rows, covered.columns)
     if provider.largest_block is not None:
@@ -272,7 +306,7 @@ def _blocks(provider: Provider, cells: _Cells, covered: _Block) -> list[_Block]:
     ]
 
 
-def _can_answer(provider: Provider, cells: _Cells) -> bool:
+def _can_answer(provider: AnyProvider, cells: _Cells) -> bool:
     """Whether the provider is offered, and covers enough cells but not too many for it."""
     covered = _covered(provider, cells)
     extent = max(covered.rows, covered.columns) * cells.spacing
@@ -280,25 +314,32 @@ def _can_answer(provider: Provider, cells: _Cells) -> bool:
         provider.is_offered
         and min(covered.rows, covered.columns) >= MIN_SIDE
         and (provider.largest_extent is None or extent <= provider.largest_extent)
-        and len(_blocks(provider, cells, covered)) <= MAX_BLOCKS
+        and (
+            not isinstance(provider, CellsProvider)
+            or len(_blocks(provider, cells, covered)) <= MAX_BLOCKS
+        )
     )
 
 
-def _providers_of(cells: _Cells) -> list[Provider]:
+def _providers_of(cells: _Cells) -> list[AnyProvider]:
     return [provider for provider in NATIONAL_PROVIDERS if _can_answer(provider, cells)]
 
 
-def possible_providers(bounds_3857: Bounds, max_side: int) -> list[Provider]:
+def possible_providers(bounds_3857: Bounds, max_side: int) -> list[AnyProvider]:
     """The providers fetch_heights may contact for the same grid, the preferred first."""
     return _providers_of(_cells(bounds_3857, max_side))
 
 
-def host(provider: Provider) -> str:
+def host(provider: AnyProvider) -> str:
     """The server asked for the heights, which may not belong to the provider."""
-    return urllib.parse.urlsplit(provider.url((0.0, 0.0, 1.0, 1.0), 1, 1)).netloc
+    if isinstance(provider, TileProvider):
+        url = provider.url(provider.layers[0].name, 0, 0, 0)
+    else:
+        url = provider.url((0.0, 0.0, 1.0, 1.0), 1, 1)
+    return urllib.parse.urlsplit(url).netloc
 
 
-def _block_heights(provider: Provider, asked: _Block, per_cell: int, body: bytes) -> Heights:
+def _block_heights(provider: CellsProvider, asked: _Block, per_cell: int, body: bytes) -> Heights:
     """The heights of the cells asked, each the mean of its pixels."""
     rows, columns = asked.rows, asked.columns
     decoded = provider.decode(body, rows * per_cell, columns * per_cell)
@@ -316,12 +357,37 @@ def _is_complete(heights: Heights) -> bool:
     return not any(edge.any() for edge in edges) and bool(missing.mean() <= MAX_MISSING_CELLS)
 
 
-def _provider_heights(provider: Provider, cells: _Cells, deadline: float) -> Heights:
-    """The heights of a provider, NaN where it has none and outside its boxes.
+@contextlib.contextmanager
+def _failure_of(name: str) -> Iterator[None]:
+    """Raises TopographyFailedError, naming who failed, for any failed download."""
+    try:
+        yield
+    except urllib.error.HTTPError as error:
+        error.close()
+        msg = f"{name} failed (HTTP {error.code})"
+        raise TopographyFailedError(msg) from error
+    except NotHeightsError as error:
+        msg = f"{name} failed (not a height grid)"
+        raise TopographyFailedError(msg) from error
+    except DOWNLOAD_ERRORS as error:  # TimeoutError included, past the deadline too
+        msg = f"{name} failed ({type(error).__name__})"
+        raise TopographyFailedError(msg) from error
 
-    Raises TopographyFailedError when it fails, even for one block.
-    """
-    blocks = _blocks(provider, cells, _covered(provider, cells))
+
+def _downloads[Body](
+    get: Callable[[str], Body], urls: list[str], workers: int, deadline: float
+) -> list[Body]:
+    """The body of each address, in order."""
+    # A pool of its own: when it hangs, it takes no thread from the next providers
+    with download_pool(min(len(urls), workers)) as pool:
+        return list(pool.map(get, urls, timeout=deadline - time.monotonic()))
+
+
+def _cells_heights(
+    provider: CellsProvider, cells: _Cells, covered: _Block, deadline: float
+) -> Heights:
+    """The heights of the cells covered, asked by blocks."""
+    blocks = _blocks(provider, cells, covered)
     per_cell = _pixels_per_cell(provider, cells)
     margin = _margin(provider, max(max(block.rows, block.columns) for block in blocks))
     # Around the area, but not outside the boxes either
@@ -331,28 +397,214 @@ def _provider_heights(provider: Provider, cells: _Cells, deadline: float) -> Hei
         provider.url(cells.bounds_of(wide), wide.columns * per_cell, wide.rows * per_cell)
         for wide in asked
     ]
-    heights = np.full((cells.rows, cells.columns), np.nan)
+    heights = np.full((covered.rows, covered.columns), np.nan)
+    answers = _downloads(download, urls, BLOCK_WORKERS, deadline)
+    for block, wide, body in zip(blocks, asked, answers, strict=True):
+        pixels = _block_heights(provider, wide, per_cell, body)
+        heights[block.inside(covered)] = pixels[block.inside(wide)]
+    return heights
+
+
+def _bilinear(pixels: Heights, rows: Heights, columns: Heights) -> Heights:
+    """Pixels at fractional rows and columns, NaN outside and when any pixel used is."""
+    last_row, last_column = pixels.shape[0] - 1, pixels.shape[1] - 1
+    inside = (rows >= 0) & (rows <= last_row) & (columns >= 0) & (columns <= last_column)
+    rows, columns = np.clip(rows, 0, last_row), np.clip(columns, 0, last_column)
+    # On a pixel centre both neighbours are that pixel: the next one is not touched
+    top, bottom = np.floor(rows).astype(int), np.ceil(rows).astype(int)
+    left, right = np.floor(columns).astype(int), np.ceil(columns).astype(int)
+    down, across = rows - top, columns - left
+    upper = pixels[top, left] * (1 - across) + pixels[top, right] * across
+    lower = pixels[bottom, left] * (1 - across) + pixels[bottom, right] * across
+    resampled: Heights = np.where(inside, upper * (1 - down) + lower * down, np.nan)
+    return resampled
+
+
+def _pixel_sizes(provider: GridProvider, cells: _Cells, covered: _Block) -> list[float]:
+    """The width and the height of the pixels to ask, in the CRS of the provider."""
+    south_west, south_east, north_west, _ = convert_xy_corners(
+        cells.bounds_of(covered), WEB_MERCATOR, provider.crs
+    )
+    pixels_per_cell = min(provider.pixels_per_cell, cells.spacing / provider.data_spacing)
+    sizes = []
+    for axis in range(2):
+        # The side of a cell, turned in that CRS
+        side = math.hypot(
+            (south_east[axis] - south_west[axis]) / covered.columns,
+            (north_west[axis] - south_west[axis]) / covered.rows,
+        )
+        size = side / pixels_per_cell
+        if provider.sheet_side is not None:
+            size = provider.sheet_side / math.ceil(provider.sheet_side / size)
+        sizes.append(size)
+    return sizes
+
+
+def _grid_heights(
+    provider: GridProvider, cells: _Cells, covered: _Block, deadline: float
+) -> Heights:
+    """The heights of the cells covered, found at their centres in the grid of the provider."""
+    xs, ys = (axis.ravel() for axis in np.meshgrid(*cells.centres_of(covered)))
+    centres = convert_xy(np.column_stack((xs, ys)), WEB_MERCATOR, provider.crs)
+    sizes = np.array(_pixel_sizes(provider, cells, covered))
+    # Whole pixels from the origin of the CRS, as the sheets of the provider
+    first = np.floor(centres.min(axis=0) / sizes) - GRID_MARGIN_PIXELS
+    last = np.ceil(centres.max(axis=0) / sizes) + GRID_MARGIN_PIXELS
+    (x_min, y_min), (x_max, y_max) = (first * sizes).tolist(), (last * sizes).tolist()
+    columns, rows = (last - first).astype(int).tolist()
+    url = provider.url((x_min, y_min, x_max, y_max), columns, rows)
+    (body,) = _downloads(download, [url], 1, deadline)
+    # The server may have moved the bounds to its own grid
+    decoded, (left, bottom, right, top) = decode_placed_tiff(body)
+    pixels = _without_missing(decoded, provider.missing)
+    sampled = _bilinear(
+        pixels,
+        (top - centres[:, 1]) / (top - bottom) * pixels.shape[0] - 0.5,
+        (centres[:, 0] - left) / (right - left) * pixels.shape[1] - 0.5,
+    )
+    return sampled.reshape(covered.rows, covered.columns)
+
+
+def _tile_pixel(zoom: int) -> float:
+    return 2 * HALF_WORLD / (GSI_TILE_PIXELS << zoom)
+
+
+def _tiles_of(cells: _Cells, covered: _Block, zoom: int) -> TileRange:
+    """The tiles with the pixels around the centres of the cells."""
+    xs, ys = cells.centres_of(covered)
+    pixel, last = _tile_pixel(zoom), (1 << zoom) - 1
+
+    def tile(pixels: float) -> int:
+        return min(last, max(0, math.floor(pixels) // GSI_TILE_PIXELS))
+
+    return TileRange(
+        zoom,
+        x_min=tile((xs[0] + HALF_WORLD) / pixel - 0.5),
+        x_max=tile((xs[-1] + HALF_WORLD) / pixel + 0.5),
+        y_min=tile((HALF_WORLD - ys[0]) / pixel - 0.5),
+        y_max=tile((HALF_WORLD - ys[-1]) / pixel + 0.5),
+    )
+
+
+def _layer_tiles(
+    provider: TileProvider, cells: _Cells, covered: _Block
+) -> list[tuple[str, TileRange]]:
+    """The layers to ask, in order, each with its tiles."""
+    # The coarsest zoom not coarser than the cells
+    wanted = max(0, math.ceil(math.log2(_tile_pixel(0) / cells.size) - ROUNDING))
+    # Only the layers whose finest heights are useful: the last one has enough detail otherwise
+    useful = [layer for layer in provider.layers if layer.largest_zoom <= wanted]
+    asked = []
+    for layer in useful or provider.layers[-1:]:
+        zooms = range(min(wanted, layer.largest_zoom), -1, -1)
+        ranges = (_tiles_of(cells, covered, zoom) for zoom in zooms)
+        # Up to twice as coarse as wanted, when the area is over too many tiles
+        tiles = next(tiles for tiles in ranges if len(tiles.tiles()) <= MAX_TILES)
+        asked.append((layer.name, tiles))
+    return asked
+
+
+def _tile(url: str) -> Heights | None:
+    """The heights of a tile, None when the server does not have it."""
     try:
-        # A pool of its own: when it hangs, it takes no thread from the next providers
-        with download_pool(min(len(blocks), BLOCK_WORKERS)) as pool:
-            answers = pool.map(download, urls, timeout=deadline - time.monotonic())
-            for block, wide, body in zip(blocks, asked, answers, strict=True):
-                top, left = block.top - wide.top, block.left - wide.left
-                heights[
-                    block.top : block.top + block.rows, block.left : block.left + block.columns
-                ] = _block_heights(provider, wide, per_cell, body)[
-                    top : top + block.rows, left : left + block.columns
-                ]
+        return decode_gsi_png(download(url))
     except urllib.error.HTTPError as error:
+        if error.code != HTTPStatus.NOT_FOUND:
+            raise
         error.close()
-        msg = f"{provider.name} failed (HTTP {error.code})"
-        raise TopographyFailedError(msg) from error
-    except NotHeightsError as error:
-        msg = f"{provider.name} failed (not a height grid)"
-        raise TopographyFailedError(msg) from error
-    except DOWNLOAD_ERRORS as error:  # TimeoutError included, past the deadline too
-        msg = f"{provider.name} failed ({type(error).__name__})"
-        raise TopographyFailedError(msg) from error
+        return None
+
+
+def _layer_heights(
+    provider: TileProvider,
+    asked: tuple[str, TileRange],
+    centres: tuple[Heights, Heights],
+    deadline: float,
+) -> Heights:
+    """The heights of a layer at some columns and rows of cells."""
+    layer, tiles = asked
+    side = GSI_TILE_PIXELS
+    # NaN in the missing tiles
+    mosaic = np.full(
+        ((tiles.y_max - tiles.y_min + 1) * side, (tiles.x_max - tiles.x_min + 1) * side), np.nan
+    )
+    places = tiles.tiles()
+    urls = [provider.url(layer, tiles.z, x, y) for x, y in places]
+    with _failure_of(f"{provider.name} ({layer})"):
+        for (x, y), heights in zip(
+            places, _downloads(_tile, urls, TILE_WORKERS, deadline), strict=True
+        ):
+            if heights is not None:
+                top, left = (y - tiles.y_min) * side, (x - tiles.x_min) * side
+                mosaic[top : top + side, left : left + side] = heights
+    xs, ys = centres
+    # In pixels from the north-west corner of the mosaic, whole numbers at their centres
+    columns = (xs + HALF_WORLD) / _tile_pixel(tiles.z) - 0.5 - tiles.x_min * side
+    rows = (HALF_WORLD - ys) / _tile_pixel(tiles.z) - 0.5 - tiles.y_min * side
+    return _bilinear(mosaic, *np.meshgrid(rows, columns, indexing="ij"))
+
+
+def _best_answer[Source](
+    answers: Iterable[tuple[Source, Callable[[], Heights]]], deadline: float
+) -> tuple[Source, Heights] | None:
+    """The first complete answer, else the one with the most heights, never a mix.
+
+    None when all answered without any height. Raises TopographyFailedError when none has any and
+    one failed.
+    """
+    failure: TopographyFailedError | None = None
+    best: tuple[Source, Heights] | None = None
+    most = 0
+    for source, ask in answers:
+        if time.monotonic() >= deadline:
+            failure = failure or TopographyFailedError("The services are too slow")
+            break
+        try:
+            heights = ask()
+        except TopographyFailedError as error:
+            logger.warning("%s", error)
+            failure = error
+            continue
+        if _is_complete(heights):
+            return source, heights
+        found = int(np.count_nonzero(~np.isnan(heights)))
+        if found > most:
+            best, most = (source, heights), found
+    if best is None and failure is not None:
+        raise failure
+    return best
+
+
+def _tiles_heights(
+    provider: TileProvider, cells: _Cells, covered: _Block, deadline: float
+) -> Heights:
+    """The heights of the cells covered, from a single layer."""
+    centres = cells.centres_of(covered)
+    best = _best_answer(
+        (
+            (asked[0], functools.partial(_layer_heights, provider, asked, centres, deadline))
+            for asked in _layer_tiles(provider, cells, covered)
+        ),
+        deadline,
+    )
+    return np.full((covered.rows, covered.columns), np.nan) if best is None else best[1]
+
+
+def _provider_heights(provider: AnyProvider, cells: _Cells, deadline: float) -> Heights:
+    """The heights of a provider, NaN where it has none and outside its boxes.
+
+    Raises TopographyFailedError when it fails, even for one block.
+    """
+    covered = _covered(provider, cells)
+    with _failure_of(provider.name):
+        if isinstance(provider, CellsProvider):
+            found = _cells_heights(provider, cells, covered, deadline)
+        elif isinstance(provider, GridProvider):
+            found = _grid_heights(provider, cells, covered, deadline)
+        else:
+            found = _tiles_heights(provider, cells, covered, deadline)
+    heights = np.full((cells.rows, cells.columns), np.nan)
+    heights[covered.inside(cells.whole)] = found
     return heights
 
 
@@ -368,40 +620,25 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) 
     """
     cells = _cells(bounds_3857, max_side)
     deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
-    failure: TopographyFailedError | None = None
-    best: tuple[Provider, Heights] | None = None
-    most = 0
-    for provider in _providers_of(cells):
-        if provider.source not in sources:
-            continue
-        if time.monotonic() >= deadline:
-            failure = failure or TopographyFailedError("The services are too slow")
-            break
-        try:
-            heights = _provider_heights(provider, cells, deadline)
-        except TopographyFailedError as error:
-            logger.warning("%s", error)
-            failure = error
-            continue
-        if _is_complete(heights):
-            best = provider, heights
-            break
-        found = int(np.count_nonzero(~np.isnan(heights)))
-        if found > most:
-            best, most = (provider, heights), found
-    if best is not None:
-        provider, heights = best
-        return HeightGrid(
-            bounds_3857=cells.bounds_3857,
-            heights=heights,
-            source=provider.source,
-            name=provider.name,
-            attribution=provider.attribution.format(today=datetime.now(UTC)),
-            height_reference=provider.height_reference,
-            licence=provider.licence,
-            spacing=cells.spacing,
-        )
-    if failure is not None:
-        raise failure
-    msg = "No height in this area from the chosen sources"
-    raise NoTopographyError(msg)
+    best = _best_answer(
+        (
+            (provider, functools.partial(_provider_heights, provider, cells, deadline))
+            for provider in _providers_of(cells)
+            if provider.source in sources
+        ),
+        deadline,
+    )
+    if best is None:
+        msg = "No height in this area from the chosen sources"
+        raise NoTopographyError(msg)
+    provider, heights = best
+    return HeightGrid(
+        bounds_3857=cells.bounds_3857,
+        heights=heights,
+        source=provider.source,
+        name=provider.name,
+        attribution=provider.attribution.format(today=datetime.now(UTC)),
+        height_reference=provider.height_reference,
+        licence=provider.licence,
+        spacing=cells.spacing,
+    )
