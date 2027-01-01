@@ -139,15 +139,18 @@ def test_new_zealand_is_credited_as_for_exported_data() -> None:
     )
 
 
-def test_the_licences_left_to_check() -> None:
+def test_the_providers_left_to_check() -> None:
     providers = topography_providers.NATIONAL_PROVIDERS
     held = [provider for provider in providers if not provider.is_offered]
     assert [provider.source for provider in held] == [
         "kartverket_nhm",
+        "gugik_nmt",
         "brandenburg_dgm1",
         LUXEMBOURG,
     ]
-    assert all(provider.status == "to_check" and not provider.exportable for provider in held)
+    assert all(provider.status == "to_check" for provider in held)
+    # Poland waits for a service answering well, and not for its licence
+    assert [provider.source for provider in held if provider.exportable] == ["gugik_nmt"]
 
 
 def test_credits_say_that_the_heights_are_modified() -> None:

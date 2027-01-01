@@ -329,7 +329,10 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "No named licence: any purpose, "
             "https://www.geoportal.gov.pl/en/data/digital-elevation-model-dem/"
         ),
-        status="verified",
+        # Not for its licence: on 2027-01-01 it closed some connections without an answer, then left
+        # all the requests of 12 and 19.5 km without any for 10 s. To offer it again once ten
+        # surfaces out of ten are complete
+        status="to_check",
         exportable=True,
         areas=((14.12, 49.00, 24.15, 54.84),),
         attribution="GUGiK - Numeryczny Model Terenu, www.geoportal.gov.pl",
