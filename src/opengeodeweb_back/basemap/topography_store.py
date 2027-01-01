@@ -39,7 +39,7 @@ KEPT_DTYPE = np.dtype("<f4")
 
 FOLDER = "topography"
 # To change when the same answers would give other heights, or other files
-VERSION = 2
+VERSION = 3
 SQUARE_SIDE = 128
 # The fastest
 COMPRESSION = 1
@@ -121,8 +121,12 @@ class _Store:
                 oldest = min(oldest, day)
         return known, oldest
 
-    def add(self, block: Block, found: _Kept) -> None:
-        """Completes the squares: the cells already known do not change."""
+    def add(self, block: Block, found: _Kept) -> dt.date:
+        """Completes the squares: the cells already known do not change.
+
+        Gives the oldest day of the squares completed: the one their new cells have from now on.
+        """
+        oldest = self._now
         for square in _squares(block):
             part = square.within(block)
             file, cells, new = self._file(square), part.inside(square), found[part.inside(block)]
@@ -130,9 +134,11 @@ class _Store:
                 continue
             with _WRITING:
                 known, day = _read(file, self._now)
+                oldest = min(oldest, day)
                 known[cells] = _completed(known[cells], new)
                 body = DAY.pack(day.toordinal()) + known.astype(KEPT_DTYPE).tobytes()
                 write_cache(file, zlib.compress(body, COMPRESSION))
+        return oldest
 
 
 def _cuts(missing: npt.NDArray[np.bool_]) -> list[list[Block]]:
@@ -212,7 +218,8 @@ def kept_heights(source: str, answer: Answer, cells: Cells, block: Block) -> Fou
             for part, heights in answer.ask(strip.moved(block.top, block.left), wanted):
                 place = part.inside(block)
                 found = np.where(reached[place], heights, UNKNOWN).astype(np.float32)
-                store.add(part, found)
+                # The same day as when the same cells are asked again
+                oldest = min(oldest, store.add(part, found))
                 known[place] = _completed(known[place], found)
     heights = known.astype(np.float64)
     heights[known == UNKNOWN] = np.nan

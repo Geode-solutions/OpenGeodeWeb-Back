@@ -446,6 +446,21 @@ def test_the_credit_has_the_day_of_the_download(
     assert fetch_heights(moved(AREA, 90_000.0, 0.0), 128, [IGN]).attribution == "IGN 2027-01-02"
 
 
+@pytest.mark.usefixtures("hills")
+def test_identical_requests_have_the_same_credit(
+    servers: FakeServers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dated(monkeypatch)
+    on(monkeypatch, 0)
+    fetch_heights(AREA, 128, [IGN])
+    on(monkeypatch, 3)
+    # Beside the first area, none of its cells being known: some of its squares are
+    beside = moved(AREA, 1.1 * (AREA[2] - AREA[0]), 0.0)
+    first, second = (fetch_heights(beside, 128, [IGN]).attribution for _ in range(2))
+    assert len(servers.hosts) == 2
+    assert first == second == "IGN 2026-12-30"
+
+
 @pytest.mark.parametrize(("days", "requests"), [(180, 1), (181, 2), (-1, 2)])
 @pytest.mark.usefixtures("hills")
 def test_old_heights_are_asked_again(
