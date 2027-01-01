@@ -75,9 +75,16 @@ MAX_BLOCKS = 16
 BLOCK_WORKERS = 4
 # Around the cells sampled in another grid: the server may leave out the pixels on the sides
 GRID_MARGIN_PIXELS = 2
+# Parts of a pixel an answer may be away from the bounds asked: measured under 0.0001 for the
+# services answering them
+MAX_SHIFT = 0.1
+# Times the pixels asked. Hesse answers finer ones, the others the very ones asked
+MAX_COARSENING = 1.5
 # Of one layer. A few at once: more than for blocks, as they are small files
 MAX_TILES = 64
 TILE_WORKERS = 8
+# The server is asked too much
+REFUSALS = (HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE)
 
 
 class TopographyFailedError(Exception):
@@ -339,11 +346,39 @@ def host(provider: AnyProvider) -> str:
     return urllib.parse.urlsplit(url).netloc
 
 
-def _block_heights(provider: CellsProvider, asked: _Block, per_cell: int, body: bytes) -> Heights:
+def _at_bounds(pixels: Heights, placed: Bounds, asked: Bounds, border_ratio: float) -> Heights:
+    """The pixels of the bounds asked, from the ones of the bounds of an answer.
+
+    Raises NotHeightsError when these are others, or wider by more than border_ratio.
+    """
+    rows, columns = pixels.shape
+    width, height = (asked[2] - asked[0]) / columns, (asked[3] - asked[1]) / rows
+    # How much wider on each side, in pixels
+    wider = (
+        (asked[0] - placed[0]) / width,
+        (asked[1] - placed[1]) / height,
+        (placed[2] - asked[2]) / width,
+        (placed[3] - asked[3]) / height,
+    )
+    if max(map(abs, wider)) <= MAX_SHIFT:
+        return pixels
+    if min(wider) < -MAX_SHIFT or max(wider) > border_ratio * max(rows, columns):
+        raise NotHeightsError
+    xs = asked[0] + (np.arange(columns) + 0.5) * width
+    ys = asked[3] - (np.arange(rows) + 0.5) * height
+    return _sampled(pixels, placed, *np.meshgrid(xs, ys))
+
+
+def _block_heights(
+    provider: CellsProvider, asked: _Block, bounds: Bounds, per_cell: int, body: bytes
+) -> Heights:
     """The heights of the cells asked, each the mean of its pixels."""
     rows, columns = asked.rows, asked.columns
-    decoded = provider.decode(body, rows * per_cell, columns * per_cell)
-    pixels = _without_missing(decoded, provider.missing).reshape(rows, per_cell, columns, per_cell)
+    decoded, placed = provider.decode(body, rows * per_cell, columns * per_cell)
+    pixels = _without_missing(decoded, provider.missing)
+    if placed is not None:
+        pixels = _at_bounds(pixels, placed, bounds, provider.border_ratio)
+    pixels = pixels.reshape(rows, per_cell, columns, per_cell)
     valid = np.count_nonzero(~np.isnan(pixels), axis=(1, 3))
     heights: Heights = np.nansum(pixels, axis=(1, 3)) / np.maximum(valid, 1)
     heights[valid < MIN_VALID_PIXELS * per_cell**2] = np.nan
@@ -400,7 +435,7 @@ def _cells_heights(
     heights = np.full((covered.rows, covered.columns), np.nan)
     answers = _downloads(download, urls, BLOCK_WORKERS, deadline)
     for block, wide, body in zip(blocks, asked, answers, strict=True):
-        pixels = _block_heights(provider, wide, per_cell, body)
+        pixels = _block_heights(provider, wide, cells.bounds_of(wide), per_cell, body)
         heights[block.inside(covered)] = pixels[block.inside(wide)]
     return heights
 
@@ -418,6 +453,28 @@ def _bilinear(pixels: Heights, rows: Heights, columns: Heights) -> Heights:
     lower = pixels[bottom, left] * (1 - across) + pixels[bottom, right] * across
     resampled: Heights = np.where(inside, upper * (1 - down) + lower * down, np.nan)
     return resampled
+
+
+def _sampled(pixels: Heights, bounds: Bounds, xs: Heights, ys: Heights) -> Heights:
+    """Pixels between some bounds, at positions in the same CRS, as _bilinear."""
+    left, bottom, right, top = bounds
+    rows, columns = pixels.shape
+    return _bilinear(
+        pixels,
+        (top - ys) / (top - bottom) * rows - 0.5,
+        (xs - left) / (right - left) * columns - 0.5,
+    )
+
+
+def _check_grid(heights: Heights, placed: Bounds, asked: Bounds, sizes: list[float]) -> None:
+    """Raises NotHeightsError when an answer does not hold the bounds and the pixels asked."""
+    rows, columns = heights.shape
+    for axis, count in enumerate((columns, rows)):
+        pixel = (placed[axis + 2] - placed[axis]) / count
+        # Hesse only answers its pixels wholly inside: up to one is missing on each side
+        before, after = placed[axis] - asked[axis], asked[axis + 2] - placed[axis + 2]
+        if pixel > MAX_COARSENING * sizes[axis] or max(before, after) > (1 + ROUNDING) * pixel:
+            raise NotHeightsError
 
 
 def _pixel_sizes(provider: GridProvider, cells: _Cells, covered: _Block) -> list[float]:
@@ -446,22 +503,25 @@ def _grid_heights(
     """The heights of the cells covered, found at their centres in the grid of the provider."""
     xs, ys = (axis.ravel() for axis in np.meshgrid(*cells.centres_of(covered)))
     centres = convert_xy(np.column_stack((xs, ys)), WEB_MERCATOR, provider.crs)
-    sizes = np.array(_pixel_sizes(provider, cells, covered))
+    pixel = _pixel_sizes(provider, cells, covered)
+    sizes = np.array(pixel)
     # Whole pixels from the origin of the CRS, as the sheets of the provider
     first = np.floor(centres.min(axis=0) / sizes) - GRID_MARGIN_PIXELS
     last = np.ceil(centres.max(axis=0) / sizes) + GRID_MARGIN_PIXELS
+    if provider.extent is not None:
+        first = np.maximum(first, np.ceil(np.array(provider.extent[:2]) / sizes))
+        last = np.minimum(last, np.floor(np.array(provider.extent[2:]) / sizes))
+        if np.any(last <= first):
+            return np.full((covered.rows, covered.columns), np.nan)
     (x_min, y_min), (x_max, y_max) = (first * sizes).tolist(), (last * sizes).tolist()
     columns, rows = (last - first).astype(int).tolist()
-    url = provider.url((x_min, y_min, x_max, y_max), columns, rows)
-    (body,) = _downloads(download, [url], 1, deadline)
+    asked = (x_min, y_min, x_max, y_max)
+    (body,) = _downloads(download, [provider.url(asked, columns, rows)], 1, deadline)
     # The server may have moved the bounds to its own grid
-    decoded, (left, bottom, right, top) = decode_placed_tiff(body)
+    decoded, placed = decode_placed_tiff(body)
+    _check_grid(decoded, placed, asked, pixel)
     pixels = _without_missing(decoded, provider.missing)
-    sampled = _bilinear(
-        pixels,
-        (top - centres[:, 1]) / (top - bottom) * pixels.shape[0] - 0.5,
-        (centres[:, 0] - left) / (right - left) * pixels.shape[1] - 0.5,
-    )
+    sampled = _sampled(pixels, placed, centres[:, 0], centres[:, 1])
     return sampled.reshape(covered.rows, covered.columns)
 
 
@@ -504,19 +564,30 @@ def _layer_tiles(
     return asked
 
 
-def _tile(url: str) -> Heights | None:
-    """The heights of a tile, None when the server does not have it."""
-    try:
-        return decode_gsi_png(download(url))
-    except urllib.error.HTTPError as error:
-        if error.code != HTTPStatus.NOT_FOUND:
-            raise
-        error.close()
-        return None
+class _TileServer:
+    """A server asked for the tiles of one surface, and for no more once it refuses."""
+
+    def __init__(self) -> None:
+        self.refusal: urllib.error.HTTPError | None = None
+
+    def heights(self, url: str) -> Heights | None:
+        """The heights of a tile, None when the server does not have it."""
+        if self.refusal is not None:
+            raise self.refusal
+        try:
+            return decode_gsi_png(download(url))
+        except urllib.error.HTTPError as error:
+            if error.code in REFUSALS:
+                self.refusal = error
+            if error.code != HTTPStatus.NOT_FOUND:
+                raise
+            error.close()
+            return None
 
 
 def _layer_heights(
     provider: TileProvider,
+    server: _TileServer,
     asked: tuple[str, TileRange],
     centres: tuple[Heights, Heights],
     deadline: float,
@@ -532,7 +603,7 @@ def _layer_heights(
     urls = [provider.url(layer, tiles.z, x, y) for x, y in places]
     with _failure_of(f"{provider.name} ({layer})"):
         for (x, y), heights in zip(
-            places, _downloads(_tile, urls, TILE_WORKERS, deadline), strict=True
+            places, _downloads(server.heights, urls, TILE_WORKERS, deadline), strict=True
         ):
             if heights is not None:
                 top, left = (y - tiles.y_min) * side, (x - tiles.x_min) * side
@@ -580,10 +651,14 @@ def _tiles_heights(
 ) -> Heights:
     """The heights of the cells covered, from a single layer."""
     centres = cells.centres_of(covered)
+    server = _TileServer()
+    ask = functools.partial(_layer_heights, provider, server, centres=centres, deadline=deadline)
     best = _best_answer(
         (
-            (asked[0], functools.partial(_layer_heights, provider, asked, centres, deadline))
+            (asked[0], functools.partial(ask, asked))
             for asked in _layer_tiles(provider, cells, covered)
+            # Seen after each layer, before the next one
+            if server.refusal is None
         ),
         deadline,
     )

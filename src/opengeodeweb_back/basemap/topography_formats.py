@@ -46,11 +46,11 @@ class NotHeightsError(Exception):
     """The body is not a height grid of the size asked."""
 
 
-def decode_bil(body: bytes, rows: int, columns: int) -> Heights:
+def decode_bil(body: bytes, rows: int, columns: int) -> tuple[Heights, None]:
     # Error pages come back as HTTP 200 with a text body
     if len(body) != rows * columns * BIL_DTYPE.itemsize:
         raise NotHeightsError
-    return np.frombuffer(body, BIL_DTYPE).astype(np.float64).reshape(rows, columns)
+    return np.frombuffer(body, BIL_DTYPE).astype(np.float64).reshape(rows, columns), None
 
 
 def _tiff_tags(body: bytes) -> ImageFileDirectory_v2:
@@ -133,19 +133,19 @@ def _read_tiff(body: bytes, layout: _TiffLayout) -> tuple[Heights, Bounds]:
     return layout.without_empty(heights), (x_min, y_min, x_max, y_max)
 
 
-def decode_tiff(body: bytes, rows: int, columns: int) -> Heights:
-    """The heights of a GeoTIFF, NaN where it is tagged as without data.
+def decode_tiff(body: bytes, rows: int, columns: int) -> tuple[Heights, Bounds]:
+    """The heights of a GeoTIFF, NaN where it is tagged as without data, and where they are.
 
     The IO plugins of OpenGeode must be registered: blueprint_routes does it for the application.
     """
     layout = _tiff_layout(body)
     if (layout.rows, layout.columns) != (rows, columns):
         raise NotHeightsError
-    return _read_tiff(body, layout)[0]
+    return _read_tiff(body, layout)
 
 
 def decode_placed_tiff(body: bytes) -> tuple[Heights, Bounds]:
-    """The heights of a GeoTIFF of any size, as decode_tiff, and where it says they are."""
+    """As decode_tiff, for a GeoTIFF of any size."""
     return _read_tiff(body, _tiff_layout(body))
 
 
@@ -164,7 +164,7 @@ def decode_gsi_png(body: bytes) -> Heights:
     return heights
 
 
-def decode_arcgrid(body: bytes, rows: int, columns: int) -> Heights:
+def decode_arcgrid(body: bytes, rows: int, columns: int) -> tuple[Heights, None]:
     """The heights of an ArcGrid text, NaN where it has no data."""
     header: dict[str, str] = {}
     start = 0
@@ -183,4 +183,4 @@ def decode_arcgrid(body: bytes, rows: int, columns: int) -> Heights:
     if size != (rows, columns) or heights.size != rows * columns:
         raise NotHeightsError
     heights[heights == no_data] = np.nan
-    return heights.reshape(rows, columns)
+    return heights.reshape(rows, columns), None

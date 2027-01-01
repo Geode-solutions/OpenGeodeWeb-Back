@@ -22,8 +22,9 @@ type Status = Literal["verified", "to_check"]
 type Bounds = tuple[float, float, float, float]
 # The address of the heights of some bounds, as a number of columns and rows
 type Request = Callable[[Bounds, int, int], str]
-# The heights of a body, as a number of rows and columns, the north row first
-type Decoder = Callable[[bytes, int, int], Heights]
+# The heights of a body, as a number of rows and columns, the north row first, and their bounds
+# when it gives them
+type Decoder = Callable[[bytes, int, int], tuple[Heights, Bounds | None]]
 
 UTM_32 = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "25832", "ETRS89 / UTM zone 32N")
 GDA94 = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "4283", "GDA94")
@@ -79,7 +80,8 @@ class CellsProvider(Provider):
     # Metres on the ground: larger cells get a single pixel, for a server too slow to average more.
     # Not below the spacing of its data, as rows would be repeated. None to always average
     single_pixel_above: float | None = None
-    # Asked around the area then cut, as a part of its side: for servers leaving borders empty
+    # Asked around the area then cut, as a part of its side: for servers answering up to this much
+    # wider than asked on each side, with empty corners. The others answer the very bounds asked
     border_ratio: float = 0.0
 
 
@@ -99,6 +101,8 @@ class GridProvider(Provider):
     # The side of its sheets, from the origin of its CRS and in its units, for a server leaving
     # empty the pixels across two of them: no pixel is. None when it does not
     sheet_side: float | None = None
+    # The bounds of its heights in its CRS, for a server refusing any area going past them
+    extent: Bounds | None = None
 
 
 @dataclass(frozen=True)
@@ -259,8 +263,9 @@ def _image_server(url: str) -> Request:
     return request
 
 
-# These servers fill a rectangle of the national grid, turned by up to 6 degrees in Web Mercator:
-# the borders of the answer stay empty, over up to a tenth of its side
+# These servers fill a rectangle of the national grid, turned by up to 6 degrees in Web Mercator,
+# and answer the Web Mercator rectangle around it: wider than asked by up to a tenth of its side
+# (measured: up to 9 % at the heel of Italy, 4 % in Kent)
 TURNED_GRID_BORDER = 1 / 8
 
 HEIGHT_REFERENCE_UNKNOWN = "Not stated by the provider"
@@ -606,6 +611,7 @@ NATIONAL_PROVIDERS: tuple[AnyProvider, ...] = (
         data_spacing=1.0,
         # A copy between half a cell and a cell
         pixels_per_cell=1,
+        extent=(411_000.0, 5_471_000.0, 587_000.0, 5_724_000.0),
         # The size of the coarsest copy grows with the area
         largest_extent=50_000.0,
     ),
@@ -631,7 +637,9 @@ NATIONAL_PROVIDERS: tuple[AnyProvider, ...] = (
         pixels_per_cell=1,
         # Measured: lines of zeros at N 5 300 000, 5 360 000 and 5 400 000
         sheet_side=20_000.0,
-        missing=(0.0,),
+        extent=(387_999.5, 5_263_999.5, 611_000.5, 5_520_000.5),
+        # Measured: both over Bavaria, the second one without a tag
+        missing=(0.0, 32_768.0),
         largest_extent=20_000.0,
     ),
     GridProvider(
