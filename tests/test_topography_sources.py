@@ -237,7 +237,7 @@ def test_rows_repeated_by_the_server_give_no_steps(servers: FakeServers) -> None
 def test_gap_in_ign_moves_everything_to_aws(servers: FakeServers, missing: float) -> None:
     def with_gap(xs: Heights, ys: Heights) -> Heights:
         heights = np.full((ys.size, xs.size), 1000.0)
-        heights[3, 4] = missing
+        heights[:, :20] = missing
         return heights
 
     servers.ign = with_gap
@@ -252,7 +252,9 @@ def test_gap_in_ign_moves_everything_to_aws(servers: FakeServers, missing: float
 
 
 def test_gap_in_a_provider_moves_to_the_next(monkeypatch: pytest.MonkeyPatch) -> None:
-    ign = topography_sources.NATIONAL_PROVIDERS[0]
+    ign = dataclasses.replace(
+        topography_providers.NATIONAL_PROVIDERS[0], status="verified", exportable=True
+    )
     second = dataclasses.replace(
         ign,
         source="second",
@@ -602,17 +604,25 @@ def test_a_redirect_within_the_host_is_followed() -> None:
 
 
 def geotiff(
-    heights: Heights, order: str = "<", empty: Collection[int] = (), nodata: str | None = None
+    heights: Heights,
+    order: str = "<",
+    empty: Collection[int] = (),
+    nodata: str | None = None,
+    bands: Sequence[int] = (32,),
 ) -> bytes:
-    """A tiled float32 GeoTIFF, without the data of the empty tiles as ArcGIS writes them."""
+    """A tiled GeoTIFF of floats of a number of bits, the same heights in each band.
+
+    The empty tiles are left without data, as ArcGIS writes them.
+    """
     side = 64
     rows, columns = heights.shape
-    padded = np.zeros((-(-rows // side) * side, -(-columns // side) * side), f"{order}f4")
-    padded[:rows, :columns] = heights
+    shape = (-(-rows // side) * side, -(-columns // side) * side, len(bands))
+    padded = np.zeros(shape, f"{order}f{bands[0] // 8}")
+    padded[:rows, :columns] = heights[:, :, None]
     tiles = [
         padded[top : top + side, left : left + side].tobytes()
-        for top in range(0, padded.shape[0], side)
-        for left in range(0, padded.shape[1], side)
+        for top in range(0, shape[0], side)
+        for left in range(0, shape[1], side)
     ]
     sizes = [0 if index in empty else len(tile) for index, tile in enumerate(tiles)]
     starts = [8 + sum(sizes[:index]) if size else 0 for index, size in enumerate(sizes)]
@@ -620,15 +630,15 @@ def geotiff(
     tags: list[tuple[int, str, Sequence[float] | bytes]] = [
         (256, "I", [columns]),
         (257, "I", [rows]),
-        (258, "H", [32]),
+        (258, "H", bands),
         (259, "H", [1]),  # not compressed
         (262, "H", [1]),
-        (277, "H", [1]),
+        (277, "H", [len(bands)]),
         (322, "I", [side]),
         (323, "I", [side]),
         (324, "I", starts),
         (325, "I", sizes),
-        (339, "H", [3]),  # floating point
+        (339, "H", [3] * len(bands)),  # floating point
         (33550, "d", [10.0, 10.0, 0.0]),
         (33922, "d", [0.0, 0.0, 0.0, 500_000.0, 6_000_000.0, 0.0]),
     ]
@@ -829,7 +839,7 @@ def slope(rows: int, columns: int) -> Heights:
 
 
 def test_every_provider_is_tested() -> None:
-    sources = [provider.source for provider in topography_sources.NATIONAL_PROVIDERS]
+    sources = [provider.source for provider in topography_providers.NATIONAL_PROVIDERS]
     assert sources == [IGN, *(service.source for service in SERVICES)]
 
 
@@ -878,6 +888,7 @@ def test_borders_left_empty_by_the_server_are_not_gaps(answering: Answering, sou
     [
         pytest.param(geotiff(slope(70, 90)), id="little-endian TIFF"),
         pytest.param(geotiff(slope(70, 90), order=">"), id="big-endian TIFF"),
+        pytest.param(geotiff(slope(70, 90), bands=[64]), id="TIFF of float64"),
         pytest.param(arcgrid(slope(70, 90)), id="ArcGrid with cellsize"),
         pytest.param(arcgrid(slope(70, 90), "dx 10.0\ndy 9.5"), id="ArcGrid with dx and dy"),
         pytest.param(slope(70, 90).astype("<f4").tobytes(), id="BIL"),
@@ -907,42 +918,115 @@ def test_each_body_format_is_decoded(body: bytes) -> None:
         ("nrw_dgm", -9999.0, None),
         ("brandenburg_dgm1", -9999.0, None),
         ("ingv_tinitaly", -9999.0, None),
+        ("kartverket_nhm", -9999.0, None),
+        ("ign_es_mdt", -9999.0, None),
+        ("ign_es_mdt", -32768.0, "-32768"),
+        ("maaamet_dtm", -9999.0, None),
+        ("maaamet_dtm", math.nan, None),
+        # Written over the foreign land, without a tag
         ("gugik_nmt", 0.0, None),
         ("mv_dgm", 0.0, None),
-        ("kartverket_nhm", -9999.0, None),
-        ("maaamet_dtm", math.nan, None),
+        ("ign_es_mdt", 0.0, None),
+        ("maaamet_dtm", 0.0, None),
     ],
 )
 def test_no_data_values_are_gaps(
     answering: Answering, source: str, value: float, nodata: str | None
 ) -> None:
-    def with_gap(url: str) -> bytes:
+    def across_a_border(url: str) -> bytes:
         heights = slope(*grid_asked(url)[1:])
-        heights[50, 60] = value
+        heights[:, :40] = value
+        if source == "ign_es_mdt":
+            return arcgrid(heights, nodata="" if nodata is None else f"NODATA_value {nodata}\n")
         return geotiff(heights, nodata=nodata)
 
-    asked = answering(with_gap)
+    asked = answering(across_a_border)
     with pytest.raises(NoTopographyError):
         fetch_heights(place_of(source), 50, [source])
     assert len(asked) == 1
 
 
-def test_arcgrid_no_data_is_a_gap(answering: Answering) -> None:
-    def with_gap(url: str) -> bytes:
-        heights = slope(*grid_asked(url)[1:])
-        heights[3, 4] = -32768.0
-        return arcgrid(heights, nodata="NODATA_value -32768\n")
+def test_the_sea_at_zero_is_a_height(answering: Answering) -> None:
+    # Norway tags the cells without data, and writes the sea as 0
+    answering(lambda url: geotiff(np.zeros(grid_asked(url)[1:]), nodata="-9999"))
+    grid = fetch_heights(place_of("kartverket_nhm"), 50, ["kartverket_nhm"])
+    assert np.all(grid.heights == 0.0)
 
-    answering(with_gap)
+
+def test_low_ground_is_a_height(answering: Answering) -> None:
+    # The shore of the Dead Sea is the lowest
+    answering(lambda url: geotiff(np.full(grid_asked(url)[1:], -430.0)))
+    assert np.all(fetch_heights(place_of("nrw_dgm"), 50, ["nrw_dgm"]).heights == -430.0)
+
+
+def test_aws_keeps_the_sea_bed(servers: FakeServers) -> None:
+    servers.aws = flat(-5_000.0)
+    assert np.all(fetch_heights(LONDON, 10, [AWS]).heights == -5_000.0)
+
+
+def heights_with(
+    answering: Answering, gap: Callable[[Heights], None], source: str = "ahn_dtm"
+) -> Heights:
+    """The 50 x 50 heights of a source whose 100 x 100 pixels were changed by gap."""
+
+    def answer(url: str) -> bytes:
+        pixels = slope(*grid_asked(url)[1:])
+        gap(pixels)
+        return geotiff(pixels)
+
+    answering(answer)
+    return fetch_heights(place_of(source), 50, [source]).heights
+
+
+def missing_cells(heights: Heights) -> list[list[int]]:
+    cells: list[list[int]] = np.argwhere(np.isnan(heights)).tolist()
+    return cells
+
+
+def test_a_small_hole_inside_is_kept(answering: Answering) -> None:
+    def hole(pixels: Heights) -> None:
+        pixels[40:44, 60:62] = -9999.0
+
+    heights = heights_with(answering, hole)
+    assert missing_cells(heights) == [[20, 30], [21, 30]]
+    whole = heights_with(answering, lambda _pixels: None)
+    assert np.array_equal(heights[~np.isnan(heights)], whole[~np.isnan(heights)])
+
+
+@pytest.mark.parametrize(("row", "column"), [(0, 25), (49, 25), (25, 0), (25, 49)])
+def test_a_missing_cell_on_the_edge_moves_to_the_next(
+    answering: Answering, row: int, column: int
+) -> None:
+    def hole(pixels: Heights) -> None:
+        pixels[2 * row : 2 * row + 2, 2 * column : 2 * column + 2] = -9999.0
+
     with pytest.raises(NoTopographyError):
-        fetch_heights(place_of("ign_es_mdt"), 50, ["ign_es_mdt"])
+        heights_with(answering, hole)
 
 
-@pytest.mark.parametrize("source", ["kartverket_nhm", "ign_es_mdt", "maaamet_dtm"])
-def test_the_sea_at_zero_is_a_height(answering: Answering, source: str) -> None:
-    encode = arcgrid if source == "ign_es_mdt" else geotiff
-    answering(lambda url: encode(np.zeros(grid_asked(url)[1:])))
-    assert np.all(fetch_heights(place_of(source), 50, [source]).heights == 0.0)
+def test_more_than_a_hundredth_missing_moves_to_the_next(answering: Answering) -> None:
+    def missing(cells: int) -> Callable[[Heights], None]:
+        def hole(pixels: Heights) -> None:
+            pixels[20:22, 10 : 10 + 2 * min(cells, 25)] = -9999.0
+            pixels[30:32, 10 : 10 + 2 * (cells - min(cells, 25))] = -9999.0
+
+        return hole
+
+    # 2500 cells
+    assert np.isnan(heights_with(answering, missing(25))).sum() == 25
+    with pytest.raises(NoTopographyError):
+        heights_with(answering, missing(26))
+
+
+def test_a_cell_needs_half_of_its_pixels(answering: Answering) -> None:
+    def hole(pixels: Heights) -> None:
+        pixels[40, 60:62] = -9999.0  # half of a cell
+        pixels[50, 70:72] = -9999.0  # three quarters of another
+        pixels[51, 70] = -9999.0
+
+    heights = heights_with(answering, hole)
+    assert heights[20, 30] == slope(100, 100)[41, 60:62].mean()
+    assert missing_cells(heights) == [[25, 35]]
 
 
 def test_empty_tiff_tile_is_a_gap(answering: Answering) -> None:
@@ -963,6 +1047,7 @@ def test_empty_tiff_tile_is_a_gap(answering: Answering) -> None:
         b"II*\0 but nothing else",
         geotiff(slope(100, 100))[:5_000],
         geotiff(slope(99, 100)),
+        geotiff(slope(100, 100), bands=[32, 32]),
     ],
 )
 @pytest.mark.parametrize("source", ["ahn_dtm", "ign_es_mdt"])
@@ -985,6 +1070,32 @@ def test_reading_a_tiff_leaves_no_file(
     with contextlib.suppress(topography_formats.NotHeightsError):
         topography_formats.decode_tiff(body, 4, 4)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_tiff_of_two_bands_moves_to_the_next(
+    servers: FakeServers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    servers.aws = flat(7.0)
+
+    def get(url: str) -> tuple[bytes, str]:
+        if AWS_HOST in url:
+            return servers.get(url)
+        return geotiff(slope(*grid_asked(url)[1:]), bands=[32, 32]), ""
+
+    monkeypatch.setattr(topography_sources, "download", get)
+    assert fetch_heights(place_of("ahn_dtm"), 50, ["ahn_dtm", AWS]).source == AWS
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")  # of Pillow, on the damaged tags
+def test_a_damaged_tiff_is_never_another_error() -> None:
+    body = geotiff(slope(64, 64))
+    random = np.random.default_rng(0)
+    # The directory and its values: the heights themselves may hold anything
+    for place in range(8 + 64 * 64 * 4, len(body), 5):
+        damaged = bytearray(body)
+        damaged[place] = int(random.integers(256))
+        with contextlib.suppress(topography_formats.NotHeightsError):
+            assert topography_formats.decode_tiff(bytes(damaged), 64, 64).shape == (64, 64)
 
 
 def test_tiffs_read_at_once_are_not_mixed() -> None:
@@ -1040,7 +1151,22 @@ def test_poland_is_asked_by_blocks(answering: Answering) -> None:
     assert grid.heights == pytest.approx(ground(*cell_centres(grid)) + 1.0, rel=1e-5)
 
 
-def test_a_gap_in_one_block_is_a_gap(answering: Answering) -> None:
+def test_only_the_edge_of_the_whole_grid_counts_between_blocks(answering: Answering) -> None:
+    def zeros_on_the_join(url: str) -> bytes:
+        # The western blocks lack their last column, which is inside the grid
+        bounds, rows, columns = grid_asked(url)
+        pixels = slope(rows, columns)
+        if bounds[0] < place_of("gugik_nmt", 0.0)[0] - 1:
+            pixels[20:24, -2:] = 0.0
+        return geotiff(pixels)
+
+    asked = answering(zeros_on_the_join)
+    heights = fetch_heights(place_of("gugik_nmt", 9_999.0), 128, ["gugik_nmt"]).heights
+    assert len(asked) == 4
+    assert missing_cells(heights) == [[10, 63], [11, 63], [74, 63], [75, 63]]
+
+
+def test_a_block_without_heights_moves_to_the_next(answering: Answering) -> None:
     def answer(url: str) -> bytes:
         bounds, rows, columns = grid_asked(url)
         centre = place_of("gugik_nmt", 0.0)
@@ -1049,7 +1175,7 @@ def test_a_gap_in_one_block_is_a_gap(answering: Answering) -> None:
 
     answering(answer)
     with pytest.raises(NoTopographyError):
-        fetch_heights(place_of("gugik_nmt", 10_000.0), 128, ["gugik_nmt"])
+        fetch_heights(place_of("gugik_nmt", 9_999.0), 128, ["gugik_nmt"])
 
 
 def test_only_agreed_sources_are_contacted(
@@ -1161,11 +1287,11 @@ def test_only_verified_and_exportable_providers_are_offered(
     worldwide: bool,
 ) -> None:
     if worldwide:
-        aws = topography_sources.AWS_TERRAIN_TILES
+        aws = topography_providers.AWS_TERRAIN_TILES
         made_up = dataclasses.replace(aws, status=status, exportable=exportable)
         monkeypatch.setattr(topography_sources, "AWS_TERRAIN_TILES", made_up)
     else:
-        ign = topography_sources.NATIONAL_PROVIDERS[0]
+        ign = topography_providers.NATIONAL_PROVIDERS[0]
         entry = dataclasses.replace(ign, source="new", status=status, exportable=exportable)
         monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", (entry,))
     source = AWS if worldwide else "new"
@@ -1216,8 +1342,8 @@ def test_the_host_is_the_one_asked() -> None:
     hosts = {
         provider.source: topography_sources.host(provider)
         for provider in (
-            *topography_sources.NATIONAL_PROVIDERS,
-            topography_sources.AWS_TERRAIN_TILES,
+            *topography_providers.NATIONAL_PROVIDERS,
+            topography_providers.AWS_TERRAIN_TILES,
         )
     }
     expected = {item.source: urllib.parse.urlsplit(item.address).netloc for item in SERVICES}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # Standard library imports
 import io
+import struct
 import tempfile
 from pathlib import Path
 
@@ -9,13 +10,18 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 import opengeode as og
-from PIL.TiffImagePlugin import TiffImageFile
+from PIL.TiffImagePlugin import ImageFileDirectory_v2
 
 type Heights = npt.NDArray[np.float64]
 
 TIFF_SIGNATURES = (b"II*\0", b"MM\0*")
+TIFF_COLUMNS = 256
+TIFF_ROWS = 257
+TIFF_BANDS = 277
 TIFF_STRIP_SIZES = 279
 TIFF_TILE_SIZES = 325
+# What a damaged directory raises
+TIFF_ERRORS = (KeyError, OSError, SyntaxError, TypeError, ValueError, struct.error)
 # The name OpenGeode gives to the heights: its other attribute is a color
 TIFF_ATTRIBUTE = "band_1"
 ARCGRID_NO_DATA = "nodata_value"
@@ -34,11 +40,29 @@ def decode_bil(body: bytes, rows: int, columns: int) -> Heights:
     return np.frombuffer(body, BIL_DTYPE).astype(np.float64).reshape(rows, columns)
 
 
-def _has_empty_tile(body: bytes) -> bool:
-    """Whether the file leaves out tiles without data, as ArcGIS does: they read as zeros."""
-    with TiffImageFile(io.BytesIO(body)) as image:
-        tags = image.tag_v2
-    return not np.all(tags.get(TIFF_TILE_SIZES, tags.get(TIFF_STRIP_SIZES, 1)))
+def _tiff_tags(body: bytes) -> ImageFileDirectory_v2:
+    """The tags of the first image, whatever the type of its values."""
+    file = io.BytesIO(body)
+    tags = ImageFileDirectory_v2(file.read(8))
+    file.seek(tags.next)
+    tags.load(file)
+    return tags
+
+
+def _check_tiff(body: bytes, rows: int, columns: int) -> bool:
+    """Whether the file holds the data of all its tiles: ArcGIS leaves out the empty ones.
+
+    Raises NotHeightsError when it is not one band of the size asked.
+    """
+    try:
+        tags = _tiff_tags(body)
+        shape = (tags[TIFF_ROWS], tags[TIFF_COLUMNS], tags.get(TIFF_BANDS, 1))
+        sizes = tags.get(TIFF_TILE_SIZES, tags.get(TIFF_STRIP_SIZES, 1))
+    except TIFF_ERRORS as error:
+        raise NotHeightsError from error
+    if shape != (rows, columns, 1):
+        raise NotHeightsError
+    return bool(np.all(sizes))
 
 
 def decode_tiff(body: bytes, rows: int, columns: int) -> Heights:
@@ -49,6 +73,9 @@ def decode_tiff(body: bytes, rows: int, columns: int) -> Heights:
     # An error page is recognized here: the reader would log an error
     if not body.startswith(TIFF_SIGNATURES):
         raise NotHeightsError
+    if not _check_tiff(body, rows, columns):
+        # An empty tile reads as zeros
+        return np.full((rows, columns), np.nan)
     # OpenGeode reads files only. A folder of its own: requests may run at once, and the reader
     # may write files next to this one
     with tempfile.TemporaryDirectory() as folder:
@@ -63,10 +90,8 @@ def decode_tiff(body: bytes, rows: int, columns: int) -> Heights:
             values = attributes.find_attribute_variable_double(bands[0]).values_array()
         except og.OpenGeodeError as error:
             raise NotHeightsError from error
-    if [grid.nb_cells_in_direction(axis) for axis in range(2)] != [columns, rows]:
+    if values.size != rows * columns:
         raise NotHeightsError
-    if _has_empty_tile(body):
-        return np.full((rows, columns), np.nan)
     # The first cell is in the south-west corner
     return values.reshape(rows, columns)[::-1]
 

@@ -48,9 +48,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Deeper than any ocean, or higher than any ground: the servers write such values where they have
-# no height
-LOWEST_HEIGHT = -12_000.0
+# Deeper than any ocean, lower than the shore of the Dead Sea (-430 m), or higher than any ground:
+# the servers write such values where they have no height. Only AWS has the sea beds
+LOWEST_SEA_BED = -12_000.0
+LOWEST_GROUND = -500.0
 HIGHEST_HEIGHT = 1e30
 MIN_SIDE = 2
 # The finest grid that can be asked, in cells on the longest side
@@ -59,6 +60,10 @@ FINEST_SIDE = 1024
 # Pixels asked per cell in each direction, then averaged: the servers take the nearest height of
 # their own grid, and the rows they repeat would draw steps on the slopes
 PIXELS_PER_CELL = 2
+# Valid pixels a cell needs, and missing cells a national provider may leave inside the area, both
+# as a part of them: small holes come from buildings, ponds and the joins of map sheets
+MIN_VALID_PIXELS = 0.5
+MAX_MISSING_CELLS = 0.01
 # Part of the download deadline the national providers share: the rest is kept for AWS
 NATIONAL_DEADLINE_RATIO = 0.5
 # A provider asked by blocks: larger areas skip it, and it gets a few requests at once
@@ -222,12 +227,14 @@ def download(url: str) -> tuple[bytes, str]:
 
 
 def _without_missing(
-    heights: npt.NDArray[np.floating | np.integer], missing: tuple[float, ...] = ()
+    heights: npt.NDArray[np.floating | np.integer],
+    lowest: float,
+    missing: tuple[float, ...] = (),
 ) -> Heights:
     values = heights.astype(np.float64)
     values[
         ~np.isfinite(values)
-        | (values < LOWEST_HEIGHT)
+        | (values < lowest)
         | (values > HIGHEST_HEIGHT)
         | np.isin(values, missing)
     ] = np.nan
@@ -285,19 +292,29 @@ def host(provider: Provider) -> str:
 
 
 def _block_heights(provider: NationalProvider, block: _Block, border: int, body: bytes) -> Heights:
-    """The heights of a block, asked with border cells around it: NaN when missing a pixel."""
+    """The heights of a block, asked with border cells around it."""
     rows, columns = block.rows + 2 * border, block.columns + 2 * border
-    pixels = _without_missing(
-        provider.decode(body, rows * PIXELS_PER_CELL, columns * PIXELS_PER_CELL), provider.missing
+    decoded = provider.decode(body, rows * PIXELS_PER_CELL, columns * PIXELS_PER_CELL)
+    pixels = _without_missing(decoded, LOWEST_GROUND, provider.missing).reshape(
+        rows, PIXELS_PER_CELL, columns, PIXELS_PER_CELL
     )
-    heights: Heights = pixels.reshape(rows, PIXELS_PER_CELL, columns, PIXELS_PER_CELL).mean(
-        axis=(1, 3)
-    )
+    valid = np.count_nonzero(~np.isnan(pixels), axis=(1, 3))
+    heights: Heights = np.nansum(pixels, axis=(1, 3)) / np.maximum(valid, 1)
+    heights[valid < MIN_VALID_PIXELS * PIXELS_PER_CELL**2] = np.nan
     return heights[border : rows - border, border : columns - border]
 
 
+def _lacks_heights(heights: Heights) -> bool:
+    """Whether cells are missing on the edge, where a border or a coast may be, or too many."""
+    missing = np.isnan(heights)
+    edges = (missing[0], missing[-1], missing[:, 0], missing[:, -1])
+    return any(edge.any() for edge in edges) or bool(missing.mean() > MAX_MISSING_CELLS)
+
+
 def _national_heights(provider: NationalProvider, cells: _Cells, deadline: float) -> Heights | None:
-    """The heights of a provider, None when it lacks any: sources are never mixed.
+    """The heights of a provider, NaN in its small holes, None when it lacks more.
+
+    Sources are never mixed.
 
     Raises TopographyFailedError when it fails.
     """
@@ -310,18 +327,18 @@ def _national_heights(provider: NationalProvider, cells: _Cells, deadline: float
         )
         for wide in asked
     ]
-    heights = np.empty((cells.rows, cells.columns))
+    heights = np.zeros((cells.rows, cells.columns))
     try:
         # A pool of its own: when it hangs, it takes no thread from the next providers
         with download_pool(min(len(blocks), BLOCK_WORKERS)) as pool:
             answers = pool.map(download, urls, timeout=deadline - time.monotonic())
             for block, (body, _) in zip(blocks, answers, strict=True):
-                block_heights = _block_heights(provider, block, border, body)
-                if np.isnan(block_heights).any():
-                    return None
                 heights[
                     block.top : block.top + block.rows, block.left : block.left + block.columns
-                ] = block_heights
+                ] = _block_heights(provider, block, border, body)
+                # The blocks to come are not missing yet: the next ones are not waited for
+                if _lacks_heights(heights):
+                    return None
     except urllib.error.HTTPError as error:
         error.close()
         msg = f"{provider.name} failed (HTTP {error.code})"
@@ -348,7 +365,7 @@ def _aws_tile(z: int, x: int, y: int) -> tuple[Heights, str] | None:
     try:
         content, files = download(AWS_URL.format(z=z, x=x, y=y))
         with Image.open(io.BytesIO(content), formats=["TIFF"]) as image:
-            heights = _without_missing(np.asarray(image))
+            heights = _without_missing(np.asarray(image), LOWEST_SEA_BED)
     except urllib.error.HTTPError as error:
         error.close()
         if error.code == HTTPStatus.NOT_FOUND:
@@ -429,7 +446,8 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) 
 
     The area needs a width and a height. Only the offered providers named in sources are
     contacted.
-    From the first national provider having every height, else from the AWS Terrain Tiles.
+    From the first national provider having them, except in small holes, else from the AWS
+    Terrain Tiles.
     Raises TopographyFailedError when a provider failed and no other has heights, and
     NoTopographyError when none has any.
     """

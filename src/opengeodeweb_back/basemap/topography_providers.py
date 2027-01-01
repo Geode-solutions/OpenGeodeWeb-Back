@@ -196,7 +196,6 @@ NATIONAL_PROVIDERS: tuple[NationalProvider, ...] = (
         # Not its WCS, which was down on the day of the tests
         url=_image_server("https://hoydedata.no/arcgis/rest/services/NHM_DTM_25833/ImageServer"),
         decode=decode_tiff,
-        missing=(-9999.0,),
     ),
     NationalProvider(
         source="ign_es_mdt",
@@ -218,6 +217,8 @@ NATIONAL_PROVIDERS: tuple[NationalProvider, ...] = (
         # Its TIFF is rounded to the metre
         url=_wcs("https://servicios.idee.es/wcs-inspire/mdt", "Elevacion4258_5", "ArcGrid"),
         decode=decode_arcgrid,
+        # Measured: the same zeros over Portugal as over the sea
+        missing=(0.0,),
     ),
     NationalProvider(
         source="ahn_dtm",
@@ -278,7 +279,6 @@ NATIONAL_PROVIDERS: tuple[NationalProvider, ...] = (
         height_reference="Belgian national levelling (TAW)",
         url=_wcs("https://geo.api.vlaanderen.be/DHMV/wcs", "DHMVII_DTM_1m", "GeoTIFF"),
         decode=decode_tiff,
-        missing=(-9999.0,),
     ),
     NationalProvider(
         source="cuzk_dmr5g",
@@ -302,7 +302,6 @@ NATIONAL_PROVIDERS: tuple[NationalProvider, ...] = (
         height_reference="Baltic Vertical Datum after adjustment (Bpv)",
         url=_image_server("https://ags.cuzk.cz/arcgis2/rest/services/dmr5g/ImageServer"),
         decode=decode_tiff,
-        missing=(-9999.0,),
     ),
     NationalProvider(
         source="maaamet_dtm",
@@ -320,6 +319,8 @@ NATIONAL_PROVIDERS: tuple[NationalProvider, ...] = (
         height_reference="Estonian height system (EH2000)",
         url=_wcs("https://teenus.maaamet.ee/ows/wcs-dtm", "dtm-1"),
         decode=decode_tiff,
+        # Measured: the same zeros over Latvia as over the sea
+        missing=(0.0,),
     ),
     NationalProvider(
         source="gugik_nmt",
@@ -358,7 +359,6 @@ NATIONAL_PROVIDERS: tuple[NationalProvider, ...] = (
         height_reference=_GERMAN_HEIGHTS,
         url=_wcs("https://www.wcs.nrw.de/geobasis/wcs_nw_dgm", "nw_dgm"),
         decode=decode_tiff,
-        missing=(-9999.0,),
         largest_extent=20_000.0,
     ),
     NationalProvider(
@@ -376,7 +376,6 @@ NATIONAL_PROVIDERS: tuple[NationalProvider, ...] = (
         height_reference=_GERMAN_HEIGHTS,
         url=_wcs("https://inspire.brandenburg.de/services/el_dgm1_wcs", "el_elevationgridcoverage"),
         decode=decode_tiff,
-        missing=(-9999.0,),
         largest_extent=20_000.0,
     ),
     NationalProvider(
@@ -422,7 +421,6 @@ NATIONAL_PROVIDERS: tuple[NationalProvider, ...] = (
             "GeoTIFF",
         ),
         decode=decode_tiff,
-        missing=(-9999.0,),
         border_ratio=TURNED_GRID_BORDER,
     ),
 )

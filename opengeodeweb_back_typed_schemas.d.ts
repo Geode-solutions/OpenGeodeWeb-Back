@@ -39,8 +39,8 @@ export interface TopographyProvidersBounds {
 export interface BasemapTopographyProvidersResponse {
     /**
      * The providers whose licence was checked and allows the heights in the project, in the
-     * order they are contacted: the first one having every height is used. The worldwide one is
-     * last.
+     * order they are contacted: the first one having the heights, except in small holes, is
+     * used. The worldwide one is last.
      */
     providers: TopographyProvider[];
 }

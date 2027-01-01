@@ -21,7 +21,7 @@ from sqlalchemy.exc import OperationalError
 # Local application imports
 from opengeodeweb_back import background_save, geode_functions, test_utils
 from opengeodeweb_back.app import create_app, register_ogw_back_blueprints
-from opengeodeweb_back.basemap import basemap_tiles, topography_sources
+from opengeodeweb_back.basemap import basemap_tiles, topography_providers, topography_sources
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
@@ -409,10 +409,10 @@ def every_height_provider_offered(monkeypatch: pytest.MonkeyPatch) -> None:
     """The whole table of the heights, whatever the licences allow."""
     nationals = tuple(
         dataclasses.replace(provider, status="verified", exportable=True)
-        for provider in topography_sources.NATIONAL_PROVIDERS
+        for provider in topography_providers.NATIONAL_PROVIDERS
     )
     aws = dataclasses.replace(
-        topography_sources.AWS_TERRAIN_TILES, status="verified", exportable=True
+        topography_providers.AWS_TERRAIN_TILES, status="verified", exportable=True
     )
     monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", nationals)
     monkeypatch.setattr(topography_sources, "AWS_TERRAIN_TILES", aws)

@@ -82,7 +82,7 @@
           "properties": {
             "providers": {
               "type": "array",
-              "description": "The providers whose licence was checked and allows the heights in the project, in the order they are contacted: the first one having every height is used. The worldwide one is last.",
+              "description": "The providers whose licence was checked and allows the heights in the project, in the order they are contacted: the first one having the heights, except in small holes, is used. The worldwide one is last.",
               "items": {
                 "title": "TopographyProvider",
                 "type": "object",

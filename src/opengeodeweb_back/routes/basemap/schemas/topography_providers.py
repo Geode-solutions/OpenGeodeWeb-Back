@@ -1,10 +1,9 @@
-from dataclasses import dataclass
-from pathlib import Path
-
-from dataclasses_json import DataClassJsonMixin
-from opengeodeweb_microservice.schemas import Route, load_schema, print_dataclass
-
 from opengeodeweb_back.schema_types import CRS
+from pathlib import Path
+from opengeodeweb_microservice.schemas import Route, load_schema
+from dataclasses_json import DataClassJsonMixin
+from opengeodeweb_microservice.schemas import print_dataclass
+from dataclasses import dataclass
 
 
 @dataclass
@@ -93,8 +92,8 @@ class TopographyProvidersResponse(DataClassJsonMixin):
 
     providers: list[TopographyProvider]
     """The providers whose licence was checked and allows the heights in the project, in the
-    order they are contacted: the first one having every height is used. The worldwide one is
-    last.
+    order they are contacted: the first one having the heights, except in small holes, is
+    used. The worldwide one is last.
     """
 
 
@@ -104,10 +103,4 @@ topography_providers_route = Route(
     response=TopographyProvidersResponse,
 )
 
-__all__ = [
-    "CRS",
-    "TopographyProviders",
-    "TopographyProvidersBounds",
-    "TopographyProvidersResponse",
-    "topography_providers_route",
-]
+__all__ = ["TopographyProvidersBounds", "CRS", "TopographyProviders", "TopographyProvidersResponse", "topography_providers_route"]
