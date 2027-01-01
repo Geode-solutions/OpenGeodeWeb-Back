@@ -39,7 +39,7 @@ from opengeodeweb_back.crs.crs_functions import (
 )
 from opengeodeweb_back.routes.basemap import blueprint_basemap
 from tests.basemap_helpers import LAMBERT_JSON
-from tests.native_save_helpers import IMPORT_ROUTE, export
+from tests.native_save_helpers import IMPORT_ROUTE, export, join_and_forget_saves
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -314,6 +314,8 @@ def test_added_topography_is_exported_with_the_project(
 def test_added_topography_stays_in_the_project_once_imported(
     client: FlaskClient, tmp_path: Path, project_folder: Path
 ) -> None:
+    # The saves of the tests before would be recorded in the new database, and waited for in theirs
+    join_and_forget_saves([])
     # A project of its own: the import replaces everything in the data folder
     project_folder.mkdir()
     connection.close_database()
