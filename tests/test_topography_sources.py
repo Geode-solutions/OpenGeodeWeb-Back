@@ -23,10 +23,12 @@ from opengeodeweb_back.basemap import (
     topography_sources,
 )
 from opengeodeweb_back.basemap.basemap_providers import USER_AGENT
+from opengeodeweb_back.basemap.topography_formats import NotHeightsError
 from opengeodeweb_back.basemap.topography_sources import (
     NoTopographyError,
     TopographyFailedError,
     download,
+    download_range,
     fetch_heights,
     possible_providers,
 )
@@ -339,6 +341,76 @@ def test_a_request_only_names_the_application() -> None:
         "accept-encoding",
         "connection",
     }
+
+
+@contextlib.contextmanager
+def range_server(
+    received: list[Message], status: int, headers: dict[str, str], body: bytes
+) -> Iterator[str]:
+    """The address of a server giving the same answer to any request."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            received.append(self.headers)
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            with contextlib.suppress(OSError):  # the client may leave before the end
+                for start in range(0, len(body), 1 << 16):
+                    self.wfile.write(body[start : start + (1 << 16)])
+                    sent[0] += 1
+
+        @override
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    sent = [0]
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/file.tif"
+        finally:
+            server.shutdown()
+            thread.join()
+    # Far from the whole of a large file
+    assert sent[0] <= 200
+
+
+def test_a_part_of_a_file_is_asked() -> None:
+    received: list[Message] = []
+    headers = {"Content-Range": "bytes 100-103/9000"}
+    with range_server(received, 206, headers, b"body") as address:
+        assert download_range(address, 100, 4) == b"body"
+    (asked,) = received
+    assert asked["Range"] == "bytes=100-103"
+    assert asked["User-Agent"] == USER_AGENT
+
+
+def test_the_end_of_a_file_is_shorter() -> None:
+    headers = {"Content-Range": "bytes 100-103/104"}
+    with range_server([], 206, headers, b"body") as address:
+        assert download_range(address, 100, 50) == b"body"
+
+
+@pytest.mark.parametrize(
+    ("status", "headers"),
+    [
+        pytest.param(200, {}, id="whole file"),
+        pytest.param(206, {}, id="unknown part"),
+        pytest.param(206, {"Content-Range": "bytes 0-3/9000"}, id="another part"),
+        pytest.param(206, {"Content-Range": "bytes 100-9000/9000"}, id="larger part"),
+    ],
+)
+def test_another_part_than_asked_is_refused_without_reading_it(
+    status: int, headers: dict[str, str]
+) -> None:
+    with (
+        range_server([], status, headers, bytes(1 << 26)) as address,
+        pytest.raises(NotHeightsError),
+    ):
+        download_range(address, 100, 4)
 
 
 def test_a_redirect_to_another_host_is_refused() -> None:

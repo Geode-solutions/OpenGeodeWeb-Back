@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # Standard library imports
 import io
+import json
 import math
 import struct
 import tempfile
@@ -162,6 +163,18 @@ def decode_gsi_png(body: bytes) -> Heights:
     heights: Heights = np.where(values > GSI_MISSING, values - GSI_RANGE, values) * GSI_RESOLUTION
     heights[values == GSI_MISSING] = np.nan
     return heights
+
+
+def decode_stac_items(body: bytes) -> tuple[list[str], str | None]:
+    """The names of the items of a page of a STAC list, and the address of the next page."""
+    try:
+        page = json.loads(body)
+        names = [str(item["id"]) for item in page["features"]]
+        links = page.get("links", [])
+        following = [str(link["href"]) for link in links if link.get("rel") == "next"]
+    except (AttributeError, KeyError, RecursionError, TypeError, ValueError) as error:
+        raise NotHeightsError from error
+    return names, following[0] if following else None
 
 
 def _arcgrid_axis(header: dict[str, str], axis: str, count: int) -> tuple[float, float]:

@@ -23,6 +23,7 @@ from opengeodeweb_back.basemap.basemap_tiles import EARTH_RADIUS
 from opengeodeweb_back.basemap.topography_sources import (
     fetch_heights,
 )
+from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, convert_xy_corners
 
 if TYPE_CHECKING:
     import opengeode_geosciences as og_geosciences
@@ -470,3 +471,28 @@ OWN_GRIDS = [
     ),
 ]
 JAPAN = "gsi_dem"
+
+
+def own_area(service: OwnGrid, side: float = 4_000.0) -> Bounds:
+    """An area of a service, its side in metres on the ground."""
+    longitude, latitude = service.place
+    stretched = ground_side(latitude, side)
+    return around(longitude, latitude, stretched, stretched)
+
+
+def converted(service: OwnGrid, x: float, y: float) -> tuple[float, float]:
+    """A Web Mercator position in the CRS of the service."""
+    return convert_xy_corners((x, y, x, y), WEB_MERCATOR, service.crs)[0]
+
+
+def plane_of(service: OwnGrid) -> Ground:
+    """A linear slope in the CRS of the service: 500 m at its place, steeper northward."""
+    x, y = converted(service, *around(*service.place, 0.0, 0.0)[:2])
+    rise = service.rise
+    return lambda xs, ys: 500.0 + rise * (xs - x) + 3 * rise * (ys[:, None] - y)
+
+
+def plane_at(service: OwnGrid, grid: topography_sources.HeightGrid, row: int, column: int) -> float:
+    xs, ys = cell_centres(grid)
+    x, y = converted(service, xs[column], ys[row])
+    return float(plane_of(service)(np.array([x]), np.array([y]))[0, 0])

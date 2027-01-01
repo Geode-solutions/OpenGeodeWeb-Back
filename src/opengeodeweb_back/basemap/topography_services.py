@@ -17,11 +17,13 @@ import numpy as np
 
 # Local application imports
 from opengeodeweb_back.basemap.basemap_tiles import HALF_WORLD, TileRange, download_pool
+from opengeodeweb_back.basemap.topography_cog import Cog, Copies, Part
 from opengeodeweb_back.basemap.topography_formats import (
     GSI_TILE_PIXELS,
     NotHeightsError,
     decode_gsi_png,
     decode_placed_tiff,
+    decode_stac_items,
 )
 from opengeodeweb_back.basemap.topography_grid import (
     MIN_SIDE,
@@ -32,13 +34,16 @@ from opengeodeweb_back.basemap.topography_grid import (
     sampled,
     without_missing,
 )
-from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, convert_xy, convert_xy_corners
+from opengeodeweb_back.crs.crs_functions import WEB_MERCATOR, WGS84, convert_xy, convert_xy_corners
 
 if TYPE_CHECKING:
+    import re
     from collections.abc import Callable, Iterator
 
+    import numpy.typing as npt
     import opengeode_geosciences as og_geosciences
 
+    from opengeodeweb_back.basemap.topography_cog import Window
     from opengeodeweb_back.basemap.topography_formats import Bounds, Heights
     from opengeodeweb_back.basemap.topography_grid import Cells
     from opengeodeweb_back.basemap.topography_requests import Request
@@ -64,9 +69,15 @@ GRID_MARGIN_PIXELS = 2
 MAX_SHIFT = 0.1
 # Times the pixels asked. Hesse answers finer ones, the others the very ones asked
 MAX_COARSENING = 1.5
-# Of one layer. A few at once: more than for blocks, as they are small files
+# Of one layer. A few at once: more than for blocks, as they are small files or parts of files
 MAX_TILES = 64
 TILE_WORKERS = 8
+# Files one surface may need, and what may be asked of them: the real ones need far less
+MAX_FILES = 40
+MAX_PARTS = 400
+MAX_PARTS_BYTES = 100_000_000
+# Of a list of files. The real ones have a few surveys of each: up to three for now
+MAX_PAGES = 5
 # The server is asked too much
 REFUSALS = (HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE)
 
@@ -76,13 +87,16 @@ class Connection:
     """The servers, as they may be asked for one surface."""
 
     get: Callable[[str], bytes]  # the body of an address
+    get_range: Callable[[str, int, int], bytes]  # from a place, up to a number of bytes
     deadline: float  # of time.monotonic
 
-    def all[Body](self, get: Callable[[str], Body], urls: list[str], workers: int) -> list[Body]:
-        """The body of each address, in order."""
+    def all[Asked, Body](
+        self, get: Callable[[Asked], Body], asked: list[Asked], workers: int
+    ) -> list[Body]:
+        """What is got for each address, or for each other thing asked, in order."""
         # A pool of its own: when it hangs, it takes no thread from the next providers
-        with download_pool(min(len(urls), workers)) as pool:
-            return list(pool.map(get, urls, timeout=self.deadline - time.monotonic()))
+        with download_pool(min(len(asked), workers)) as pool:
+            return list(pool.map(get, asked, timeout=self.deadline - time.monotonic()))
 
 
 @dataclass(frozen=True)
@@ -272,6 +286,31 @@ class CellsProvider(Provider):
         return heights
 
 
+def _centres(
+    cells: Cells, covered: Block, crs: og_geosciences.GeographicCoordinateSystemInfo
+) -> Heights:
+    """The centres of the cells in another CRS, row by row: one (x, y) each."""
+    xs, ys = (axis.ravel() for axis in np.meshgrid(*cells.centres_of(covered)))
+    return convert_xy(np.column_stack((xs, ys)), WEB_MERCATOR, crs)
+
+
+def _cell_sides(
+    cells: Cells, covered: Block, crs: og_geosciences.GeographicCoordinateSystemInfo
+) -> tuple[float, float]:
+    """The side of a cell in another CRS where it is turned, in the units of x and of y."""
+    south_west, south_east, north_west, _ = convert_xy_corners(
+        cells.bounds_of(covered), WEB_MERCATOR, crs
+    )
+    across, up = (
+        math.hypot(
+            (south_east[axis] - south_west[axis]) / covered.columns,
+            (north_west[axis] - south_west[axis]) / covered.rows,
+        )
+        for axis in range(2)
+    )
+    return across, up
+
+
 def _check_grid(heights: Heights, placed: Bounds, asked: Bounds, sizes: list[float]) -> None:
     """Raises NotHeightsError when an answer does not hold the bounds and the pixels asked."""
     rows, columns = heights.shape
@@ -313,17 +352,9 @@ class GridProvider(Provider):
 
     def _pixel_sizes(self, cells: Cells, covered: Block) -> list[float]:
         """The width and the height of the pixels to ask, in the CRS of the provider."""
-        south_west, south_east, north_west, _ = convert_xy_corners(
-            cells.bounds_of(covered), WEB_MERCATOR, self.crs
-        )
         pixels_per_cell = min(self.pixels_per_cell, cells.spacing / self.data_spacing)
         sizes = []
-        for axis in range(2):
-            # The side of a cell, turned in that CRS
-            side = math.hypot(
-                (south_east[axis] - south_west[axis]) / covered.columns,
-                (north_west[axis] - south_west[axis]) / covered.rows,
-            )
+        for side in _cell_sides(cells, covered, self.crs):
             size = side / pixels_per_cell
             if self.sheet_side is not None:
                 size = self.sheet_side / math.ceil(self.sheet_side / size)
@@ -332,8 +363,7 @@ class GridProvider(Provider):
 
     def _heights(self, cells: Cells, covered: Block, connection: Connection) -> Heights:
         """The heights of the cells covered, found at their centres in the grid of the provider."""
-        xs, ys = (axis.ravel() for axis in np.meshgrid(*cells.centres_of(covered)))
-        centres = convert_xy(np.column_stack((xs, ys)), WEB_MERCATOR, self.crs)
+        centres = _centres(cells, covered, self.crs)
         pixel = self._pixel_sizes(cells, covered)
         sizes = np.array(pixel)
         # Whole pixels from the origin of the CRS, as the sheets of the provider
@@ -386,18 +416,20 @@ def _tiles_of(cells: Cells, covered: Block, zoom: int) -> TileRange:
 
 
 class _Server:
-    """A server asked for the tiles of one surface, and for no more once it refuses."""
+    """A server asked many times for one surface, and no more once it refuses or is too late."""
 
-    def __init__(self, get: Callable[[str], bytes]) -> None:
-        self._get = get
+    def __init__(self, deadline: float) -> None:
+        self._deadline = deadline
         self.refusal: urllib.error.HTTPError | None = None
 
-    def heights(self, url: str) -> Heights | None:
-        """The heights of a tile, None when the server does not have it."""
+    def ask(self, get: Callable[[], bytes]) -> bytes | None:
+        """What it answers, None when it does not have it."""
         if self.refusal is not None:
             raise self.refusal
+        if time.monotonic() >= self._deadline:
+            raise TimeoutError
         try:
-            return decode_gsi_png(self._get(url))
+            return get()
         except urllib.error.HTTPError as error:
             if error.code in REFUSALS:
                 self.refusal = error
@@ -422,7 +454,7 @@ class TileProvider(Provider):
     @override
     def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
         covered = self.covered(cells)
-        server = _Server(connection.get)
+        server = _Server(connection.deadline)
         for asked in self._layer_tiles(cells, covered):
             # Seen after each layer, before the next one
             if server.refusal is not None:
@@ -460,10 +492,13 @@ class TileProvider(Provider):
             ((tiles.y_max - tiles.y_min + 1) * side, (tiles.x_max - tiles.x_min + 1) * side), np.nan
         )
         places = tiles.tiles()
+
+        def tile(url: str) -> Heights | None:
+            body = server.ask(partial(connection.get, url))
+            return None if body is None else decode_gsi_png(body)
+
         urls = [self.url(layer, tiles.z, x, y) for x, y in places]
-        for (x, y), heights in zip(
-            places, connection.all(server.heights, urls, TILE_WORKERS), strict=True
-        ):
+        for (x, y), heights in zip(places, connection.all(tile, urls, TILE_WORKERS), strict=True):
             if heights is not None:
                 top, left = (y - tiles.y_min) * side, (x - tiles.x_min) * side
                 mosaic[top : top + side, left : left + side] = heights
@@ -472,3 +507,242 @@ class TileProvider(Provider):
         columns = (xs + HALF_WORLD) / _tile_pixel(tiles.z) - 0.5 - tiles.x_min * side
         rows = (HALF_WORLD - ys) / _tile_pixel(tiles.z) - 0.5 - tiles.y_min * side
         return bilinear(mosaic, *np.meshgrid(rows, columns, indexing="ij"))
+
+
+class _MissingFileError(Exception):
+    """The server does not have a file, as there is no height there."""
+
+
+@dataclass(frozen=True)
+class _OpenFile:
+    """A file, the cells to find in it, and its tiles to download."""
+
+    url: str
+    cells: npt.NDArray[np.intp]
+    window: Window
+
+
+# A column from the west and a row from the south
+type _Place = tuple[int, int]
+
+
+@dataclass(frozen=True, kw_only=True)
+class FilesProvider(Provider, ABC):
+    """A service publishing cloud-optimised GeoTIFFs, side by side in a CRS of their own.
+
+    Only the parts needed are read. The cells take the heights found at their centres.
+    """
+
+    crs: og_geosciences.GeographicCoordinateSystemInfo
+    # The south-west corner of the file of the first column and row, and the width and the height
+    # of every file, in units of the CRS
+    corner: tuple[float, float]
+    size: tuple[float, float]
+    # The side of the pixels in units of the CRS, and how many go past that size on each side
+    pixel: float
+    overlap: float = 0.0
+    copies: Copies = Copies.MEANS
+    # Whether files are missing where there is no height. Without one of the others, its address
+    # has changed: this is a failure
+    lacks_files: bool = True
+
+    @abstractmethod
+    def _addresses(
+        self, places: list[_Place], server: _Server, connection: Connection
+    ) -> dict[_Place, str]:
+        """The files there are at some places."""
+
+    @override
+    def can_answer(self, cells: Cells) -> bool:
+        return super().can_answer(cells) and len(self._places(cells)) <= MAX_FILES
+
+    @override
+    def answers(self, cells: Cells, connection: Connection) -> Iterator[Answer]:
+        yield Answer(self.name, partial(self._heights, cells, self.covered(cells), connection))
+
+    def _places(self, cells: Cells) -> list[_Place]:
+        """The places of the files around the cells covered."""
+        whole = self.covered(cells)
+        # The cells on the sides are the outermost ones in the other CRS too
+        sides = (
+            Block(whole.top, whole.left, 1, whole.columns),
+            Block(whole.top + whole.rows - 1, whole.left, 1, whole.columns),
+            Block(whole.top, whole.left, whole.rows, 1),
+            Block(whole.top, whole.left + whole.columns - 1, whole.rows, 1),
+        )
+        places = self._place_of(np.vstack([_centres(cells, side, self.crs) for side in sides]))
+        (first_column, first_row), (last_column, last_row) = (
+            places.min(axis=0).tolist(),
+            places.max(axis=0).tolist(),
+        )
+        return [
+            (column, row)
+            for column in range(first_column, last_column + 1)
+            for row in range(first_row, last_row + 1)
+        ]
+
+    def _place_of(self, positions: Heights) -> npt.NDArray[np.int64]:
+        return np.floor((positions - self.corner) / self.size).astype(np.int64)
+
+    def _bounds_of(self, place: _Place) -> Bounds:
+        (x, y), (width, height), (column, row) = self.corner, self.size, place
+        left, bottom = x + column * width, y + row * height
+        return left, bottom, left + width, bottom + height
+
+    def _check(self, cog: Cog, place: _Place) -> None:
+        """Raises NotHeightsError when a file is not the one its address says."""
+        left, bottom, right, top = self._bounds_of(place)
+        past = self.overlap * self.pixel
+        expected = (left - past, bottom - past, right + past, top + past)
+        shifts = [abs(found - side) for found, side in zip(cog.bounds, expected, strict=True)]
+        if (
+            max(shifts) > MAX_SHIFT * self.pixel
+            or max(cog.pixel) > MAX_COARSENING * self.pixel
+            or cog.crs_code not in (None, self.crs.code)
+        ):
+            raise NotHeightsError
+
+    def _heights(self, cells: Cells, covered: Block, connection: Connection) -> Heights:
+        """The heights of the cells covered, found at their centres in the files."""
+        centres = _centres(cells, covered, self.crs)
+        sides = _cell_sides(cells, covered, self.crs)
+        places = self._place_of(centres)
+        server = _Server(connection.deadline)
+
+        def read(url: str, start: int, length: int) -> bytes:
+            body = server.ask(partial(connection.get_range, url, start, length))
+            if body is not None:
+                return body
+            # Only at its start: a file does not go away while it is read
+            raise _MissingFileError if self.lacks_files and not start else NotHeightsError
+
+        def opened(asked: tuple[_Place, str]) -> _OpenFile | None:
+            place, url = asked
+            held = np.flatnonzero((places == place).all(axis=1))
+            if not held.size:
+                return None
+            try:
+                cog = Cog(partial(read, url), self.copies)
+            except _MissingFileError:
+                return None
+            self._check(cog, place)
+            (left, bottom), (right, top) = centres[held].min(axis=0), centres[held].max(axis=0)
+            return _OpenFile(url, held, cog.window((left, bottom, right, top), sides))
+
+        heights = np.full(len(centres), np.nan)
+        addresses = self._addresses(self._places(cells), server, connection)
+        if addresses:
+            files = connection.all(opened, list(addresses.items()), TILE_WORKERS)
+            self._fill(heights, centres, [file for file in files if file], read, connection)
+        return heights.reshape(covered.rows, covered.columns)
+
+    def _fill(
+        self,
+        heights: Heights,
+        centres: Heights,
+        files: list[_OpenFile],
+        read: Callable[[str, int, int], bytes],
+        connection: Connection,
+    ) -> None:
+        """Writes the heights found in some files."""
+        parts = [(file.url, part) for file in files for part in file.window.parts]
+        size = sum(part.length for _, part in parts)
+        if len(parts) > MAX_PARTS or size > MAX_PARTS_BYTES:
+            raise NotHeightsError
+
+        def body_of(asked: tuple[str, Part]) -> bytes:
+            url, part = asked
+            return read(url, part.start, part.length)
+
+        bodies = iter(connection.all(body_of, parts, TILE_WORKERS) if parts else [])
+        for file in files:
+            held = list(itertools.islice(bodies, len(file.window.parts)))
+            pixels, (left, bottom, right, top) = file.window.heights(held)
+            rows, columns = pixels.shape
+            width, height = (right - left) / columns, (top - bottom) / rows
+            # The cells less than half a pixel from a side of the file have no pixel beyond it:
+            # one more is added all around, on the slope of the two last ones
+            wider = np.pad(
+                without_missing(pixels, self.missing), 1, mode="reflect", reflect_type="odd"
+            )
+            bounds = (left - width, bottom - height, right + width, top + height)
+            xs, ys = centres[file.cells].T
+            heights[file.cells] = sampled(wider, bounds, xs, ys)
+
+
+@dataclass(frozen=True, kw_only=True)
+class NamedFilesProvider(FilesProvider):
+    """A service whose files are named by their place."""
+
+    url: Callable[[int, int], str]  # of a column and a row
+    # How many columns and rows there are, None when the server says it by lacking files
+    count: tuple[int, int] | None = None
+
+    @property
+    @override
+    def host(self) -> str:
+        return urllib.parse.urlsplit(self.url(0, 0)).netloc
+
+    @override
+    def _addresses(
+        self, places: list[_Place], server: _Server, connection: Connection
+    ) -> dict[_Place, str]:
+        return {
+            place: self.url(*place)
+            for place in places
+            if self.count is None
+            or all(0 <= index < most for index, most in zip(place, self.count, strict=True))
+        }
+
+
+@dataclass(frozen=True, kw_only=True)
+class ListedFilesProvider(FilesProvider):
+    """A service whose files are named by the year of their survey too, found in a STAC list."""
+
+    items: Callable[[Bounds], str]  # the list of some bounds in degrees
+    # The names of its items, with the column then the row: the last one in order is the newest
+    item: re.Pattern[str]
+    url: Callable[[str], str]  # of an item, on the host of the list
+
+    @property
+    @override
+    def host(self) -> str:
+        return urllib.parse.urlsplit(self.items((0.0, 0.0, 1.0, 1.0))).netloc
+
+    @override
+    def _addresses(
+        self, places: list[_Place], server: _Server, connection: Connection
+    ) -> dict[_Place, str]:
+        names: dict[_Place, str] = {}
+        for name in self._names(places, server, connection):
+            found = self.item.fullmatch(name)
+            if found is not None:
+                place = int(found[1]), int(found[2])
+                names[place] = max(name, names.get(place, name))
+        return {place: self.url(names[place]) for place in places if place in names}
+
+    def _names(
+        self, places: list[_Place], server: _Server, connection: Connection
+    ) -> Iterator[str]:
+        """The names of the items around some places."""
+        left, bottom, _, _ = self._bounds_of(min(places))
+        _, _, right, top = self._bounds_of(max(places))
+        corners = convert_xy_corners((left, bottom, right, top), self.crs, WGS84)
+        longitudes, latitudes = zip(*corners, strict=True)
+        bounds = (min(longitudes), min(latitudes), max(longitudes), max(latitudes))
+        url = self.items(bounds)
+        address = url.partition("?")[0]
+        for _ in range(MAX_PAGES):
+            # By the pool, as the list may hang too
+            (body,) = connection.all(server.ask, [partial(connection.get, url)], 1)
+            if body is None:
+                raise NotHeightsError
+            names, following = decode_stac_items(body)
+            yield from names
+            if following is None:
+                return
+            # Only the pages of the same list
+            if following.partition("?")[0] != address:
+                raise NotHeightsError
+            url = following
+        raise NotHeightsError

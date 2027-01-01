@@ -131,6 +131,17 @@ def wcs_copies(url: str, coverage: str, copies: tuple[int, ...]) -> Request:
     return request
 
 
+def stac_items(url: str) -> Callable[[Bounds], str]:
+    """The items of a STAC collection in some bounds, in degrees, as many as a page may have."""
+
+    def request(bounds: Bounds) -> str:
+        # About a metre
+        rounded = ",".join(f"{value:.5f}" for value in bounds)
+        return _address(url, {"bbox": rounded, "limit": "100"})
+
+    return request
+
+
 def image_server(url: str) -> Request:
     """ArcGIS ImageServer, writing -9999 where there is no height: it writes 0 by default."""
 

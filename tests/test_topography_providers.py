@@ -21,6 +21,7 @@ from opengeodeweb_back.basemap.topography_sources import (
     fetch_heights,
     possible_providers,
 )
+from tests.cog_helpers import COG_SERVICES, NEW_ZEALAND, UNITED_STATES
 from tests.topography_helpers import (
     CHAMONIX,
     IGN,
@@ -72,6 +73,7 @@ def test_every_provider_is_tested() -> None:
         *(service.source for service in SERVICES),
         *(service.source for service in OWN_GRIDS),
         JAPAN,
+        *(service.source for service in COG_SERVICES),
     ]
 
 
@@ -133,11 +135,17 @@ def test_the_licences_left_to_check() -> None:
 
 
 def test_credits_say_that_the_heights_are_modified() -> None:
-    asking = ("CC BY", "DL-DE", "Licence Ouverte", "PDL")
+    asking = ("CC BY", "DL-DE", "Licence Ouverte", "PDL", "Public domain (USGS")
     for provider in topography_providers.NATIONAL_PROVIDERS:
         # Only the licence of North Rhine-Westphalia is used without naming a change
         if provider.licence.startswith(asking) and provider.source != "nrw_dgm":
-            said = ("(modified)", "Daten geändert)", "Obra derivada de ", "を加工して作成")
+            said = (
+                "(modified)",
+                "(modified: resampled)",
+                "Daten geändert)",
+                "Obra derivada de ",
+                "を加工して作成",
+            )
             assert any(words in provider.attribution for words in said), provider.source
 
 
@@ -155,7 +163,7 @@ def test_every_provider_says_who_it_is_and_its_licence() -> None:
 def test_the_host_is_the_one_asked() -> None:
     hosts = {provider.source: provider.host for provider in topography_providers.NATIONAL_PROVIDERS}
     services = [(item.source, item.address) for item in SERVICES]
-    services += [(item.source, item.address) for item in OWN_GRIDS]
+    services += [(item.source, item.address) for item in (*OWN_GRIDS, *COG_SERVICES)]
     expected = {source: urllib.parse.urlsplit(address).netloc for source, address in services}
     assert hosts == expected | {IGN: IGN_HOST, JAPAN: "cyberjapandata.gsi.go.jp"}
 
@@ -163,4 +171,10 @@ def test_the_host_is_the_one_asked() -> None:
 def test_the_countries_without_equivalent_protection() -> None:
     providers = topography_providers.NATIONAL_PROVIDERS
     outside = [provider for provider in providers if not provider.equivalent_protection]
-    assert [provider.source for provider in outside] == ["nrcan_hrdem", "ga_lidar_5m", JAPAN]
+    assert [provider.source for provider in outside] == [
+        "nrcan_hrdem",
+        "ga_lidar_5m",
+        JAPAN,
+        NEW_ZEALAND,
+        UNITED_STATES,
+    ]

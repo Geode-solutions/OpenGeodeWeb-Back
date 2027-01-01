@@ -419,6 +419,13 @@ def every_height_provider_offered(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", nationals)
 
+    def unexpected(url: str, _start: int, _length: int) -> bytes:
+        msg = f"A test asked {url}"
+        raise AssertionError(msg)
+
+    # Replaced by the tests reading files by parts
+    monkeypatch.setattr(topography_sources, "download_range", unexpected)
+
 
 @pytest.fixture
 def servers(monkeypatch: pytest.MonkeyPatch) -> FakeServers:

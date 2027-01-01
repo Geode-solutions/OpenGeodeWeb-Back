@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 # Standard library imports
+import re
 from typing import TYPE_CHECKING
 
 # Third party imports
 import opengeode_geosciences as og_geosciences
 
+from opengeodeweb_back.basemap.topography_cog import Copies
+
 # Local application imports
 from opengeodeweb_back.basemap.topography_formats import decode_arcgrid, decode_bil, decode_tiff
 from opengeodeweb_back.basemap.topography_requests import (
     image_server,
+    stac_items,
     wcs,
     wcs_1_1,
     wcs_copies,
@@ -19,6 +23,8 @@ from opengeodeweb_back.basemap.topography_requests import (
 from opengeodeweb_back.basemap.topography_services import (
     CellsProvider,
     GridProvider,
+    ListedFilesProvider,
+    NamedFilesProvider,
     TileLayer,
     TileProvider,
 )
@@ -28,6 +34,18 @@ if TYPE_CHECKING:
 
 UTM_32 = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "25832", "ETRS89 / UTM zone 32N")
 GDA94 = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "4283", "GDA94")
+ETRS89_LAEA = og_geosciences.GeographicCoordinateSystemInfo(
+    "EPSG", "3035", "ETRS89-extended / LAEA Europe"
+)
+LV95 = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "2056", "CH1903+ / LV95")
+BRITISH_GRID = og_geosciences.GeographicCoordinateSystemInfo(
+    "EPSG", "27700", "OSGB36 / British National Grid"
+)
+LUREF = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "2169", "LUREF / Luxembourg TM")
+NZTM = og_geosciences.GeographicCoordinateSystemInfo(
+    "EPSG", "2193", "NZGD2000 / New Zealand Transverse Mercator 2000"
+)
+NAD83 = og_geosciences.GeographicCoordinateSystemInfo("EPSG", "4269", "NAD83")
 
 # These servers fill a rectangle of the national grid, turned by up to 6 degrees in Web Mercator,
 # and answer the Web Mercator rectangle around it: wider than asked by up to a tenth of its side
@@ -36,6 +54,49 @@ TURNED_GRID_BORDER = 1 / 8
 
 HEIGHT_REFERENCE_UNKNOWN = "Not stated by the provider"
 _GERMAN_HEIGHTS = "German main height network (DHHN2016)"
+
+
+def _austrian_file(column: int, row: int) -> str:
+    """Named by its south-west corner."""
+    return (
+        "https://data.bev.gv.at/download/ALS/DTM/20240915/"
+        f"ALS_DTM_CRS3035RES50000mN{row * 50_000}E{column * 50_000}.tif"
+    )
+
+
+def _swiss_file(item: str) -> str:
+    """The heights of an item every 2 m: the ones every 0.5 m are 16 times larger."""
+    return f"https://data.geo.admin.ch/ch.swisstopo.swissalti3d/{item}/{item}_2_2056_5728.tif"
+
+
+# The rows of the 1:50 000 sheets of New Zealand, from the south: AS to CK without I and O
+_NEW_ZEALAND_ROWS = tuple(
+    reversed(
+        [
+            *(f"A{letter}" for letter in "STUVWXYZ"),
+            *(f"B{letter}" for letter in "ABCDEFGHJKLMNPQRSTUVWXYZ"),
+            *(f"C{letter}" for letter in "ABCDEFGHJK"),
+        ]
+    )
+)
+
+
+def _new_zealand_file(column: int, row: int) -> str:
+    """Named by its 1:50 000 sheet."""
+    return (
+        "https://nz-elevation.s3.ap-southeast-2.amazonaws.com/new-zealand/new-zealand/dem_1m/2193/"
+        f"{_NEW_ZEALAND_ROWS[row]}{column:02}.tiff"
+    )
+
+
+def _american_file(column: int, row: int) -> str:
+    """Named by its north-west corner, in degrees."""
+    name = f"n{row + 1:02}{'w' if column < 0 else 'e'}{abs(column):03}"
+    return (
+        "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/"
+        f"{name}/USGS_13_{name}.tif"
+    )
+
 
 # The preferred first: the order only matters where the areas overlap. A provider is asked for the
 # rectangle around the parts of the request in its areas: several follow the shape of a country
@@ -467,5 +528,163 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             TileLayer("dem5c_png", 15),
             TileLayer("dem_png", 14),
         ),
+    ),
+    NamedFilesProvider(
+        source="bev_als_dtm",
+        name="BEV ALS DTM",
+        provider="Bundesamt für Eich- und Vermessungswesen (BEV)",
+        country="AT",
+        equivalent_protection=True,
+        licence="CC BY 4.0, https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        status="verified",
+        exportable=True,
+        areas=((9.53, 46.37, 17.17, 49.03),),
+        attribution=(
+            "BEV - ALS DTM, https://doi.org/10.48677/5f1a1cd9-1690-4b48-87ba-81016ce006fd, "
+            "CC BY 4.0 (modified)"
+        ),
+        height_reference="EVRF2000 Austria height (EPSG:9274)",
+        url=_austrian_file,
+        crs=ETRS89_LAEA,
+        corner=(0.0, 0.0),
+        size=(50_000.0, 50_000.0),
+        pixel=1.0,
+        # The first and the last pixels are centred on the sides
+        overlap=0.5,
+        copies=Copies.MEANS_OF_WHOLE_PIXELS,
+    ),
+    ListedFilesProvider(
+        source="swissalti3d",
+        name="swisstopo swissALTI3D",
+        provider="Federal Office of Topography swisstopo",
+        country="CH",
+        equivalent_protection=True,
+        licence=(
+            "swisstopo free geodata terms, "
+            "https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices"
+        ),
+        status="verified",
+        exportable=True,
+        areas=((5.95, 45.81, 10.50, 47.81),),
+        attribution="©swisstopo",
+        height_reference="Swiss national levelling (LN02)",
+        items=stac_items(
+            "https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swissalti3d/items"
+        ),
+        item=re.compile(r"swissalti3d_\d{4}_(\d{4})-(\d{4})", re.ASCII),
+        url=_swiss_file,
+        lacks_files=False,  # the list only has the ones there are
+        crs=LV95,
+        corner=(0.0, 0.0),
+        size=(1_000.0, 1_000.0),
+        pixel=2.0,
+        copies=Copies.FIRST_PIXELS,
+    ),
+    NamedFilesProvider(
+        source="wales_lidar_dtm",
+        name="Wales LiDAR DTM",
+        provider="Welsh Government (DataMapWales)",
+        country="GB",
+        equivalent_protection=True,
+        licence=(
+            "OGL v3, https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        ),
+        status="verified",
+        exportable=True,
+        areas=((-5.49, 51.37, -2.65, 53.43),),
+        attribution=(
+            "Contains public sector information licensed under the Open Government Licence v3.0. "
+            "Contains Natural Resources Wales information © Natural Resources Wales and Database "
+            "Right. All rights Reserved."
+        ),
+        height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        url=lambda _column, _row: (
+            "https://dmwproductionblob.blob.core.windows.net/cogs/lidar/wales_dtm_32bit_cog.tif"
+        ),
+        count=(1, 1),
+        lacks_files=False,
+        crs=BRITISH_GRID,
+        corner=(164_993.0, 164_000.0),
+        size=(191_007.0, 233_000.0),
+        pixel=1.0,
+        copies=Copies.FIRST_PIXELS,
+    ),
+    NamedFilesProvider(
+        source="act_lidar_2024",
+        name="ACT LiDAR 2024 DTM",
+        provider="Administration du cadastre et de la topographie (ACT), through data.public.lu",
+        country="LU",
+        equivalent_protection=True,
+        licence="CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
+        status="verified",
+        exportable=True,
+        areas=((5.73, 49.44, 6.53, 50.19),),
+        attribution=("Administration du cadastre et de la topographie - BD-L-Lidar 2024, CC0 1.0"),
+        height_reference=HEIGHT_REFERENCE_UNKNOWN,
+        url=lambda _column, _row: (
+            "https://download.data.public.lu/resources/"
+            "bd-l-lidar2024-releve-3d-du-territoire-luxembourgeois/20241223-093912/"
+            "MNT_Lidar2024.tif"
+        ),
+        count=(1, 1),
+        lacks_files=False,
+        crs=LUREF,
+        corner=(48_880.5, 56_965.5),
+        size=(57_308.5, 81_843.5),
+        pixel=0.5,
+    ),
+    NamedFilesProvider(
+        source="linz_dem_1m",
+        name="LINZ 1 m DEM",
+        provider="Toitū Te Whenua Land Information New Zealand (LINZ)",
+        country="NZ",
+        # The adequacy decision covers New Zealand, but the files are in Sydney
+        equivalent_protection=False,
+        licence="CC BY 4.0, https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        status="verified",
+        exportable=True,
+        areas=((166.96, -47.24, 178.86, -34.02),),
+        attribution=(
+            "Sourced from LINZ. CC BY 4.0 (modified), https://www.linz.govt.nz/products-services/"
+            "data/licensing-and-using-data/attributing-elevation-or-aerial-imagery-data"
+        ),
+        height_reference="New Zealand Vertical Datum 2016 (NZVD2016)",
+        url=_new_zealand_file,
+        count=(100, len(_NEW_ZEALAND_ROWS)),
+        crs=NZTM,
+        corner=(988_000.0, 4_722_000.0),
+        size=(24_000.0, 36_000.0),
+        pixel=1.0,
+    ),
+    NamedFilesProvider(
+        source="usgs_3dep",
+        name="USGS 3DEP 1/3 arc-second DEM",
+        provider="U.S. Geological Survey (USGS)",
+        country="US",
+        # The adequacy decision covers the companies of a framework, not a federal agency
+        equivalent_protection=False,
+        licence=(
+            "Public domain (USGS), "
+            "https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+        ),
+        status="verified",
+        exportable=True,
+        areas=(
+            (-124.73, 24.52, -66.97, 49.39),
+            (-179.15, 51.21, -130.00, 71.38),  # Alaska
+            (172.48, 51.36, 179.78, 53.01),  # Aleutian Islands past 180 degrees
+            (-160.56, 18.91, -154.80, 22.23),  # Hawaii
+        ),
+        attribution=(
+            "Map services and data available from U.S. Geological Survey, National Geospatial "
+            "Program. (modified: resampled)"
+        ),
+        height_reference="NAVD 88 in the 48 contiguous states, varies in other areas",
+        url=_american_file,
+        crs=NAD83,
+        corner=(0.0, 0.0),
+        size=(1.0, 1.0),
+        pixel=1 / 10_800,
+        overlap=6.0,
     ),
 )

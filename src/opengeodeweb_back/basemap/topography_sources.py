@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from http import HTTPStatus
 from typing import TYPE_CHECKING, override
 
 # Third party imports
@@ -90,16 +91,37 @@ class _SameHostRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-# Like urlopen, with the certificates and the name of the application on every request
-_OPENER = urllib.request.build_opener(
-    urllib.request.HTTPSHandler(context=SSL_CONTEXT), _SameHostRedirects
-)
-_OPENER.addheaders = [("User-Agent", USER_AGENT)]
+def _opener(*headers: tuple[str, str]) -> urllib.request.OpenerDirector:
+    """Like urlopen, with the certificates and the name of the application on every request."""
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=SSL_CONTEXT), _SameHostRedirects
+    )
+    opener.addheaders = [("User-Agent", USER_AGENT), *headers]
+    return opener
+
+
+_OPENER = _opener()
 
 
 def download(url: str) -> bytes:
     with _OPENER.open(url, timeout=FETCH_TIMEOUT_SECONDS) as response:
         content: bytes = response.read()
+    return content
+
+
+def download_range(url: str, start: int, length: int) -> bytes:
+    """Some bytes of a file, fewer at its end.
+
+    Raises NotHeightsError, without reading the answer, when it is not that part of the file.
+    """
+    opener = _opener(("Range", f"bytes={start}-{start + length - 1}"))
+    with opener.open(url, timeout=FETCH_TIMEOUT_SECONDS) as response:
+        part = response.headers.get("Content-Range", "")
+        if response.status != HTTPStatus.PARTIAL_CONTENT or not part.startswith(f"bytes {start}-"):
+            raise NotHeightsError
+        content: bytes = response.read(length + 1)
+    if len(content) > length:
+        raise NotHeightsError
     return content
 
 
@@ -205,7 +227,7 @@ def fetch_heights(bounds_3857: Bounds, max_side: int, sources: Collection[str]) 
     """
     cells = square_cells(bounds_3857, max_side)
     deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
-    connection = Connection(download, deadline)
+    connection = Connection(download, download_range, deadline)
     best = _best_answer(
         (
             (provider, functools.partial(_provider_heights, provider, cells, connection))
