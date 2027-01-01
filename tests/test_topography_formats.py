@@ -6,6 +6,7 @@ import io
 import struct
 import tempfile
 import tracemalloc
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
@@ -152,6 +153,92 @@ def test_a_tiff_larger_than_asked_is_not_read(body: bytes) -> None:
             decode(body, 64, 64)
 
 
+def entry(tag: int, kind: int, count: int, value: int | bytes) -> bytes:
+    """A tag of a little-endian directory, with its value or the place of it."""
+    packed = value if isinstance(value, bytes) else struct.pack("<I", value)
+    return struct.pack("<HHI", tag, kind, count) + packed
+
+
+def directory_of(body: bytes) -> list[bytes]:
+    (start,) = struct.unpack_from("<I", body, 4)
+    (count,) = struct.unpack_from("<H", body, start)
+    return [body[place : place + 12] for place in range(start + 2, start + 2 + 12 * count, 12)]
+
+
+def with_directory(body: bytes, entries: list[bytes], following: int = 0) -> bytes:
+    """A body with another directory, at its end."""
+    directory = struct.pack("<H", len(entries)) + b"".join(entries)
+    head = body[:4] + struct.pack("<I", len(body)) + body[8:]
+    return head + directory + struct.pack("<I", following)
+
+
+def hiding(tag: int, number: int, kind: int) -> bytes:
+    """A body giving first another number of 8 bytes for one of its tags."""
+    body = geotiff(slope(64, 64))
+    hidden = entry(tag, kind, 1, len(body))
+    return with_directory(body + struct.pack("<Q", number), [hidden, *directory_of(body)])
+
+
+def giving(tag: int, kind: int, count: int, value: int | bytes) -> bytes:
+    """A body giving one of its tags in another way."""
+    body = geotiff(slope(64, 64))
+    others = [item for item in directory_of(body) if item[:2] != struct.pack("<H", tag)]
+    return with_directory(body, sorted([*others, entry(tag, kind, count, value)]))
+
+
+@pytest.mark.usefixtures("no_reading")
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Of integers of 8 bytes: two readers do not know the same types
+        *(
+            pytest.param(hiding(tag, 15_000, kind), id=f"tag {tag} hidden as type {kind}")
+            for tag in (256, 257, 322, 323)
+            for kind in (16, 17, 18)
+        ),
+        pytest.param(giving(256, 99, 1, 64), id="type of nobody"),
+        pytest.param(giving(256, 9, 1, 64), id="signed width"),
+        pytest.param(giving(257, 11, 1, struct.pack("<f", np.inf)), id="infinite height"),
+        pytest.param(giving(257, 11, 1, struct.pack("<f", 64.0)), id="height as a float"),
+        pytest.param(giving(256, 4, 0, 64), id="no width"),
+        pytest.param(giving(256, 4, 2, 8), id="widths"),
+        pytest.param(giving(256, 3, 2, struct.pack("<HH", 64, 15_000)), id="short widths"),
+        pytest.param(giving(322, 4, 2, 8), id="tile widths"),
+        pytest.param(giving(277, 3, 2, struct.pack("<HH", 1, 9)), id="numbers of bands"),
+        pytest.param(b"II+\0" + geotiff(slope(64, 64))[4:], id="BigTIFF"),
+        pytest.param(
+            with_directory(
+                geotiff(slope(64, 64)),
+                [
+                    *directory_of(geotiff(slope(64, 64))),
+                    *(entry(50_000 + tag, 1, 16_000, 8) for tag in range(300)),
+                ],
+            ),
+            id="the same bytes for many tags",
+        ),
+    ],
+)
+def test_a_tiff_two_readers_may_understand_differently_is_not_read(body: bytes) -> None:
+    for decode in (topography_formats.decode_tiff, topography_formats.decode_placed_tiff):
+        with pytest.raises(topography_formats.NotHeightsError):
+            decode(body, 64, 64)
+
+
+def test_a_tiff_is_read_whatever_the_order_of_its_tags() -> None:
+    body = geotiff(slope(64, 64))
+    body = with_directory(body, directory_of(body)[::-1])
+    assert np.array_equal(topography_formats.decode_tiff(body, 64, 64)[0], slope(64, 64))
+
+
+@pytest.mark.parametrize("kind", [0, 1, 4], ids=["page", "smaller copy", "mask"])
+def test_only_the_first_image_of_a_tiff_is_read(kind: int) -> None:
+    body = geotiff(slope(64, 64))
+    other = [entry(254, 4, 1, kind), *directory_of(declaring(body, {256: 1 << 30, 257: 1 << 30}))]
+    # The other directory, then the one of the heights again
+    body = with_directory(with_directory(body, other), directory_of(body), following=len(body))
+    assert np.array_equal(topography_formats.decode_tiff(body, 64, 64)[0], slope(64, 64))
+
+
 def tiff_of_many_tags() -> bytes:
     """Each of its tags has nearly the whole file as its value."""
     tags, size = 200, 1 << 20
@@ -214,3 +301,14 @@ def test_the_heights_of_a_japanese_pixel() -> None:
     assert heights[0, [0, 2, 3]] == pytest.approx([5.28, -0.01, 3770.60])
     assert np.isnan(heights[0, 1])
     assert np.count_nonzero(np.isnan(heights)) == 1
+
+
+def test_a_huge_png_is_not_read() -> None:
+    file = io.BytesIO()
+    Image.new("RGB", (256, 256)).save(file, "PNG")
+    body = bytearray(file.getvalue())
+    # After the signature, the length and the name of the first chunk, which is checked
+    struct.pack_into(">II", body, 16, 1 << 15, 1 << 15)
+    struct.pack_into(">I", body, 29, zlib.crc32(body[12:29]))
+    with pytest.raises(topography_formats.NotHeightsError):
+        topography_formats.decode_gsi_png(bytes(body))

@@ -9,14 +9,12 @@ import struct
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import override
 
 # Third party imports
 import numpy as np
 import numpy.typing as npt
 import opengeode as og
 from PIL import Image
-from PIL.TiffImagePlugin import ImageFileDirectory_v2
 
 type Heights = npt.NDArray[np.float64]
 # Around the pixels, in the CRS of the file: x_min, y_min, x_max, y_max
@@ -32,7 +30,18 @@ TIFF_TILE_COLUMNS = 322
 TIFF_TILE_ROWS = 323
 TIFF_TILE_SIZES = 325
 # What a damaged directory raises
-TIFF_ERRORS = (KeyError, OSError, SyntaxError, TypeError, ValueError, struct.error)
+TIFF_ERRORS = (KeyError, ValueError, struct.error)
+# The size of a value of each type, as the reader of OpenGeode knows them
+TIFF_TYPE_BYTES = {
+    **dict.fromkeys((1, 2, 6, 7), 1),
+    **dict.fromkeys((3, 8), 2),
+    **dict.fromkeys((4, 9, 11, 13), 4),
+    **dict.fromkeys((5, 10, 12, 16, 17, 18), 8),
+}
+# Values up to this size are in the directory itself
+TIFF_INLINE_BYTES = 4
+# The types of a size, as struct writes them
+TIFF_INTEGERS = {3: "H", 4: "I"}
 # A whole tile is read at once, whatever the size of the image
 MAX_TILE_SIDE = 4_096
 # Of a directory: the sizes of a million tiles
@@ -73,27 +82,53 @@ def decode_bil(body: bytes, rows: int, columns: int) -> tuple[Heights, None]:
     return np.frombuffer(body, BIL_DTYPE).astype(np.float64).reshape(rows, columns), None
 
 
-class _Directory(io.BytesIO):
-    """A file whose tags are read: their values would take many times its size."""
+@dataclass(frozen=True)
+class _Tags:
+    """The tags of the first image of a TIFF: the type, the number and the place of their values.
 
-    _left = MAX_TAGS_BYTES
+    They must be the ones the reader of OpenGeode sees: nothing that two readers may understand
+    differently is accepted.
+    """
 
-    @override
-    def read(self, size: int | None = -1, /) -> bytes:
-        content = super().read(size)
-        self._left -= len(content)
-        if self._left < 0:
+    body: bytes
+    order: str
+    fields: dict[int, tuple[int, int, int]]
+
+    def has(self, tag: int) -> bool:
+        return tag in self.fields
+
+    def number(self, tag: int, default: int | None = None) -> int:
+        """The single value of a tag."""
+        if default is not None and not self.has(tag):
+            return default
+        kind, count, place = self.fields[tag]
+        if count != 1:
             raise ValueError
-        return content
+        (number,) = struct.unpack_from(f"{self.order}{TIFF_INTEGERS[kind]}", self.body, place)
+        return int(number)
+
+    def numbers(self, tag: int) -> npt.NDArray[np.integer]:
+        """All the values of a tag, without a copy."""
+        kind, count, place = self.fields[tag]
+        return np.frombuffer(self.body, f"{self.order}{TIFF_INTEGERS[kind]}", count, place)
 
 
-def _tiff_tags(body: bytes) -> ImageFileDirectory_v2:
-    """The tags of the first image, whatever the type of its values."""
-    file = _Directory(body)
-    tags = ImageFileDirectory_v2(file.read(8))
-    file.seek(tags.next)
-    tags.load(file)
-    return tags
+def _tiff_tags(body: bytes) -> _Tags:
+    """Raises one of TIFF_ERRORS for a directory that is damaged, or larger than the real ones."""
+    order = "<" if body.startswith(b"II") else ">"
+    (start,) = struct.unpack_from(f"{order}I", body, 4)
+    (entries,) = struct.unpack_from(f"{order}H", body, start)
+    fields: dict[int, tuple[int, int, int]] = {}
+    left = MAX_TAGS_BYTES
+    for place in range(start + 2, start + 2 + 12 * entries, 12):
+        tag, kind, count, value = struct.unpack_from(f"{order}HHII", body, place)
+        size = TIFF_TYPE_BYTES[kind] * count
+        left -= size
+        # A reader keeps the first one of two, another one the last
+        if tag in fields or left < 0:
+            raise ValueError
+        fields[tag] = (kind, count, place + 8 if size <= TIFF_INLINE_BYTES else value)
+    return _Tags(body, order, fields)
 
 
 @dataclass(frozen=True)
@@ -126,17 +161,18 @@ def _tiff_layout(body: bytes, rows: int, columns: int) -> _TiffLayout:
         raise NotHeightsError
     try:
         tags = _tiff_tags(body)
-        sizes = tags.get(TIFF_TILE_SIZES, tags.get(TIFF_STRIP_SIZES, ()))
+        sizes = next(filter(tags.has, (TIFF_TILE_SIZES, TIFF_STRIP_SIZES)), None)
+        tag_rows, tag_columns = tags.number(TIFF_ROWS), tags.number(TIFF_COLUMNS)
         layout = _TiffLayout(
-            rows=int(tags[TIFF_ROWS]),
-            columns=int(tags[TIFF_COLUMNS]),
-            tile_rows=int(tags.get(TIFF_TILE_ROWS, tags.get(TIFF_STRIP_ROWS, tags[TIFF_ROWS]))),
-            tile_columns=int(tags.get(TIFF_TILE_COLUMNS, tags[TIFF_COLUMNS])),
-            empty=np.flatnonzero(np.asarray(sizes) == 0).tolist(),
+            rows=tag_rows,
+            columns=tag_columns,
+            tile_rows=tags.number(TIFF_TILE_ROWS, tags.number(TIFF_STRIP_ROWS, tag_rows)),
+            tile_columns=tags.number(TIFF_TILE_COLUMNS, tag_columns),
+            empty=[] if sizes is None else np.flatnonzero(tags.numbers(sizes) == 0).tolist(),
         )
-        bands = tags.get(TIFF_BANDS, 1)
+        bands = tags.number(TIFF_BANDS, 1)
         # Strips end with the image, even when they announce more rows
-        largest_tile = max(tags.get(TIFF_TILE_ROWS, 1), tags.get(TIFF_TILE_COLUMNS, 1))
+        largest_tile = max(tags.number(TIFF_TILE_ROWS, 1), tags.number(TIFF_TILE_COLUMNS, 1))
     except TIFF_ERRORS as error:
         raise NotHeightsError from error
     if bands != 1 or min(layout.rows, layout.columns, layout.tile_rows, layout.tile_columns) < 1:
@@ -196,7 +232,8 @@ def decode_gsi_png(body: bytes) -> Heights:
             if image.size != (GSI_TILE_PIXELS, GSI_TILE_PIXELS):
                 raise NotHeightsError
             colors = np.asarray(image.convert("RGB"), np.int64)
-    except (OSError, SyntaxError, ValueError) as error:  # UnidentifiedImageError included
+    # UnidentifiedImageError included
+    except (Image.DecompressionBombError, OSError, SyntaxError, ValueError) as error:
         raise NotHeightsError from error
     values = colors @ np.array([1 << 16, 1 << 8, 1])
     heights: Heights = np.where(values > GSI_MISSING, values - GSI_RANGE, values) * GSI_RESOLUTION
