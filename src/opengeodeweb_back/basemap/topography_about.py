@@ -34,6 +34,10 @@ def save_online(data_id: str, about: dict[str, Any]) -> None:
     _write(data_id, about | {IN_PROJECT: False})
 
 
+def is_topography(data_id: str) -> bool:
+    return _file(data_id).is_file()
+
+
 def is_online(data_id: str) -> bool:
     try:
         about = _read(data_id)

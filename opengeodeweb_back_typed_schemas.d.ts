@@ -254,10 +254,15 @@ export interface BasemapGlobeResponse {
 
 /**
  * Delete a basemap or an online topography. Answers 400 for any other data, a topography
- * added to the project included, and 404 when there is no such data.
+ * added to the project included unless asked, and 404 when there is no such data.
  */
 export interface BasemapDeleteParams {
-    id: DataId; // Identifier of the data to delete.
+    /**
+     * Whether a topography added to the project is deleted too: what topography_add did is
+     * undone when it cannot be shown.
+     */
+    added?: boolean;
+    id:     DataId; // Identifier of the data to delete.
 }
 
 /**

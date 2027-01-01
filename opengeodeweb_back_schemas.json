@@ -593,7 +593,7 @@
         "methods": [
           "POST"
         ],
-        "description": "Delete a basemap or an online topography. Answers 400 for any other data, a topography added to the project included, and 404 when there is no such data.",
+        "description": "Delete a basemap or an online topography. Answers 400 for any other data, a topography added to the project included unless asked, and 404 when there is no such data.",
         "type": "object",
         "properties": {
           "id": {
@@ -602,6 +602,10 @@
             "type": "string",
             "minLength": 32,
             "maxLength": 32
+          },
+          "added": {
+            "type": "boolean",
+            "description": "Whether a topography added to the project is deleted too: what topography_add did is undone when it cannot be shown."
           }
         },
         "required": [

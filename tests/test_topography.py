@@ -400,6 +400,33 @@ def test_only_an_online_topography_is_deleted(client: FlaskClient) -> None:
 
 
 @pytest.mark.usefixtures("heights")
+def test_an_added_topography_is_deleted_when_asked(client: FlaskClient) -> None:
+    data_id = ask(client).get_json()["id"]
+    client.post(ADD_ROUTE, json={"id": data_id})
+    with client.application.app_context():
+        folder = Path(geode_functions.data_file_path(data_id))
+    response = client.post(DELETE_ROUTE, json={"id": data_id, "added": True})
+    assert response.status_code == 200
+    assert not folder.exists()
+    assert data_id not in data_ids()
+
+
+def test_no_other_data_is_deleted(client: FlaskClient) -> None:
+    with client.application.app_context():
+        data_id = Data.create(
+            geode_id="other",
+            geode_object_type="TriangulatedSurface3D",
+            viewer_object_type="mesh",
+            viewer_elements_type="polygons",
+        ).id
+        get_session().commit()
+    for added in ({}, {"added": True}):
+        response = client.post(DELETE_ROUTE, json={"id": data_id, **added})
+        assert response.status_code == 400
+    assert data_id in data_ids()
+
+
+@pytest.mark.usefixtures("heights")
 def test_topography_is_added_once(client: FlaskClient) -> None:
     data_id = ask(client).get_json()["id"]
     assert client.post(ADD_ROUTE, json={"id": data_id}).status_code == 200

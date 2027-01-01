@@ -276,7 +276,8 @@ def topography_add(params: schemas.TopographyAdd) -> schemas.TopographyAddRespon
 def delete(params: schemas.Delete) -> schemas.DeleteResponse:
     data = geode_functions.get_data_info(params.id)
     # No other data can be deleted here
-    if not (basemap_tiles.is_basemap(params.id) or topography_about.is_online(params.id)):
+    deletable = topography_about.is_topography if params.added else topography_about.is_online
+    if not (basemap_tiles.is_basemap(params.id) or deletable(params.id)):
         flask.abort(400, f"Data {params.id} is not online data")
     get_session().delete(data)
     utils_functions.remove_data_folder(params.id)
