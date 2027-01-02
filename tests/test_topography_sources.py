@@ -580,17 +580,10 @@ def test_a_body_cut_short_is_a_failed_connection() -> None:
 
 @pytest.mark.usefixtures("unexpected_errors_handled")
 def test_after_an_unexpected_error_the_next_is_used(
-    servers: FakeServers, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    servers: FakeServers, caplog: pytest.LogCaptureFixture
 ) -> None:
-    servers.second = flat(20.0)
-    # A chunk of a negative size
-    with range_server([], 200, {"Transfer-Encoding": "chunked"}, b"-5\r\nbody\r\n") as address:
-
-        def get(url: str) -> bytes:
-            return download(address, 100, IN_TIME) if IGN_HOST in url else servers.get(url)
-
-        monkeypatch.setattr(topography_sources, "download", downloading(get))
-        grid = fetch_either(CHAMONIX, 100)
+    servers.ign, servers.second = ValueError(), flat(20.0)
+    grid = fetch_either(CHAMONIX, 100)
     assert (grid.source, grid.failed_sources) == (SECOND, (IGN,))
     # With the place of the error, which may be ours
     (unexpected, told) = caplog.records
