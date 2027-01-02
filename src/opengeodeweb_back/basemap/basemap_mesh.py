@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 # Standard library imports
-import math
 from typing import TYPE_CHECKING
 
 # Third party imports
+import numpy as np
 import opengeode as og
 
 # Local application imports
@@ -46,6 +46,39 @@ def bounds_to_3857(
     return projected
 
 
+def bounds_from_3857(
+    bounds: tuple[float, float, float, float],
+    crs: og_geosciences.GeographicCoordinateSystemInfo,
+) -> tuple[float, float, float, float]:
+    """Bounding box in crs of the four corners of bounds, given in Web Mercator."""
+    try:
+        corners = convert_xy_corners(bounds, WEB_MERCATOR, crs)
+    except RuntimeError as error:  # PROJ rejects coordinates outside either CRS domain
+        raise OutsideProjectionError(OUTSIDE_MESSAGE) from error
+    xs = [x for x, _ in corners]
+    ys = [y for _, y in corners]
+    found = (min(xs), min(ys), max(xs), max(ys))
+    if not np.isfinite(found).all():
+        raise OutsideProjectionError(OUTSIDE_MESSAGE)
+    return found
+
+
+def convert_from_web_mercator(
+    mesh: GeodeTriangulatedSurface3D, crs: og_geosciences.GeographicCoordinateSystemInfo
+) -> None:
+    """Georeference a mesh whose points are in Web Mercator, then convert it to crs."""
+    mesh.assign_crs(WEB_MERCATOR.authority_code(), WEB_MERCATOR)
+    # Assigning then converting to the same CRS name is rejected by OpenGeode
+    if crs.authority_code() == WEB_MERCATOR.authority_code():
+        return
+    try:
+        mesh.convert_crs(crs.authority_code(), crs)
+    except RuntimeError as error:  # PROJ rejects points outside the project CRS domain
+        raise OutsideProjectionError(OUTSIDE_MESSAGE) from error
+    if not np.isfinite(mesh.triangulated_surface.points_array()).all():
+        raise OutsideProjectionError(OUTSIDE_MESSAGE)
+
+
 def build_mesh(
     tiles: TileRange,
     crs: og_geosciences.GeographicCoordinateSystemInfo,
@@ -75,17 +108,5 @@ def build_mesh(
             builder.create_triangle([corner, corner + 1, corner + GRID_SIZE + 1])
             builder.create_triangle([corner, corner + GRID_SIZE + 1, corner + GRID_SIZE])
     builder.compute_polygon_adjacencies()
-    mesh.assign_crs(WEB_MERCATOR.authority_code(), WEB_MERCATOR)
-    # Assigning then converting to the same CRS name is rejected by OpenGeode
-    if crs.authority_code() == WEB_MERCATOR.authority_code():
-        return mesh
-    try:
-        mesh.convert_crs(crs.authority_code(), crs)
-    except RuntimeError as error:  # PROJ rejects tiles outside the project CRS domain
-        raise OutsideProjectionError(OUTSIDE_MESSAGE) from error
-    surface = mesh.triangulated_surface
-    for vertex in range(surface.nb_vertices()):
-        point = surface.point(vertex)
-        if not all(math.isfinite(point.value(axis)) for axis in range(3)):
-            raise OutsideProjectionError(OUTSIDE_MESSAGE)
+    convert_from_web_mercator(mesh, crs)
     return mesh

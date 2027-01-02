@@ -1,0 +1,218 @@
+{
+  "route": "/topography",
+  "methods": [
+    "POST"
+  ],
+  "description": "Download the ground heights of an area as an online triangulated surface: as the basemaps, it is left out of the exported project, until topography_add adds it. Where the chosen provider has no height, the surface has a hole. Answers 400 when the CRS is unknown or cannot represent the area, 404 when none of the chosen providers has enough heights in the area for a surface, and 502 when none has and one of them gave no answer.",
+  "type": "object",
+  "properties": {
+    "bounds": {
+      "title": "TopographyBounds",
+      "type": "object",
+      "description": "The area to cover, in the units of the CRS.",
+      "properties": {
+        "x_min": {
+          "type": "number",
+          "description": "Lowest X coordinate."
+        },
+        "y_min": {
+          "type": "number",
+          "description": "Lowest Y coordinate."
+        },
+        "x_max": {
+          "type": "number",
+          "description": "Highest X coordinate."
+        },
+        "y_max": {
+          "type": "number",
+          "description": "Highest Y coordinate."
+        }
+      },
+      "required": [
+        "x_min",
+        "y_min",
+        "x_max",
+        "y_max"
+      ],
+      "additionalProperties": false
+    },
+    "crs": {
+      "title": "CRS",
+      "description": "The CRS of the bounds, also the one of the surface."
+    },
+    "margin": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether to also cover a margin around the area, as the basemap does. An area without a width or a height always gets it."
+    },
+    "max_side": {
+      "type": "integer",
+      "enum": [
+        128,
+        256,
+        512,
+        1024
+      ],
+      "default": 512,
+      "description": "About the number of heights on the longest side of the area, give or take about a fifth: the heights are on a fixed grid, whose nearest spacing is taken. A small area gets fewer of them, down to two on each side: none are asked closer to each other than finest_spacing, as the provider has no others."
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "description": "The id of a provider, as given by topography_providers."
+      },
+      "description": "The providers the user agreed to send the area to: no other one is contacted. They are tried in this order, until one has nearly all the heights: topography_providers gives the preferred first. When none has, the heights of the one with the most are taken."
+    }
+  },
+  "required": [
+    "bounds",
+    "crs",
+    "sources"
+  ],
+  "additionalProperties": false,
+  "response": {
+    "type": "object",
+    "description": "The created surface, and where its heights come from.",
+    "properties": {
+      "native_file": {
+        "type": "string",
+        "description": "Name of the native file of the surface."
+      },
+      "id": {
+        "title": "DataId",
+        "description": "Identifier of the created data."
+      },
+      "name": {
+        "type": "string",
+        "description": "Name of the surface, with the source of its heights."
+      },
+      "viewer_object_type": {
+        "title": "ViewerObjectType",
+        "description": "Kind of object the viewer draws: a mesh."
+      },
+      "is_viewable": {
+        "type": "boolean",
+        "description": "Whether the viewer can draw the surface."
+      },
+      "geode_object_type": {
+        "title": "GeodeObjectType",
+        "description": "Type of the created object: a triangulated surface."
+      },
+      "viewable_file": {
+        "type": "string",
+        "description": "Name of the file the viewer draws."
+      },
+      "binary_light_viewable": {
+        "type": "string",
+        "description": "Light file to draw at once in the browser, in base64."
+      },
+      "nb_vertices": {
+        "type": "integer",
+        "description": "Number of vertices of the surface."
+      },
+      "geode_id": {
+        "title": "GeodeId",
+        "description": "Identifier of the surface in its native file."
+      },
+      "crs": {
+        "title": "CRS",
+        "description": "The CRS of the surface."
+      },
+      "default_crs": {
+        "title": "DefaultCRS",
+        "description": "The coordinate system to display the surface in."
+      },
+      "source": {
+        "type": "string",
+        "description": "The provider the heights come from, always a single one."
+      },
+      "attribution": {
+        "type": "string",
+        "description": "Credits of the heights, as plain text. They must stay visible with the surface."
+      },
+      "licence": {
+        "type": "string",
+        "description": "Name of the licence of the heights, then the address of its text."
+      },
+      "missing": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "description": "Share of the heights asked that the provider does not have, from 0 to 1: the surface has holes there."
+      },
+      "failed_sources": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "The id of a provider, as in sources."
+        },
+        "description": "The providers asked that gave no answer, or not in time, even for a part of their heights: they may have some that the surface lacks. Those not asked, as the heights were already complete, are left out."
+      },
+      "asked_bounds": {
+        "title": "TopographyAskedBounds",
+        "type": "object",
+        "description": "The whole area asked, with its margin, in the units of the CRS. It is the same whatever heights were found, while the surface may only cover a part of it.",
+        "properties": {
+          "x_min": {
+            "type": "number",
+            "description": "Lowest X coordinate."
+          },
+          "y_min": {
+            "type": "number",
+            "description": "Lowest Y coordinate."
+          },
+          "x_max": {
+            "type": "number",
+            "description": "Highest X coordinate."
+          },
+          "y_max": {
+            "type": "number",
+            "description": "Highest Y coordinate."
+          }
+        },
+        "required": [
+          "x_min",
+          "y_min",
+          "x_max",
+          "y_max"
+        ],
+        "additionalProperties": false
+      },
+      "height_reference": {
+        "type": "string",
+        "description": "What the heights are measured from."
+      },
+      "spacing": {
+        "type": "number",
+        "description": "Distance on the ground between two heights of the surface, in metres, at the centre of the area."
+      },
+      "finest_spacing": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "Distance on the ground between the closest heights this provider has, in metres, at the centre of the area. Once spacing is not above it, this provider has nothing finer for a part of the area."
+      }
+    },
+    "required": [
+      "native_file",
+      "id",
+      "name",
+      "viewer_object_type",
+      "is_viewable",
+      "geode_object_type",
+      "geode_id",
+      "source",
+      "attribution",
+      "licence",
+      "missing",
+      "failed_sources",
+      "asked_bounds",
+      "height_reference",
+      "spacing",
+      "finest_spacing"
+    ],
+    "additionalProperties": false
+  }
+}

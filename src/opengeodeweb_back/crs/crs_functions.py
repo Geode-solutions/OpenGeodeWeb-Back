@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 # Third party imports
+import numpy as np
 import opengeode as og
 import opengeode_geosciences as og_geosciences
 
@@ -38,6 +39,7 @@ from opengeodeweb_back.geode_objects.geode_wire import GeodeWire
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    import numpy.typing as npt
     from opengeodeweb_microservice.database.data import Data
 
     from opengeodeweb_back.geode_objects.crs_coordinates import CrsManager, Mesh, WireMesh
@@ -203,6 +205,22 @@ def convert_xy_corners(
     return [(point.value(0), point.value(1)) for point in points]
 
 
+def convert_xy(
+    xy: npt.NDArray[np.float64],
+    source: og_geosciences.GeographicCoordinateSystemInfo,
+    target: og_geosciences.GeographicCoordinateSystemInfo,
+) -> npt.NDArray[np.float64]:
+    """Many positions, one (x, y) per row, given in source and converted to target.
+
+    The two CRS must differ. Raises RuntimeError as convert_xy_corners.
+    """
+    positions = GeodePointSet3D()
+    positions.builder().create_points(np.column_stack((xy, np.zeros(len(xy)))))
+    positions.assign_crs(source.authority_code(), source)
+    positions.convert_crs(target.authority_code(), target)
+    return positions.point_set.points_array()[:, :2]
+
+
 # Extents (south, north, west, east) PROJ declares for every CRS
 AREAS_OF_USE_QUERY = """
 SELECT usage.object_auth_name, usage.object_code,
@@ -251,6 +269,16 @@ def area_of_use(authority: str, code: str) -> list[tuple[float, float, float, fl
 def vertical_coordinate_systems() -> frozenset[str]:
     """Height or depth only CRS PROJ knows, as "AUTHORITY:CODE"."""
     rows = _query_proj_database("SELECT auth_name, code FROM vertical_crs") or []
+    return frozenset(f"{authority}:{code}" for authority, code in rows)
+
+
+@functools.cache
+def geocentric_coordinate_systems() -> frozenset[str]:
+    """CRS PROJ knows whose X, Y, Z start at the centre of the Earth, as "AUTHORITY:CODE"."""
+    rows = (
+        _query_proj_database("SELECT auth_name, code FROM geodetic_crs WHERE type = 'geocentric'")
+        or []
+    )
     return frozenset(f"{authority}:{code}" for authority, code in rows)
 
 

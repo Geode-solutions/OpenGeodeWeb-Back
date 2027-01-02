@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # Standard library imports
+import dataclasses
 import multiprocessing
 import os
 import shutil
@@ -20,7 +21,12 @@ from sqlalchemy.exc import OperationalError
 # Local application imports
 from opengeodeweb_back import background_save, geode_functions, test_utils
 from opengeodeweb_back.app import create_app, register_ogw_back_blueprints
-from opengeodeweb_back.basemap import basemap_tiles
+from opengeodeweb_back.basemap import (
+    basemap_tiles,
+    topography_providers,
+    topography_services,
+    topography_sources,
+)
 from opengeodeweb_back.geode_objects.geode_triangulated_surface3d import (
     GeodeTriangulatedSurface3D,
 )
@@ -47,6 +53,7 @@ from tests.routes_helpers import (
     PHYSICAL_PROPERTIES_FILE,
     write_physical_properties_brep,
 )
+from tests.topography_helpers import FakeServers, downloading, reading, second_provider
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -123,6 +130,14 @@ def test_id() -> str:
 def fresh_circuit_breaker(monkeypatch: pytest.MonkeyPatch) -> None:
     # A source paused by one test must not leave the next one without tiles
     monkeypatch.setattr(basemap_tiles, "BREAKER", basemap_tiles.CircuitBreaker())
+
+
+@pytest.fixture(autouse=True)
+def empty_basemap_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """What a test downloads is neither found by the next one nor left on the computer."""
+    folder = tmp_path / "basemap_cache"
+    monkeypatch.setenv("BASEMAP_CACHE_FOLDER", str(folder))
+    return folder
 
 
 @pytest.fixture
@@ -401,3 +416,76 @@ def physical_properties_brep() -> Generator[str]:
     write_physical_properties_brep(path)
     yield PHYSICAL_PROPERTIES_FILE
     path.unlink(missing_ok=True)
+
+
+@pytest.fixture
+def every_height_provider_offered(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The whole table of the heights, whatever the licences allow."""
+    nationals = tuple(
+        dataclasses.replace(provider, status="verified", exportable=True)
+        for provider in topography_providers.NATIONAL_PROVIDERS
+    )
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", nationals)
+
+    def unexpected(url: str, _start: int, _length: int) -> bytes:
+        msg = f"A test asked {url}"
+        raise AssertionError(msg)
+
+    # Replaced by the tests reading files by parts
+    monkeypatch.setattr(topography_sources, "download_range", reading(unexpected))
+
+
+@pytest.fixture
+def unexpected_errors_handled() -> None:
+    """For the tests where a provider fails in an unexpected way: the others raise its error."""
+
+
+@pytest.fixture(autouse=True)
+def unexpected_errors_raised(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An assertion of a fake server is not taken for a provider that fails."""
+
+    def unhandled(*_args: object) -> None:
+        raise  # noqa: PLE0704
+
+    if "unexpected_errors_handled" not in request.fixturenames:
+        monkeypatch.setattr(topography_sources.logger, "exception", unhandled)
+
+
+@pytest.fixture
+def servers(monkeypatch: pytest.MonkeyPatch) -> FakeServers:
+    """The second provider covers the world, and comes after all the others."""
+    providers = (*topography_providers.NATIONAL_PROVIDERS, second_provider())
+    monkeypatch.setattr(topography_sources, "NATIONAL_PROVIDERS", providers)
+    fake = FakeServers()
+    monkeypatch.setattr(topography_sources, "download", downloading(fake.get))
+    return fake
+
+
+@pytest.fixture
+def answering(monkeypatch: pytest.MonkeyPatch) -> Callable[[Callable[[str], bytes]], list[str]]:
+    """Makes every server answer a body, and returns the addresses asked."""
+
+    def install(body: Callable[[str], bytes]) -> list[str]:
+        asked: list[str] = []
+
+        def get(url: str) -> bytes:
+            asked.append(url)
+            return body(url)
+
+        monkeypatch.setattr(topography_sources, "download", downloading(get))
+        return asked
+
+    return install
+
+
+@pytest.fixture
+def england() -> topography_services.CellsProvider:
+    """A provider asked around the area."""
+    return next(
+        provider
+        for provider in topography_providers.NATIONAL_PROVIDERS
+        if isinstance(provider, topography_services.CellsProvider)
+        and provider.source == "ea_lidar_dtm"
+    )

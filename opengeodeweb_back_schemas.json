@@ -1,6 +1,525 @@
 {
   "opengeodeweb_back": {
     "basemap": {
+      "topography_providers": {
+        "$id": "opengeodeweb_back/basemap/topography_providers",
+        "route": "/topography_providers",
+        "methods": [
+          "POST"
+        ],
+        "description": "List the providers the topography route may contact for an area, to ask the user before. Makes no outside request. Given the same area, margin and number of heights, both routes agree. Answers 400 when the CRS is unknown or cannot represent the area.",
+        "type": "object",
+        "properties": {
+          "bounds": {
+            "title": "TopographyProvidersBounds",
+            "type": "object",
+            "description": "The area to cover, in the units of the CRS.",
+            "properties": {
+              "x_min": {
+                "type": "number",
+                "description": "Lowest X coordinate."
+              },
+              "y_min": {
+                "type": "number",
+                "description": "Lowest Y coordinate."
+              },
+              "x_max": {
+                "type": "number",
+                "description": "Highest X coordinate."
+              },
+              "y_max": {
+                "type": "number",
+                "description": "Highest Y coordinate."
+              }
+            },
+            "required": [
+              "x_min",
+              "y_min",
+              "x_max",
+              "y_max"
+            ],
+            "additionalProperties": false
+          },
+          "crs": {
+            "title": "CRS",
+            "description": "The CRS of the bounds.",
+            "type": "object",
+            "properties": {
+              "authority": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "authority",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "margin": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether to also cover a margin around the area, as the basemap does. An area without a width or a height always gets it."
+          },
+          "max_side": {
+            "type": "integer",
+            "enum": [
+              128,
+              256,
+              512,
+              1024
+            ],
+            "description": "About the number of heights on the longest side of the area, as it will be given to the topography route: the providers depend on it."
+          }
+        },
+        "required": [
+          "bounds",
+          "crs",
+          "max_side"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "description": "The providers of the area.",
+          "properties": {
+            "providers": {
+              "type": "array",
+              "description": "The providers whose licence was checked and allows the heights in the project, in the order they are contacted: the first one having the heights, except in small holes, is used, else the one having the most. One covering only a part of the area is listed too, and only receives that part. Empty when none covers any.",
+              "items": {
+                "title": "TopographyProvider",
+                "type": "object",
+                "description": "Heights, and the provider which receives the area and the IP address of the computer running this server when it is contacted.",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Identifier to give in the sources of the topography route."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Name of the heights."
+                  },
+                  "provider": {
+                    "type": "string",
+                    "description": "Who receives the request, to show to the user."
+                  },
+                  "country": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{2}$",
+                    "description": "Country of the provider, as an ISO 3166-1 alpha-2 code."
+                  },
+                  "host": {
+                    "type": "string",
+                    "description": "Server asked for the heights, which may not belong to the provider."
+                  },
+                  "licence": {
+                    "type": "string",
+                    "description": "Name of the licence of the heights, then the address of its text."
+                  },
+                  "exportable": {
+                    "type": "boolean",
+                    "description": "Whether the licence allows the heights in a saved, shared or exported project and in screenshots, with the credit."
+                  },
+                  "equivalent_protection": {
+                    "type": "boolean",
+                    "description": "Whether personal data is protected there as in the European Union: a country of the EU or the EEA, or an adequacy decision covering this provider."
+                  },
+                  "finest_spacing": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "Distance on the ground between the closest heights it has, in metres, at the centre of the area. None are asked closer to each other."
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "provider",
+                  "country",
+                  "host",
+                  "licence",
+                  "exportable",
+                  "equivalent_protection",
+                  "finest_spacing"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "providers"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "topography_add": {
+        "$id": "opengeodeweb_back/basemap/topography_add",
+        "route": "/topography_add",
+        "methods": [
+          "POST"
+        ],
+        "description": "Add an online topography to the project, as it is: from then on it is exported as any other data, and the delete route of the basemaps refuses it. Answers 400 when the data is not an online topography, or was already added, and 404 when there is no such data.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "title": "DataId",
+            "description": "Identifier of the online topography.",
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "description": "The surface added to the project.",
+          "properties": {
+            "id": {
+              "title": "DataId",
+              "description": "Identifier of the surface, the one of the online topography.",
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 32
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "topography": {
+        "$id": "opengeodeweb_back/basemap/topography",
+        "route": "/topography",
+        "methods": [
+          "POST"
+        ],
+        "description": "Download the ground heights of an area as an online triangulated surface: as the basemaps, it is left out of the exported project, until topography_add adds it. Where the chosen provider has no height, the surface has a hole. Answers 400 when the CRS is unknown or cannot represent the area, 404 when none of the chosen providers has enough heights in the area for a surface, and 502 when none has and one of them gave no answer.",
+        "type": "object",
+        "properties": {
+          "bounds": {
+            "title": "TopographyBounds",
+            "type": "object",
+            "description": "The area to cover, in the units of the CRS.",
+            "properties": {
+              "x_min": {
+                "type": "number",
+                "description": "Lowest X coordinate."
+              },
+              "y_min": {
+                "type": "number",
+                "description": "Lowest Y coordinate."
+              },
+              "x_max": {
+                "type": "number",
+                "description": "Highest X coordinate."
+              },
+              "y_max": {
+                "type": "number",
+                "description": "Highest Y coordinate."
+              }
+            },
+            "required": [
+              "x_min",
+              "y_min",
+              "x_max",
+              "y_max"
+            ],
+            "additionalProperties": false
+          },
+          "crs": {
+            "title": "CRS",
+            "description": "The CRS of the bounds, also the one of the surface.",
+            "type": "object",
+            "properties": {
+              "authority": {
+                "type": "string",
+                "minLength": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "authority",
+              "code",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "margin": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether to also cover a margin around the area, as the basemap does. An area without a width or a height always gets it."
+          },
+          "max_side": {
+            "type": "integer",
+            "enum": [
+              128,
+              256,
+              512,
+              1024
+            ],
+            "default": 512,
+            "description": "About the number of heights on the longest side of the area, give or take about a fifth: the heights are on a fixed grid, whose nearest spacing is taken. A small area gets fewer of them, down to two on each side: none are asked closer to each other than finest_spacing, as the provider has no others."
+          },
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "The id of a provider, as given by topography_providers."
+            },
+            "description": "The providers the user agreed to send the area to: no other one is contacted. They are tried in this order, until one has nearly all the heights: topography_providers gives the preferred first. When none has, the heights of the one with the most are taken."
+          }
+        },
+        "required": [
+          "bounds",
+          "crs",
+          "sources"
+        ],
+        "additionalProperties": false,
+        "response": {
+          "type": "object",
+          "description": "The created surface, and where its heights come from.",
+          "properties": {
+            "native_file": {
+              "type": "string",
+              "description": "Name of the native file of the surface."
+            },
+            "id": {
+              "title": "DataId",
+              "description": "Identifier of the created data.",
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 32
+            },
+            "name": {
+              "type": "string",
+              "description": "Name of the surface, with the source of its heights."
+            },
+            "viewer_object_type": {
+              "title": "ViewerObjectType",
+              "description": "Kind of object the viewer draws: a mesh.",
+              "type": "string",
+              "enum": [
+                "image",
+                "mesh",
+                "model"
+              ]
+            },
+            "is_viewable": {
+              "type": "boolean",
+              "description": "Whether the viewer can draw the surface."
+            },
+            "geode_object_type": {
+              "title": "GeodeObjectType",
+              "description": "Type of the created object: a triangulated surface.",
+              "type": "string",
+              "enum": [
+                "RasterImage2D",
+                "RasterImage3D",
+                "VertexSet",
+                "Graph",
+                "PointSet2D",
+                "PointSet3D",
+                "EdgedCurve2D",
+                "EdgedCurve3D",
+                "PolygonalSurface2D",
+                "PolygonalSurface3D",
+                "TriangulatedSurface2D",
+                "TriangulatedSurface3D",
+                "RegularGrid2D",
+                "LightRegularGrid2D",
+                "PolyhedralSolid3D",
+                "TetrahedralSolid3D",
+                "HybridSolid3D",
+                "RegularGrid3D",
+                "LightRegularGrid3D",
+                "BRep",
+                "Section",
+                "StructuralModel",
+                "CrossSection",
+                "ImplicitStructuralModel",
+                "ImplicitCrossSection",
+                "HorizonStack3D",
+                "Wire",
+                "Well",
+                "PhysicalProblem"
+              ]
+            },
+            "viewable_file": {
+              "type": "string",
+              "description": "Name of the file the viewer draws."
+            },
+            "binary_light_viewable": {
+              "type": "string",
+              "description": "Light file to draw at once in the browser, in base64."
+            },
+            "nb_vertices": {
+              "type": "integer",
+              "description": "Number of vertices of the surface."
+            },
+            "geode_id": {
+              "title": "GeodeId",
+              "description": "Identifier of the surface in its native file.",
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 36
+            },
+            "crs": {
+              "title": "CRS",
+              "description": "The CRS of the surface.",
+              "type": "object",
+              "properties": {
+                "authority": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "authority",
+                "code",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "default_crs": {
+              "title": "DefaultCRS",
+              "description": "The coordinate system to display the surface in.",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "dimension": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              },
+              "required": [
+                "name",
+                "dimension"
+              ],
+              "additionalProperties": false
+            },
+            "source": {
+              "type": "string",
+              "description": "The provider the heights come from, always a single one."
+            },
+            "attribution": {
+              "type": "string",
+              "description": "Credits of the heights, as plain text. They must stay visible with the surface."
+            },
+            "licence": {
+              "type": "string",
+              "description": "Name of the licence of the heights, then the address of its text."
+            },
+            "missing": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Share of the heights asked that the provider does not have, from 0 to 1: the surface has holes there."
+            },
+            "failed_sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "The id of a provider, as in sources."
+              },
+              "description": "The providers asked that gave no answer, or not in time, even for a part of their heights: they may have some that the surface lacks. Those not asked, as the heights were already complete, are left out."
+            },
+            "asked_bounds": {
+              "title": "TopographyAskedBounds",
+              "type": "object",
+              "description": "The whole area asked, with its margin, in the units of the CRS. It is the same whatever heights were found, while the surface may only cover a part of it.",
+              "properties": {
+                "x_min": {
+                  "type": "number",
+                  "description": "Lowest X coordinate."
+                },
+                "y_min": {
+                  "type": "number",
+                  "description": "Lowest Y coordinate."
+                },
+                "x_max": {
+                  "type": "number",
+                  "description": "Highest X coordinate."
+                },
+                "y_max": {
+                  "type": "number",
+                  "description": "Highest Y coordinate."
+                }
+              },
+              "required": [
+                "x_min",
+                "y_min",
+                "x_max",
+                "y_max"
+              ],
+              "additionalProperties": false
+            },
+            "height_reference": {
+              "type": "string",
+              "description": "What the heights are measured from."
+            },
+            "spacing": {
+              "type": "number",
+              "description": "Distance on the ground between two heights of the surface, in metres, at the centre of the area."
+            },
+            "finest_spacing": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Distance on the ground between the closest heights this provider has, in metres, at the centre of the area. Once spacing is not above it, this provider has nothing finer for a part of the area."
+            }
+          },
+          "required": [
+            "native_file",
+            "id",
+            "name",
+            "viewer_object_type",
+            "is_viewable",
+            "geode_object_type",
+            "geode_id",
+            "source",
+            "attribution",
+            "licence",
+            "missing",
+            "failed_sources",
+            "asked_bounds",
+            "height_reference",
+            "spacing",
+            "finest_spacing"
+          ],
+          "additionalProperties": false
+        }
+      },
       "tile": {
         "$id": "opengeodeweb_back/basemap/tile",
         "route": "/tile",
@@ -74,13 +593,19 @@
         "methods": [
           "POST"
         ],
+        "description": "Delete a basemap or an online topography. Answers 400 for any other data, a topography added to the project included unless asked, and 404 when there is no such data.",
         "type": "object",
         "properties": {
           "id": {
             "title": "DataId",
+            "description": "Identifier of the data to delete.",
             "type": "string",
             "minLength": 32,
             "maxLength": 32
+          },
+          "added": {
+            "type": "boolean",
+            "description": "Whether a topography added to the project is deleted too: what topography_add did is undone when it cannot be shown."
           }
         },
         "required": [
@@ -89,9 +614,11 @@
         "additionalProperties": false,
         "response": {
           "type": "object",
+          "description": "The deleted data.",
           "properties": {
             "id": {
               "title": "DataId",
+              "description": "Identifier of the deleted data.",
               "type": "string",
               "minLength": 32,
               "maxLength": 32

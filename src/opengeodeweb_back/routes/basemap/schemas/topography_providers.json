@@ -1,0 +1,136 @@
+{
+  "route": "/topography_providers",
+  "methods": [
+    "POST"
+  ],
+  "description": "List the providers the topography route may contact for an area, to ask the user before. Makes no outside request. Given the same area, margin and number of heights, both routes agree. Answers 400 when the CRS is unknown or cannot represent the area.",
+  "type": "object",
+  "properties": {
+    "bounds": {
+      "title": "TopographyProvidersBounds",
+      "type": "object",
+      "description": "The area to cover, in the units of the CRS.",
+      "properties": {
+        "x_min": {
+          "type": "number",
+          "description": "Lowest X coordinate."
+        },
+        "y_min": {
+          "type": "number",
+          "description": "Lowest Y coordinate."
+        },
+        "x_max": {
+          "type": "number",
+          "description": "Highest X coordinate."
+        },
+        "y_max": {
+          "type": "number",
+          "description": "Highest Y coordinate."
+        }
+      },
+      "required": [
+        "x_min",
+        "y_min",
+        "x_max",
+        "y_max"
+      ],
+      "additionalProperties": false
+    },
+    "crs": {
+      "title": "CRS",
+      "description": "The CRS of the bounds."
+    },
+    "margin": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether to also cover a margin around the area, as the basemap does. An area without a width or a height always gets it."
+    },
+    "max_side": {
+      "type": "integer",
+      "enum": [
+        128,
+        256,
+        512,
+        1024
+      ],
+      "description": "About the number of heights on the longest side of the area, as it will be given to the topography route: the providers depend on it."
+    }
+  },
+  "required": [
+    "bounds",
+    "crs",
+    "max_side"
+  ],
+  "additionalProperties": false,
+  "response": {
+    "type": "object",
+    "description": "The providers of the area.",
+    "properties": {
+      "providers": {
+        "type": "array",
+        "description": "The providers whose licence was checked and allows the heights in the project, in the order they are contacted: the first one having the heights, except in small holes, is used, else the one having the most. One covering only a part of the area is listed too, and only receives that part. Empty when none covers any.",
+        "items": {
+          "title": "TopographyProvider",
+          "type": "object",
+          "description": "Heights, and the provider which receives the area and the IP address of the computer running this server when it is contacted.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Identifier to give in the sources of the topography route."
+            },
+            "name": {
+              "type": "string",
+              "description": "Name of the heights."
+            },
+            "provider": {
+              "type": "string",
+              "description": "Who receives the request, to show to the user."
+            },
+            "country": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$",
+              "description": "Country of the provider, as an ISO 3166-1 alpha-2 code."
+            },
+            "host": {
+              "type": "string",
+              "description": "Server asked for the heights, which may not belong to the provider."
+            },
+            "licence": {
+              "type": "string",
+              "description": "Name of the licence of the heights, then the address of its text."
+            },
+            "exportable": {
+              "type": "boolean",
+              "description": "Whether the licence allows the heights in a saved, shared or exported project and in screenshots, with the credit."
+            },
+            "equivalent_protection": {
+              "type": "boolean",
+              "description": "Whether personal data is protected there as in the European Union: a country of the EU or the EEA, or an adequacy decision covering this provider."
+            },
+            "finest_spacing": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Distance on the ground between the closest heights it has, in metres, at the centre of the area. None are asked closer to each other."
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "provider",
+            "country",
+            "host",
+            "licence",
+            "exportable",
+            "equivalent_protection",
+            "finest_spacing"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "providers"
+    ],
+    "additionalProperties": false
+  }
+}

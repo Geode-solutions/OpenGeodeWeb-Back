@@ -12,8 +12,19 @@ from opengeodeweb_microservice.schemas import ErrorResponse
 
 # Local application imports
 from opengeodeweb_back import geode_functions, utils_functions
-from opengeodeweb_back.basemap import basemap_mesh, basemap_providers, basemap_tiles
-from opengeodeweb_back.crs.crs_functions import geographic_coordinate_systems
+from opengeodeweb_back.basemap import (
+    basemap_mesh,
+    basemap_providers,
+    basemap_tiles,
+    topography_about,
+    topography_grid,
+    topography_mesh,
+    topography_sources,
+)
+from opengeodeweb_back.crs.crs_functions import (
+    geocentric_coordinate_systems,
+    geographic_coordinate_systems,
+)
 from opengeodeweb_back.routes.basemap import schemas
 from opengeodeweb_back.typed_route import parse_params, raw_route, typed_route
 
@@ -30,6 +41,9 @@ logger = logging.getLogger(__name__)
 
 MARGIN_RATIO = 0.5
 MIN_SIZE = 1_000.0  # metres, in Web Mercator
+DEFAULT_MAX_SIDE = 512
+# Metres, in Web Mercator: shorter sides are lost in the rounding of the coordinates
+MIN_SIDE = 1e-3
 
 Images = dict[str, dict[tuple[int, int], bytes | None]]
 
@@ -141,12 +155,130 @@ def build(params: schemas.Build) -> schemas.BuildResponse:
     return schemas.BuildResponse.from_dict(response)
 
 
+def _topography_area(
+    params: schemas.Topography | schemas.TopographyProviders,
+    crs: og_geosciences.GeographicCoordinateSystemInfo,
+) -> tuple[float, float, float, float]:
+    if crs.authority_code() in geocentric_coordinate_systems():
+        flask.abort(400, f"The CRS {crs.authority_code()} is geocentric: its Z is not a height")
+    bounds = params.bounds
+    projected = basemap_mesh.bounds_to_3857(
+        (bounds.x_min, bounds.y_min, bounds.x_max, bounds.y_max), crs
+    )
+    x_min, y_min, x_max, y_max = projected
+    # No surface can be made without a width and a height. In the CRS too: a line along one of its
+    # axes may get a small width once projected
+    without_size = (
+        bounds.x_min == bounds.x_max
+        or bounds.y_min == bounds.y_max
+        or min(x_max - x_min, y_max - y_min) < MIN_SIDE
+    )
+    with_margin = params.margin is None or params.margin
+    return padded(projected) if with_margin or without_size else projected
+
+
+def _topography_surface(
+    grid: topography_sources.HeightGrid, crs: og_geosciences.GeographicCoordinateSystemInfo
+) -> GeodeTriangulatedSurface3D:
+    try:
+        return topography_mesh.build_topography(grid, crs)
+    except topography_sources.NoTopographyError as error:
+        if not grid.failed_sources:
+            raise
+        # The providers that failed may have enough heights
+        msg = f"{error}, and no answer from {', '.join(grid.failed_sources)}"
+        raise topography_sources.TopographyFailedError(msg) from error
+
+
+def _save_topography(data_id: str, about: dict[str, Any]) -> None:
+    try:
+        topography_about.save_online(data_id, about)
+    except OSError:
+        # The error is answered, so the request still commits: the data must not stay behind
+        get_session().delete(geode_functions.get_data_info(data_id))
+        utils_functions.remove_data_folder(data_id, ignore_errors=True)
+        raise
+
+
+@typed_route(routes, schemas.topography_providers_route)
+def topography_providers(
+    params: schemas.TopographyProviders,
+) -> schemas.TopographyProvidersResponse:
+    crs = _crs(params.crs)
+    try:
+        area = _topography_area(params, crs)
+    except basemap_mesh.OutsideProjectionError as error:
+        flask.abort(400, str(error))
+    stretch = topography_grid.stretch_of(area)
+    listed = [
+        {
+            "id": provider.source,
+            "name": provider.name,
+            "provider": provider.provider,
+            "country": provider.country,
+            "host": provider.host,
+            "licence": provider.licence,
+            "exportable": provider.exportable,
+            "equivalent_protection": provider.equivalent_protection,
+            "finest_spacing": provider.finest_spacing_at(stretch),
+        }
+        for provider in topography_sources.possible_providers(area, params.max_side)
+    ]
+    return schemas.TopographyProvidersResponse.from_dict({"providers": listed})
+
+
+@typed_route(routes, schemas.topography_route)
+def topography(params: schemas.Topography) -> schemas.TopographyResponse:
+    crs = _crs(params.crs)
+    try:
+        area = _topography_area(params, crs)
+        asked_bounds = basemap_mesh.bounds_from_3857(area, crs)
+        grid = topography_sources.fetch_heights(
+            area, params.max_side or DEFAULT_MAX_SIDE, params.sources
+        )
+        surface = _topography_surface(grid, crs)
+    except (basemap_mesh.OutsideProjectionError, topography_mesh.HeightsChangedError) as error:
+        flask.abort(400, str(error))
+    except topography_sources.NoTopographyError as error:
+        flask.abort(_not_found(str(error)))
+    except topography_sources.TopographyFailedError as error:
+        flask.abort(502, f"Topography unavailable: {error}")
+    about = {
+        "source": grid.source,
+        "attribution": grid.attribution,
+        "licence": grid.licence,
+        "missing": grid.missing,
+        "height_reference": grid.height_reference,
+        "spacing": grid.spacing,
+        "finest_spacing": grid.finest_spacing,
+    }
+    response = utils_functions.generate_files_from_object(surface)
+    _save_topography(response["id"], about)
+    # Of this answer only: not kept with the surface
+    answer = {
+        "failed_sources": list(grid.failed_sources),
+        "asked_bounds": dict(zip(("x_min", "y_min", "x_max", "y_max"), asked_bounds, strict=True)),
+    }
+    return schemas.TopographyResponse.from_dict(response | about | answer)
+
+
+@typed_route(routes, schemas.topography_add_route)
+def topography_add(params: schemas.TopographyAdd) -> schemas.TopographyAddResponse:
+    # Answers 404 when there is no such data
+    geode_functions.get_data_info(params.id)
+    if not topography_about.is_online(params.id):
+        flask.abort(400, f"Data {params.id} is not an online topography")
+    topography_about.add_to_project(params.id)
+    return schemas.TopographyAddResponse(id=params.id)
+
+
 @typed_route(routes, schemas.delete_route)
 def delete(params: schemas.Delete) -> schemas.DeleteResponse:
     data = geode_functions.get_data_info(params.id)
     # No other data can be deleted here
-    if not basemap_tiles.is_basemap(params.id):
-        flask.abort(400, f"Data {params.id} is not a basemap")
+    deletable = topography_about.is_topography if params.added else topography_about.is_online
+    if not (basemap_tiles.is_basemap(params.id) or deletable(params.id)):
+        flask.abort(400, f"Data {params.id} is not online data")
     get_session().delete(data)
     utils_functions.remove_data_folder(params.id)
     return schemas.DeleteResponse(id=params.id)

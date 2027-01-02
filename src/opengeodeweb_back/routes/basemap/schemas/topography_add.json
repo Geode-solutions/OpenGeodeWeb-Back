@@ -1,0 +1,32 @@
+{
+  "route": "/topography_add",
+  "methods": [
+    "POST"
+  ],
+  "description": "Add an online topography to the project, as it is: from then on it is exported as any other data, and the delete route of the basemaps refuses it. Answers 400 when the data is not an online topography, or was already added, and 404 when there is no such data.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "title": "DataId",
+      "description": "Identifier of the online topography."
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false,
+  "response": {
+    "type": "object",
+    "description": "The surface added to the project.",
+    "properties": {
+      "id": {
+        "title": "DataId",
+        "description": "Identifier of the surface, the one of the online topography."
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  }
+}

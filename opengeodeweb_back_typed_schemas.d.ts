@@ -6,6 +6,227 @@ import type { AttributeInfo, AttributeName, BlockId, CRS, CollectionComponent, C
 import type { GeodeObjectType, ViewerObjectType } from "@geode/opengeodeweb-microservice/data_types";
 
 /**
+ * List the providers the topography route may contact for an area, to ask the user before.
+ * Makes no outside request. Given the same area, margin and number of heights, both routes
+ * agree. Answers 400 when the CRS is unknown or cannot represent the area.
+ */
+export interface BasemapTopographyProvidersParams {
+    bounds:   TopographyProvidersBounds; // The area to cover, in the units of the CRS.
+    crs:      CRS; // The CRS of the bounds.
+    /**
+     * Whether to also cover a margin around the area, as the basemap does. An area without a
+     * width or a height always gets it.
+     */
+    margin?:  boolean;
+    /**
+     * About the number of heights on the longest side of the area, as it will be given to the
+     * topography route: the providers depend on it.
+     */
+    max_side: number;
+}
+
+/**
+ * The area to cover, in the units of the CRS.
+ */
+export interface TopographyProvidersBounds {
+    x_max: number; // Highest X coordinate.
+    x_min: number; // Lowest X coordinate.
+    y_max: number; // Highest Y coordinate.
+    y_min: number; // Lowest Y coordinate.
+}
+
+/**
+ * The CRS of the bounds.
+ */
+/**
+ * The providers of the area.
+ */
+export interface BasemapTopographyProvidersResponse {
+    /**
+     * The providers whose licence was checked and allows the heights in the project, in the
+     * order they are contacted: the first one having the heights, except in small holes, is
+     * used, else the one having the most. One covering only a part of the area is listed too,
+     * and only receives that part. Empty when none covers any.
+     */
+    providers: TopographyProvider[];
+}
+
+/**
+ * Heights, and the provider which receives the area and the IP address of the computer
+ * running this server when it is contacted.
+ */
+export interface TopographyProvider {
+    country:               string; // Country of the provider, as an ISO 3166-1 alpha-2 code.
+    /**
+     * Whether personal data is protected there as in the European Union: a country of the EU or
+     * the EEA, or an adequacy decision covering this provider.
+     */
+    equivalent_protection: boolean;
+    /**
+     * Whether the licence allows the heights in a saved, shared or exported project and in
+     * screenshots, with the credit.
+     */
+    exportable:            boolean;
+    /**
+     * Distance on the ground between the closest heights it has, in metres, at the centre of
+     * the area. None are asked closer to each other.
+     */
+    finest_spacing:        number;
+    host:                  string; // Server asked for the heights, which may not belong to the provider.
+    id:                    string; // Identifier to give in the sources of the topography route.
+    licence:               string; // Name of the licence of the heights, then the address of its text.
+    name:                  string; // Name of the heights.
+    provider:              string; // Who receives the request, to show to the user.
+}
+
+/**
+ * Add an online topography to the project, as it is: from then on it is exported as any
+ * other data, and the delete route of the basemaps refuses it. Answers 400 when the data is
+ * not an online topography, or was already added, and 404 when there is no such data.
+ */
+export interface BasemapTopographyAddParams {
+    id: DataId; // Identifier of the online topography.
+}
+
+/**
+ * Identifier of the online topography.
+ *
+ * Identifier of the surface, the one of the online topography.
+ *
+ * Identifier of the created data.
+ *
+ * Identifier of the data to delete.
+ *
+ * Identifier of the deleted data.
+ */
+/**
+ * The surface added to the project.
+ */
+export interface BasemapTopographyAddResponse {
+    id: DataId; // Identifier of the surface, the one of the online topography.
+}
+
+/**
+ * Download the ground heights of an area as an online triangulated surface: as the
+ * basemaps, it is left out of the exported project, until topography_add adds it. Where the
+ * chosen provider has no height, the surface has a hole. Answers 400 when the CRS is
+ * unknown or cannot represent the area, 404 when none of the chosen providers has enough
+ * heights in the area for a surface, and 502 when none has and one of them gave no answer.
+ */
+export interface BasemapTopographyParams {
+    bounds:    TopographyBounds; // The area to cover, in the units of the CRS.
+    crs:       CRS; // The CRS of the bounds, also the one of the surface.
+    /**
+     * Whether to also cover a margin around the area, as the basemap does. An area without a
+     * width or a height always gets it.
+     */
+    margin?:   boolean;
+    /**
+     * About the number of heights on the longest side of the area, give or take about a fifth:
+     * the heights are on a fixed grid, whose nearest spacing is taken. A small area gets fewer
+     * of them, down to two on each side: none are asked closer to each other than
+     * finest_spacing, as the provider has no others.
+     */
+    max_side?: number;
+    /**
+     * The providers the user agreed to send the area to: no other one is contacted. They are
+     * tried in this order, until one has nearly all the heights: topography_providers gives the
+     * preferred first. When none has, the heights of the one with the most are taken.
+     */
+    sources:   string[];
+}
+
+/**
+ * The area to cover, in the units of the CRS.
+ */
+export interface TopographyBounds {
+    x_max: number; // Highest X coordinate.
+    x_min: number; // Lowest X coordinate.
+    y_max: number; // Highest Y coordinate.
+    y_min: number; // Lowest Y coordinate.
+}
+
+/**
+ * The CRS of the bounds, also the one of the surface.
+ */
+/**
+ * The created surface, and where its heights come from.
+ */
+export interface BasemapTopographyResponse {
+    /**
+     * The whole area asked, with its margin, in the units of the CRS. It is the same whatever
+     * heights were found, while the surface may only cover a part of it.
+     */
+    asked_bounds:           TopographyAskedBounds;
+    attribution:            string; // Credits of the heights, as plain text. They must stay visible with the surface.
+    binary_light_viewable?: string; // Light file to draw at once in the browser, in base64.
+    crs?:                   CRS; // The CRS of the surface.
+    default_crs?:           DefaultCRS; // The coordinate system to display the surface in.
+    /**
+     * The providers asked that gave no answer, or not in time, even for a part of their
+     * heights: they may have some that the surface lacks. Those not asked, as the heights were
+     * already complete, are left out.
+     */
+    failed_sources:         string[];
+    /**
+     * Distance on the ground between the closest heights this provider has, in metres, at the
+     * centre of the area. Once spacing is not above it, this provider has nothing finer for a
+     * part of the area.
+     */
+    finest_spacing:         number;
+    geode_id:               GeodeId; // Identifier of the surface in its native file.
+    geode_object_type:      GeodeObjectType; // Type of the created object: a triangulated surface.
+    height_reference:       string; // What the heights are measured from.
+    id:                     DataId; // Identifier of the created data.
+    is_viewable:            boolean; // Whether the viewer can draw the surface.
+    licence:                string; // Name of the licence of the heights, then the address of its text.
+    /**
+     * Share of the heights asked that the provider does not have, from 0 to 1: the surface has
+     * holes there.
+     */
+    missing:                number;
+    name:                   string; // Name of the surface, with the source of its heights.
+    native_file:            string; // Name of the native file of the surface.
+    nb_vertices?:           number; // Number of vertices of the surface.
+    source:                 string; // The provider the heights come from, always a single one.
+    /**
+     * Distance on the ground between two heights of the surface, in metres, at the centre of
+     * the area.
+     */
+    spacing:                number;
+    viewable_file?:         string; // Name of the file the viewer draws.
+    viewer_object_type:     ViewerObjectType; // Kind of object the viewer draws: a mesh.
+}
+
+/**
+ * The whole area asked, with its margin, in the units of the CRS. It is the same whatever
+ * heights were found, while the surface may only cover a part of it.
+ */
+export interface TopographyAskedBounds {
+    x_max: number; // Highest X coordinate.
+    x_min: number; // Lowest X coordinate.
+    y_max: number; // Highest Y coordinate.
+    y_min: number; // Lowest Y coordinate.
+}
+
+/**
+ * The CRS of the surface.
+ */
+/**
+ * The coordinate system to display the surface in.
+ */
+/**
+ * Identifier of the surface in its native file.
+ */
+/**
+ * Type of the created object: a triangulated surface.
+ *
+ * Type of the data, which tells whether the 2D or the 3D CRSs are listed.
+ */
+/**
+ * Kind of object the viewer draws: a mesh.
+ */
+/**
  * Get one 256 px satellite tile of the Web Mercator tile grid, as a JPEG or PNG image.
  * Answers 404 when there is no tile, and 400 when the tile is outside the grid.
  */
@@ -31,12 +252,24 @@ export interface BasemapGlobeResponse {
     max_zoom:    number; // Deepest zoom level the imagery has tiles for, in the Web Mercator tile grid.
 }
 
+/**
+ * Delete a basemap or an online topography. Answers 400 for any other data, a topography
+ * added to the project included unless asked, and 404 when there is no such data.
+ */
 export interface BasemapDeleteParams {
-    id: DataId;
+    /**
+     * Whether a topography added to the project is deleted too: what topography_add did is
+     * undone when it cannot be shown.
+     */
+    added?: boolean;
+    id:     DataId; // Identifier of the data to delete.
 }
 
+/**
+ * The deleted data.
+ */
 export interface BasemapDeleteResponse {
-    id: DataId;
+    id: DataId; // Identifier of the deleted data.
 }
 
 export interface BasemapBuildParams {
@@ -86,9 +319,6 @@ export interface MeshBounds {
     y_min: number;
 }
 
-/**
- * Type of the data, which tells whether the 2D or the 3D CRSs are listed.
- */
 export interface MapElement {
     map:     string;
     sources: string[];
@@ -821,6 +1051,9 @@ export type TypedSchema<Params, Response> = {
 export interface Schemas {
   readonly opengeodeweb_back: {
     readonly basemap: {
+      readonly topography_providers: (typeof json)["opengeodeweb_back"]["basemap"]["topography_providers"] & TypedSchema<BasemapTopographyProvidersParams, BasemapTopographyProvidersResponse>;
+      readonly topography_add: (typeof json)["opengeodeweb_back"]["basemap"]["topography_add"] & TypedSchema<BasemapTopographyAddParams, BasemapTopographyAddResponse>;
+      readonly topography: (typeof json)["opengeodeweb_back"]["basemap"]["topography"] & TypedSchema<BasemapTopographyParams, BasemapTopographyResponse>;
       readonly tile: (typeof json)["opengeodeweb_back"]["basemap"]["tile"] & TypedSchema<BasemapTileParams, Blob>;
       readonly globe: (typeof json)["opengeodeweb_back"]["basemap"]["globe"] & TypedSchema<BasemapGlobeParams, BasemapGlobeResponse>;
       readonly delete: (typeof json)["opengeodeweb_back"]["basemap"]["delete"] & TypedSchema<BasemapDeleteParams, BasemapDeleteResponse>;
