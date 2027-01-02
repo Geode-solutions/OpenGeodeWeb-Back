@@ -284,7 +284,10 @@ NATIONAL_PROVIDERS: tuple[Provider, ...] = (
             "open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/"
             "modellicentie-gratis-hergebruik"
         ),
-        status="verified",
+        # Not for its licence: on 2027-01-02 it refused (HTTP 400) every request for this layer in
+        # WCS 1.0.0, in its own coordinates too, after errors 502 the day before. Its other layers
+        # answered, and this one in WCS 2.0.1
+        status="to_check",
         exportable=True,
         areas=((2.54, 50.68, 5.92, 51.51),),
         attribution="Bron: Digitaal Vlaanderen",

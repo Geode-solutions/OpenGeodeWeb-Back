@@ -146,13 +146,15 @@ def test_the_providers_left_to_check() -> None:
     held = [provider for provider in providers if not provider.is_offered]
     assert [provider.source for provider in held] == [
         "kartverket_nhm",
+        "dhmv_dtm",
         "gugik_nmt",
         "brandenburg_dgm1",
         LUXEMBOURG,
     ]
     assert all(provider.status == "to_check" for provider in held)
-    # Poland waits for a service answering well, and not for its licence
-    assert [provider.source for provider in held if provider.exportable] == ["gugik_nmt"]
+    # Flanders and Poland wait for a service answering well, and not for their licence
+    waiting = [provider.source for provider in held if provider.exportable]
+    assert waiting == ["dhmv_dtm", "gugik_nmt"]
 
 
 def test_credits_say_that_the_heights_are_modified() -> None:
