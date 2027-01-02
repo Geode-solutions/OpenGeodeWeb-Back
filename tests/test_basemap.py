@@ -30,9 +30,9 @@ from tests.basemap_helpers import (
     PARIS,
     PARIS_BOUNDS,
     TILES_FOLDER,
+    HangingRequests,
     build,
     counting_slow_requests,
-    hanging_until,
     recording_not_found,
     recording_user_agent,
     serve,
@@ -481,15 +481,15 @@ def test_requests_to_one_host_are_limited(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_tiles_past_the_deadline_are_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    released = threading.Event()
-    monkeypatch.setattr(urllib.request, "urlopen", hanging_until(released))
+    hanging = HangingRequests()
+    monkeypatch.setattr(urllib.request, "urlopen", hanging)
     monkeypatch.setattr(basemap_tiles, "FETCH_DEADLINE_SECONDS", 0.1)
     monkeypatch.setenv("BASEMAP_CACHE_FOLDER", "/nonexistent")
     start = time.monotonic()
     images = basemap_tiles.fetch_tiles("osm", WHOLE_WORLD)
     # The build does not wait for the hanging requests
     assert time.monotonic() - start < 1
-    released.set()
+    hanging.release()
     assert not any(images.values())
 
 

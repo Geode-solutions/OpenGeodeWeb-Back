@@ -15,7 +15,7 @@ import pytest
 
 # Local application imports
 from opengeodeweb_back.basemap import basemap_providers, basemap_tiles, geology_registry
-from tests.basemap_helpers import build, hanging_until, recording_not_found, serve
+from tests.basemap_helpers import HangingRequests, build, recording_not_found, serve
 from tests.geology_helpers import (
     always_refused,
     down_after_one,
@@ -444,11 +444,11 @@ def test_an_unfinished_source_may_have_the_geology(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     geology_servers(monkeypatch, tmp_path)
-    released = threading.Event()
-    monkeypatch.setattr(urllib.request, "urlopen", hanging_until(released))
+    hanging = HangingRequests()
+    monkeypatch.setattr(urllib.request, "urlopen", hanging)
     monkeypatch.setattr(basemap_tiles, "FETCH_DEADLINE_SECONDS", 0.1)
     assert build(client, maps=["geology"]).status_code == 502
-    released.set()
+    hanging.release()
 
 
 @pytest.mark.parametrize("failed_maps", [["geology"], []])

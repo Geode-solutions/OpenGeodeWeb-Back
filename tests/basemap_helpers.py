@@ -4,6 +4,7 @@ from __future__ import annotations
 
 # Standard library imports
 import http.client
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -13,7 +14,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    import threading
     from collections.abc import Callable
 
     import pytest
@@ -80,9 +80,29 @@ def counting_slow_requests(
     return slow
 
 
-def hanging_until(released: threading.Event) -> Callable[..., None]:
-    def hanging(*_args: object, **_kwargs: object) -> None:
-        released.wait(5)
-        raise OSError
+class HangingRequests:
+    """Requests that hang until released, then fail: `release` returns once every one has ended.
 
-    return hanging
+    A request ending after the test would count its failure on the circuit breaker of the next one.
+    """
+
+    def __init__(self) -> None:
+        self._released = threading.Event()
+        self._running = 0
+        self._ended = threading.Condition()
+
+    def __call__(self, *_args: object, **_kwargs: object) -> None:
+        with self._ended:
+            self._running += 1
+        try:
+            self._released.wait(5)
+            raise OSError
+        finally:
+            with self._ended:
+                self._running -= 1
+                self._ended.notify_all()
+
+    def release(self) -> None:
+        self._released.set()
+        with self._ended:
+            assert self._ended.wait_for(lambda: self._running == 0, 5)
